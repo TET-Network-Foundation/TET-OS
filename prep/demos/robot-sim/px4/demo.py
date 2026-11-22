@@ -22,7 +22,6 @@ on 127.0.0.1; nothing is contacted.
 
 import argparse
 import hashlib
-import http.server
 import json
 import os
 import shutil
@@ -35,6 +34,8 @@ sys.path.insert(0, HERE)
 import flight  # noqa: E402
 import ulog  # noqa: E402
 import ulogsign  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
+import local_server  # noqa: E402  (the one request rule every demo server uses)
 
 CHAIN = {"TET_CHAIN_ID": "tet-robot-sim-demo", "TET_GENESIS_HASH": hashlib.sha256(b"robot-sim demo chain").hexdigest()}
 
@@ -168,9 +169,9 @@ def serve(demo, port):
              "/vendor/three/three.core.js": ("vendor/three/three.core.js", "text/javascript"),
              "/vendor/three/addons/OrbitControls.js": ("vendor/three/addons/OrbitControls.js", "text/javascript")}
 
-    class H(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
+    class H(local_server.Handler):
+        # Host, Origin and method are judged by local_server before any route below runs.
+        STATE_PATHS = ("/reset", "/tamper/")
 
         def send(self, code, body, ctype):
             self.send_response(code)
@@ -200,9 +201,7 @@ def serve(demo, port):
                 return self.send(404, b"not found", "text/plain")
             self.send(200, json.dumps(demo.state()).encode(), "application/json")
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
-    print(f"http://127.0.0.1:{port}/")
-    srv.serve_forever()
+    local_server.serve(H, port)
 
 
 def main():

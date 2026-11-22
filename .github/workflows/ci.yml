@@ -293,6 +293,17 @@ jobs:
         name: demo folders — listed video types, and files over 1 MiB other than the pinned vendored file, are refused
         run: python3 prep/demos/guards/test_demo_files.py
 
+      # Every local demo server under prep/demos (found by the guard itself, not listed here) is
+      # started and must answer its own loopback page, and refuse another Host, a foreign Origin and a
+      # state-changing route asked by any method but POST, each for its own reason. A file that can
+      # serve without the shared rule (prep/demos/local_server.py) fails the guard. Controls:
+      # prep/demos/guards/controls_servers.sh. scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: demo servers — each refuses another site's requests for its reason
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/guards/test_demo_servers.py
+
       # Sign in with TET, the local-only prototype (tools/sign-in): signs and checks only through
       # tet-cli, so it runs here on the same binary. A replayed nonce, another domain and an expired
       # challenge must each be refused for that reason; scripts/run_guards.sh picks this line up too.

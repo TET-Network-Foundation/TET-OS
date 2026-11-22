@@ -67,6 +67,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.dont_write_bytecode = True
 import tetcli_path  # noqa: E402  (the one place the tet-cli path is made absolute)
 import notebook  # noqa: E402  (only for canonical(), sign() and the payload type: the real tools)
+sys.path.insert(0, os.path.dirname(HERE))
+import local_server  # noqa: E402  (the one request rule every demo server uses)
 
 CHAIN = {"TET_CHAIN_ID": "tet-robot-sim-demo", "TET_GENESIS_HASH": hashlib.sha256(b"robot-sim demo chain").hexdigest()}
 UNIT = "robot-sim-v1 x,y m; heading deg; range m (noisy); v m/s"
@@ -882,11 +884,10 @@ def make_handler(demos, port):
         page = page.replace(b"/*VIEW3D*/", f.read(), 1)  # the 3D view, inlined: the page loads nothing else
     meta = json.dumps(run_meta(demos)).replace("<", "\\u003c").encode()
     page = page.replace(b"/*META*/null", meta, 1)  # control:meta
-    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
-    class H(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
+    class H(local_server.Handler):
+        # Host, Origin and method are judged by local_server before any route below runs.
+        STATE_PATHS = ("/reset", "/tamper/")
 
         def send(self, code, body, ctype="application/json"):
             b = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -899,8 +900,6 @@ def make_handler(demos, port):
             self.wfile.write(b)
 
         def do_GET(self):
-            if self.headers.get("Host") not in allowed_hosts:
-                return self.send(403, {"error": "host"})
             path, q = split(self.path)
             if path == "/":
                 return self.send(200, page, "text/html; charset=utf-8")
@@ -914,10 +913,6 @@ def make_handler(demos, port):
             self.send(404, {"error": "not found"})
 
         def do_POST(self):
-            # A page on another site may not press the buttons: same Host and Origin only.
-            origin = self.headers.get("Origin")
-            if self.headers.get("Host") not in allowed_hosts or (origin and origin.split("//", 1)[-1] not in allowed_hosts):
-                return self.send(403, {"error": "host"})
             path, q = split(self.path)
             demo = demos.get(q.get("v", default))
             name = path[len("/tamper/"):] if path.startswith("/tamper/") else None
@@ -994,11 +989,11 @@ def main(argv=None):
         demos[v] = Demo(os.path.join(a.work, v), max_steps=a.max_steps, step_s=a.step, vehicle=v)
         demos[v].stop = stop  # one stop for all
         demos[v].init()
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(demos, a.port))
+    srv = local_server.make_server(make_handler(demos, a.port), a.port)
     for d in demos.values():
         threading.Thread(target=run_sim, args=(d,), daemon=True).start()
     threading.Thread(target=run_checker, args=(list(demos.values()),), daemon=True).start()
-    print(f"open http://127.0.0.1:{a.port}/   (simulated: {', '.join(vehicles)}; each stops after {a.max_steps} steps at most, or when its run ends; Ctrl-C to quit)", flush=True)
+    print(f"open http://127.0.0.1:{srv.server_address[1]}/   (simulated: {', '.join(vehicles)}; each stops after {a.max_steps} steps at most, or when its run ends; Ctrl-C to quit)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
