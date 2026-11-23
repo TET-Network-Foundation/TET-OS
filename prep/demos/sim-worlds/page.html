@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Door 3 (simulation)</title>
+<style>
+  /* Same colours and type as ../home-permit/page.html. */
+  :root { --bg:#f6f4ef; --paper:#ffffff; --ink:#1d1f23; --dim:#55595f; --rule:#c9c6be; --soft:#ece9e2;
+    --accent:#1f4e8c; --ok:#2e7d32; --okbg:#e8f2e8; --bad:#b3261e; --bad-bg:#f8e7e5; --warn:#8a5a00; --warn-bg:#f6edd9; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 Charter, "Bitstream Charter", "Iowan Old Style", Georgia, "Hiragino Mincho ProN", "Yu Mincho", serif; color:var(--ink); background:var(--bg); }
+  #banner { position:sticky; top:0; z-index:10; margin:0; padding:8px 24px; background:var(--warn-bg); color:var(--warn);
+    border-bottom:2px solid var(--warn); font:600 16px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  header { padding:12px 24px 10px; border-bottom:2px solid var(--ink); background:var(--paper); }
+  header h1 { font-size:22px; font-weight:600; margin:0; }
+  main { max-width:1200px; margin:0 auto; padding:8px 24px 40px; }
+  section { border:1px solid var(--rule); padding:16px 20px; margin:18px 0; background:var(--paper); }
+  h2 { font-size:19px; font-weight:600; margin:0 0 8px; }
+  .ja { color:var(--dim); font-family:"Hiragino Sans", "Yu Gothic", sans-serif; font-size:15px; }
+  .stage { display:grid; grid-template-columns:minmax(0, 1fr) 360px; gap:16px; }
+  #view { width:100%; height:460px; display:block; background:var(--soft); border:1px solid var(--rule); }
+  table { border-collapse:collapse; width:100%; font:13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  td { border-bottom:1px solid var(--soft); padding:3px 4px; vertical-align:top; word-break:break-all; }
+  td:first-child { color:var(--dim); width:42%; word-break:normal; }
+  button { font:14px/1.3 -apple-system, "Helvetica Neue", Arial, sans-serif; padding:7px 12px; min-height:36px; border:1px solid var(--rule);
+    background:var(--paper); color:var(--ink); cursor:pointer; margin:0 6px 6px 0; }
+  button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); font-weight:600; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  input[type=range] { width:100%; }
+  #verdict { font:600 15px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .valid { color:var(--ok); } .invalid { color:var(--bad); }
+  #reasons { font:13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color:var(--bad); margin:6px 0 0; padding-left:18px; }
+  #chunkbar { display:flex; gap:2px; margin:8px 0; flex-wrap:wrap; }
+  #chunkbar span { width:14px; height:14px; display:inline-block; background:var(--okbg); border:1px solid var(--ok); }
+  #chunkbar span.bad { background:var(--bad-bg); border-color:var(--bad); }
+  #chunkbar span.now { outline:2px solid var(--ink); }
+  #hidden { color:var(--bad); font-weight:600; min-height:1.5em; }
+  @media (max-width:900px) { .stage { grid-template-columns:1fr; } main, header, #banner { padding-left:12px; padding-right:12px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+</style>
+</head>
+<body>
+<p id="banner" role="status">simulation: no robot moved <span class="ja">シミュレーション: ロボットは動いていません</span></p>
+<header>
+  <h1>Door 3: a delivery robot, a door controller, one one-time permit <span class="ja">配達ロボットとドアの制御機、一回だけの許可</span></h1>
+</header>
+<main>
+  <section>
+    <p>This is a physics simulation. A delivery robot, R-2, and the controller of door 3 in hallway B. There is no real robot, no real door and no real building. R-2 is our own plain design.</p>
+    <p class="ja">物理シミュレーションです。配達ロボット R-2 と、廊下 B のドア 3 の制御機。本物のロボットもドアも建物もありません。R-2 は私たち自身の簡単な設計です。</p>
+    <p>The motion is computed by the MuJoCo physics simulator: positions, joint angles, actuator forces and contacts are its own output, written to its log. That log is signed in chunks by a machine notebook and checked offline. The view and every number below come only from chunks that passed that check.</p>
+    <p class="ja">動きは物理シミュレータ MuJoCo が計算したものです。位置、関節の角度、アクチュエータの力、接触は、シミュレータ自身の出力で、そのログに書かれます。ログはマシンノートがチャンクごとに署名し、オフラインで確かめます。下の表示と数字は、すべてその確認を通ったチャンクだけから来ています。</p>
+    <p id="test-keys">The keys are test keys, made and kept in software, in this simulation. No real device holds them.</p>
+    <p class="ja">鍵はテスト用の鍵で、このシミュレーションの中でソフトウェアが作って持っています。本物の機器は持っていません。</p>
+  </section>
+
+  <section>
+    <h2>Replay of the checked log <span class="ja">確認済みのログの再生</span></h2>
+    <div>
+      <button data-case="honest" aria-pressed="true">The log as signed <span class="ja">署名どおり</span></button>
+      <button data-case="change" aria-pressed="false">Damage: change one sample <span class="ja">1つの値を変える</span></button>
+      <button data-case="drop" aria-pressed="false">Damage: drop a chunk <span class="ja">チャンクを1つ抜く</span></button>
+      <button data-case="swap" aria-pressed="false">Damage: swap two chunks <span class="ja">2つを入れ替える</span></button>
+    </div>
+    <p id="verdict"></p>
+    <ul id="reasons"></ul>
+    <div id="chunkbar" aria-label="chunks: green checked, red refused"></div>
+    <div class="stage">
+      <div>
+        <canvas id="view" aria-label="3D view of hallway B, drawn from checked rows only"></canvas>
+        <p><button id="play">Play / pause</button> <input id="time" type="range" min="0" max="0" value="0" aria-label="row"></p>
+        <p id="hidden"></p>
+      </div>
+      <table id="panel"><tbody></tbody></table>
+    </div>
+  </section>
+
+  <section>
+    <h2>The permit <span class="ja">許可</span></h2>
+    <table id="permit"><tbody></tbody></table>
+  </section>
+
+  <section>
+    <h2>What the check judges <span class="ja">確認が判定すること</span></h2>
+    <ul id="judged">
+      <li>Which key signed which chunk of the simulator's log, and whether a chunk's bytes are the signed ones, in the order of the log. <span class="ja">どの鍵がログのどのチャンクに署名したか、チャンクのバイトが署名されたものか。</span></li>
+      <li>Both signatures on the record "open door 3 once", and a second use of the permit inside the door controller's log. <span class="ja">「ドア3を一回開ける」記録の両方の署名と、ドア制御機のログでの許可の2回目の使用。</span></li>
+    </ul>
+    <h2>What it does not judge <span class="ja">判定しないこと</span></h2>
+    <ul id="not-judged">
+      <li>The numbers are a simulator's; they say nothing about a real machine. <span class="ja">数字はシミュレータのものです。本物の機械については何も言いません。</span></li>
+      <li>Whether the simulator computed what the log says: the check judges who signed the bytes, not how they were made. <span class="ja">シミュレータがログのとおりに計算したか。確認は誰がバイトに署名したかを判定し、どう作られたかは判定しません。</span></li>
+      <li>When it happened: only the order inside each log. No date is judged. <span class="ja">いつ起きたか。各ログの中の順序だけで、日付は判定しません。</span></li>
+      <li>Whether the log is complete at its end. <span class="ja">ログが最後まで揃っているか。</span></li>
+      <li>Who holds a key: the check does not judge people or organisations. <span class="ja">誰が鍵を持っているか。人や組織は判定しません。</span></li>
+      <li>This is not a safety function. It plays no part in stopping or moving anything. <span class="ja">これは安全機能ではありません。何かを止めたり動かしたりすることには関わりません。</span></li>
+    </ul>
+  </section>
+</main>
+
+<script type="importmap">{"imports": {"three": "../robot-sim/px4/vendor/three/three.module.js"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "../robot-sim/px4/vendor/three/addons/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+const data = await (await fetch("out/door3.json")).json();
+let caseName = "honest", rows = [], idx = 0, playing = false;
+
+// ── 3D: the world from the compiled model's geoms; bodies moved by checked rows only ──────────────
+const canvas = $("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xece9e2);
+const camera = new THREE.PerspectiveCamera(45, 2, 0.05, 100);
+camera.up.set(0, 0, 1);
+camera.position.set(5.5, -6.5, 6.5);
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(7.5, 1.2, 0.5);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(3, -4, 8);
+scene.add(sun);
+
+const q4 = (q) => new THREE.Quaternion(q[1], q[2], q[3], q[0]);
+function mesh(g) {
+  let geo;
+  const s = g.size;
+  if (g.type === "box") geo = new THREE.BoxGeometry(2 * s[0], 2 * s[1], 2 * s[2]);
+  else if (g.type === "sphere") geo = new THREE.SphereGeometry(s[0], 16, 12);
+  else if (g.type === "cylinder") { geo = new THREE.CylinderGeometry(s[0], s[0], 2 * s[1], 24); geo.rotateX(Math.PI / 2); }
+  else if (g.type === "plane") geo = new THREE.PlaneGeometry(2 * s[0], 2 * s[1]);
+  else return null;
+  const c = g.rgba;
+  const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(c[0], c[1], c[2]), roughness: 0.85,
+    transparent: g.name.startsWith("wall") || g.name.startsWith("room3") || g.name.startsWith("lintel"), opacity: 0.55 }));
+  m.position.set(...g.pos);
+  m.quaternion.copy(q4(g.quat));
+  return m;
+}
+const groups = { world: scene };
+const B = data.geoms.bodies;
+for (const name of ["r2", "r2_tray", "r2_wheel_l", "r2_wheel_r", "door_3", "parcel"]) groups[name] = new THREE.Group();
+for (const name of ["r2_tray", "r2_wheel_l", "r2_wheel_r"]) {
+  groups[name].position.set(...B[name].pos); groups[name].quaternion.copy(q4(B[name].quat));
+  groups.r2.add(groups[name]);
+}
+groups.door_3.position.set(...B.door_3.pos);
+for (const name of ["r2", "door_3", "parcel"]) scene.add(groups[name]);
+for (const g of data.geoms.geoms) { const m = mesh(g); if (m) (groups[g.body] || scene).add(m); }
+
+function pose(row) {
+  const [x, y, z, yaw] = row.r2;
+  groups.r2.position.set(x, y, z);
+  groups.r2.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), yaw);
+  const j = row.joints;
+  groups.r2_wheel_l.quaternion.copy(q4(B.r2_wheel_l.quat)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), j.wheel_l[0]));
+  groups.r2_wheel_r.quaternion.copy(q4(B.r2_wheel_r.quat)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), j.wheel_r[0]));
+  groups.r2_tray.quaternion.copy(q4(B.r2_tray.quat)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), j.tray[0]));
+  groups.door_3.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), j.door3_hinge[0]);
+  const p = row.parcel;
+  groups.parcel.position.set(p[0], p[1], p[2]);
+  groups.parcel.quaternion.copy(q4(p.slice(3, 7)));
+}
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== w || canvas.height !== h) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+}
+
+// ── panels ────────────────────────────────────────────────────────────────────────────────────────
+const f = (v, d = 3) => (typeof v === "number" ? v.toFixed(d) : "—");
+function table(id, pairs) {
+  $(id).tBodies[0].replaceChildren(...pairs.map(([k, v]) => {
+    const tr = document.createElement("tr");
+    const a = document.createElement("td"), b = document.createElement("td");
+    a.textContent = k; b.textContent = v; tr.append(a, b); return tr;
+  }));
+}
+function permitState(upto) {
+  // from the events of checked rows only, up to the row shown
+  const ev = rows.slice(0, upto + 1).filter((r) => r.checked && r.row && r.row.event).map((r) => r.row.event);
+  const asks = ev.filter((e) => e.startsWith("ask "));
+  const P = data.permit;
+  if (asks.length === 0) return "Permit: 1, unused / 許可 1 件: 未使用";
+  const used = `Permit: 1, used by record ${P.asks[0].d_seq} in the door controller's notebook`;
+  if (asks.length === 1) return used + " / 許可 1 件: ドア制御機のノートの記録で使用済み";
+  return used + "; a second request citing it was refused / 2回目の依頼は拒否された";
+}
+function chunkOf(i) { return data.cases[caseName].chunks.find((c) => c.i === i); }
+function show() {
+  const r = rows[idx];
+  $("time").value = idx;
+  for (const s of $("chunkbar").children) s.classList.toggle("now", r && Number(s.dataset.i) === r.chunk);
+  if (!r || !r.checked || !r.row || r.row.kind === "header") {
+    const c = r && r.chunk !== null ? chunkOf(r.chunk) : null;
+    $("hidden").textContent = r && r.row && r.row.kind === "header" ? "" :
+      `Not shown: this row is in chunk ${r ? r.chunk : "?"}, which reads INVALID${c && c.reasons.length ? ": " + c.reasons.join("; ") : ""}. / 表示しません: このチャンクは無効です。`;
+    if (!(r && r.row && r.row.kind === "header")) {
+      table("panel", [["time since start (s)", "—"], ["chunk", r ? String(r.chunk) : "—"], ["state", "INVALID: not shown"]]);
+      return;
+    }
+  } else $("hidden").textContent = "";
+  const row = r.row.kind === "header" ? null : r.row;
+  if (row) pose(row);
+  const c = chunkOf(r.chunk);
+  const j = row ? row.joints : {};
+  const P = data.permit;
+  table("panel", [
+    ["time since start (s)", row ? f(row.t, 2) : "0.00"],
+    ["R-2 position x, y, z (m)", row ? row.r2.slice(0, 3).map((v) => f(v)).join(", ") : "—"],
+    ["R-2 heading (rad)", row ? f(row.r2[3]) : "—"],
+    ["wheel speed left, right (rad/s)", row ? `${f(j.wheel_l[1], 2)}, ${f(j.wheel_r[1], 2)}` : "—"],
+    ["wheel force left, right (N·m)", row ? `${f(j.wheel_l[2], 2)}, ${f(j.wheel_r[2], 2)}` : "—"],
+    ["tray angle (rad), force (N·m)", row ? `${f(j.tray[0])}, ${f(j.tray[2], 2)}` : "—"],
+    ["door 3 angle (rad)", row ? f(j.door3_hinge[0]) : "—"],
+    ["door 3 actuator force (N·m)", row ? f(j.door3_hinge[2], 2) : "—"],
+    ["parcel position x, y, z (m)", row ? row.parcel.slice(0, 3).map((v) => f(v)).join(", ") : "—"],
+    ["contacts (count, largest normal force N)", row ? `${row.contacts.length}, ${f(Math.max(0, ...row.contacts.map((k) => k[2])), 1)}` : "—"],
+    ["event", row && row.event ? row.event : ""],
+    ["chunk", `${r.chunk} of ${data.cases[caseName].chunks.length}, record ${c ? c.record : "—"}`],
+    ["chunk sha256 (signed)", c ? c.sha256 : "—"],
+    ["chunk verdict", c ? c.status : "—"],
+    ["permit", permitState(idx)],
+  ]);
+  const seal = (n) => P.seals[n].map((s) => `${s.keyid.split(":")[0]} ${s.sig} (${s.sig_len} chars)`).join("\n");
+  table("permit", [
+    ["request", P.request],
+    ["R-2's signature, two seals", seal("R")],
+    ["door controller's signature, two seals", seal("D")],
+    ["offline check of the record", P.outside_check.verdict.join("; ")],
+    ["permit cited in the door controller's export", String(P.outside_check.cited)],
+    ["second request", P.asks[1] ? P.asks[1].refusal : "—"],
+  ]);
+}
+function load(name) {
+  caseName = name;
+  for (const b of document.querySelectorAll("button[data-case]")) b.setAttribute("aria-pressed", String(b.dataset.case === name));
+  const res = data.cases[name];
+  rows = res.rows;
+  const ok = res.verdict === "VALID";
+  $("verdict").textContent = `${res.verdict} / ${ok ? "有効" : "無効"}` + (res.damaged_chunk !== null ? ` (damaged near chunk ${res.damaged_chunk})` : "");
+  $("verdict").className = ok ? "valid" : "invalid";
+  $("reasons").replaceChildren(...res.chunks.flatMap((c) => c.reasons.map((w) => Object.assign(document.createElement("li"), { textContent: `chunk ${c.i}: ${w}` })))
+    .concat(res.file.map((w) => Object.assign(document.createElement("li"), { textContent: w }))));
+  $("chunkbar").replaceChildren(...res.chunks.map((c) => Object.assign(document.createElement("span"),
+    { className: c.status === "checked" ? "" : "bad", title: `chunk ${c.i}: ${c.status}` , dataset: {} })));
+  [...$("chunkbar").children].forEach((s, k) => { s.dataset.i = res.chunks[k].i; });
+  $("time").max = Math.max(0, rows.length - 1);
+  idx = Math.min(idx, rows.length - 1);
+  show();
+}
+for (const b of document.querySelectorAll("button[data-case]")) b.addEventListener("click", () => load(b.dataset.case));
+$("play").addEventListener("click", () => { playing = !playing; });
+$("time").addEventListener("input", (e) => { idx = Number(e.target.value); show(); });
+const params = new URLSearchParams(location.search);
+load(params.get("case") || "honest");
+if (params.has("t")) { const t = Number(params.get("t")); idx = Math.max(0, rows.findIndex((r) => r.row && r.row.t >= t)); show(); }
+let last = 0;
+function frame(ms) {
+  resize();
+  if (playing && ms - last > 50) { last = ms; idx = (idx + 1) % rows.length; show(); }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

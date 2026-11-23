@@ -1,0 +1,101 @@
+<!--
+  Simulation: no robot moved. World "door3": hallway B with three doors, door 3 on a hinge with an
+  actuator, a delivery robot R-2 on two driven wheels (differential drive) with a tilting tray, and a
+  parcel. Plain shapes, metres and kilograms, to scale. Our own plain design; no maker's robot.
+
+  Hallway B runs along x from 0 to 12 m, 2 m wide (y from -1 to 1), walls 2.4 m high. The north wall
+  (y = 1) has three openings 0.9 m wide, centred at x = 3, 6 and 9. Doors 1 and 2 are closed panels with
+  no joint. Door 3 hangs on a vertical hinge at its west edge and swings into room 3 (y > 1); its
+  actuator is a position servo with a force limit. Room 3 is 3 m by 3 m behind door 3.
+-->
+<mujoco model="door3">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" integrator="implicitfast" gravity="0 0 -9.81"/>
+
+  <default>
+    <geom friction="0.9 0.005 0.0001" condim="3"/>
+    <default class="wall">
+      <geom type="box" rgba="0.86 0.85 0.82 1" contype="1" conaffinity="1"/>
+    </default>
+    <default class="door">
+      <geom type="box" rgba="0.55 0.42 0.30 1" contype="1" conaffinity="1"/>
+    </default>
+  </default>
+
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+  </visual>
+
+  <worldbody>
+    <light pos="6 0 6" dir="0 0 -1" diffuse="0.8 0.8 0.8"/>
+    <geom name="floor" type="plane" size="14 8 0.1" pos="6 1.5 0" rgba="0.74 0.72 0.68 1"/>
+
+    <!-- hallway B: south wall, west and east ends -->
+    <geom name="wall_s" class="wall" size="6 0.05 1.2" pos="6 -1.05 1.2"/>
+    <geom name="wall_w" class="wall" size="0.05 1.1 1.2" pos="-0.05 0 1.2"/>
+    <geom name="wall_e" class="wall" size="0.05 1.1 1.2" pos="12.05 0 1.2"/>
+
+    <!-- north wall, y = 1, in pieces around the three openings (x 2.55-3.45, 5.55-6.45, 8.55-9.45) -->
+    <geom name="wall_n0" class="wall" size="1.275 0.05 1.2" pos="1.275 1.05 1.2"/>
+    <geom name="wall_n1" class="wall" size="1.05 0.05 1.2" pos="4.5 1.05 1.2"/>
+    <geom name="wall_n2" class="wall" size="1.05 0.05 1.2" pos="7.5 1.05 1.2"/>
+    <geom name="wall_n3" class="wall" size="1.275 0.05 1.2" pos="10.725 1.05 1.2"/>
+    <!-- lintels above the openings (door height 2.1 m) -->
+    <geom name="lintel_1" class="wall" size="0.45 0.05 0.15" pos="3 1.05 2.25"/>
+    <geom name="lintel_2" class="wall" size="0.45 0.05 0.15" pos="6 1.05 2.25"/>
+    <geom name="lintel_3" class="wall" size="0.45 0.05 0.15" pos="9 1.05 2.25"/>
+
+    <!-- doors 1 and 2: closed, no joint -->
+    <geom name="door_1" class="door" size="0.44 0.02 1.04" pos="3 1.05 1.05"/>
+    <geom name="door_2" class="door" size="0.44 0.02 1.04" pos="6 1.05 1.05"/>
+
+    <!-- room 3, x 7.5-10.5, y 1.1-4.1 -->
+    <geom name="room3_w" class="wall" size="0.05 1.5 1.2" pos="7.45 2.6 1.2"/>
+    <geom name="room3_e" class="wall" size="0.05 1.5 1.2" pos="10.55 2.6 1.2"/>
+    <geom name="room3_n" class="wall" size="1.6 0.05 1.2" pos="9 4.15 1.2"/>
+
+    <!-- door 3: hinge at its west edge (x = 8.56, y = 1.05); closed at angle 0, opens into room 3 -->
+    <body name="door_3" pos="8.56 1.05 0.01">
+      <joint name="door3_hinge" type="hinge" axis="0 0 1" range="0 1.65" damping="4" armature="0.1"/>
+      <geom name="door_3_panel" class="door" size="0.44 0.02 1.04" pos="0.44 0 1.04" mass="20"/>
+      <geom name="door_3_handle" type="box" size="0.02 0.05 0.02" pos="0.80 -0.05 1.0" rgba="0.3 0.3 0.3 1" mass="0.2"/>
+    </body>
+
+    <!-- R-2: a box base on two driven wheels and two passive ball casters, a tray on a hinge -->
+    <body name="r2" pos="1.0 0 0.12">
+      <freejoint name="r2_base"/>
+      <geom name="r2_body" type="box" size="0.25 0.2 0.08" rgba="0.20 0.33 0.50 1" mass="12"/>
+      <geom name="r2_caster_f" type="sphere" size="0.04" pos="0.2 0 -0.08" friction="0.01 0.0001 0.0001" mass="0.2"/>
+      <geom name="r2_caster_b" type="sphere" size="0.04" pos="-0.2 0 -0.08" friction="0.01 0.0001 0.0001" mass="0.2"/>
+      <body name="r2_wheel_l" pos="0 0.23 -0.02">
+        <joint name="wheel_l" type="hinge" axis="0 1 0" damping="0.01"/>
+        <geom name="r2_wheel_l" type="cylinder" size="0.1 0.025" euler="1.5708 0 0" rgba="0.1 0.1 0.1 1" mass="1" friction="1.2 0.005 0.0001"/>
+      </body>
+      <body name="r2_wheel_r" pos="0 -0.23 -0.02">
+        <joint name="wheel_r" type="hinge" axis="0 1 0" damping="0.01"/>
+        <geom name="r2_wheel_r" type="cylinder" size="0.1 0.025" euler="1.5708 0 0" rgba="0.1 0.1 0.1 1" mass="1" friction="1.2 0.005 0.0001"/>
+      </body>
+      <!-- the tray hinges at its front edge; a positive angle lifts the back and the parcel slides off the front -->
+      <body name="r2_tray" pos="0.22 0 0.10">
+        <joint name="tray" type="hinge" axis="0 1 0" range="0 0.9" damping="2"/>
+        <geom name="r2_tray" type="box" size="0.22 0.18 0.01" pos="-0.22 0 0" rgba="0.75 0.75 0.78 1" mass="0.8" friction="0.5 0.005 0.0001"/>
+        <geom name="r2_tray_lip_l" type="box" size="0.22 0.01 0.03" pos="-0.22 0.18 0.03" rgba="0.75 0.75 0.78 1" mass="0.1"/>
+        <geom name="r2_tray_lip_r" type="box" size="0.22 0.01 0.03" pos="-0.22 -0.18 0.03" rgba="0.75 0.75 0.78 1" mass="0.1"/>
+        <geom name="r2_tray_lip_b" type="box" size="0.01 0.18 0.03" pos="-0.43 0 0.03" rgba="0.75 0.75 0.78 1" mass="0.1"/>
+      </body>
+    </body>
+
+    <!-- the parcel, resting on R-2's tray -->
+    <body name="parcel" pos="0.97 0 0.31">
+      <freejoint name="parcel"/>
+      <geom name="parcel" type="box" size="0.12 0.1 0.075" rgba="0.72 0.55 0.32 1" mass="1.5" friction="0.5 0.005 0.0001"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <velocity name="wheel_l" joint="wheel_l" kv="4" forcerange="-6 6" ctrlrange="-12 12"/>
+    <velocity name="wheel_r" joint="wheel_r" kv="4" forcerange="-6 6" ctrlrange="-12 12"/>
+    <position name="tray" joint="tray" kp="80" kv="4" forcerange="-30 30" ctrlrange="0 0.9"/>
+    <position name="door3" joint="door3_hinge" kp="120" kv="30" forcerange="-60 60" ctrlrange="0 1.6"/>
+  </actuator>
+</mujoco>
