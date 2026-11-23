@@ -28,7 +28,7 @@ FIXTURE = build.FIXTURE
 LOG = os.path.join(FIXTURE, "sim.jsonl")
 MODEL = os.path.join(HERE, "worlds", "door3.xml")
 # The sha256 of the committed log, written by simrun.py --world door3 --seed 7 under MuJoCo.
-PINNED_LOG_SHA256 = "NOT-YET-RECORDED"
+PINNED_LOG_SHA256 = "9512002d13f4de6e119ae193940476503b9890ba99af102d3a742667351bf572"
 
 try:
     import mujoco  # noqa: F401
@@ -237,6 +237,9 @@ class PageInBrowser(unittest.TestCase):
     def test_page_loads_without_a_script_error(self):
         self.assertEqual(self.seen["page_errors"], [])
 
+    def test_page_writes_no_console_error(self):
+        self.assertEqual(self.seen["console_errors"], [])
+
     def test_panel_has_its_15_rows_and_the_permit_its_6(self):
         self.assertEqual(self.seen["panel_rows"], 15)
         self.assertEqual(self.seen["permit_rows"], 6)
@@ -256,6 +259,15 @@ class PageInBrowser(unittest.TestCase):
             self.assertEqual(v["pressed"], "true", name)
             self.assertGreater(v["drawn"]["share"], 0.2, (name, v))
             self.assertGreaterEqual(v["drawn"]["colours"], 8, (name, v))
+
+    def test_three_camera_views_differ_from_each_other(self):
+        # mean brightness difference over the 8 x 8 grid page_check.mjs takes of each view
+        views = {k: v["drawn"]["grid"] for k, v in self.seen["views"].items() if k != "start"}
+        names = sorted(views)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                diff = sum(abs(x - y) for x, y in zip(views[a], views[b])) / len(views[a])
+                self.assertGreater(diff, 8, (a, b, diff))
 
     def test_last_event_stays_on_screen_until_the_next(self):
         # opened at t = 20 s: no row there carries an event; the door opened at about 17.6 s

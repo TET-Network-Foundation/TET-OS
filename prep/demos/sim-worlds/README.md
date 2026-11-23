@@ -6,15 +6,22 @@ Local only, throwaway. There is no real robot, no real door and no real building
 made-up chain: made and kept in software, in this simulation. No real device holds them. Nothing is
 sent anywhere.
 
-## Status: not finished
+## Status: the log is committed and pinned
 
-The real simulator log is **not committed yet**. `simrun.py` has run on one machine (Linux x86_64,
-Python 3.13, MuJoCo 4.0.1, drawing off-screen); two runs there wrote the same `sim.jsonl`, byte for
-byte. That log was made before the last row of a run was tagged `"event": "run ends"`, so it is not the
-one to pin. MuJoCo is not installed on the machine this was written on. `fixtures/door3-seed7/` does
-not exist yet and the tests that read it fail. Until the log is made again, committed, and its sha256
-pinned in `test_simworlds.py`, with the platform it was made on written here, this folder shows nothing.
-The byte-for-byte repeat will be claimed only on that platform.
+`fixtures/door3-seed7/` holds the three files of one run of `simrun.py --world door3 --seed 7`:
+`sim.jsonl` (the simulator's log, 485,485 bytes, 903 lines), `geoms.json` and `permit.json`. The run
+was made on Linux x86_64 with Python 3.13.18 and MuJoCo 4.0.1, drawing off-screen. Two runs there wrote
+the same `sim.jsonl`, byte for byte, and the same `geoms.json`. The byte-for-byte repeat is claimed only
+on that platform.
+
+`permit.json` does not repeat: every run makes a new permit id and new test keys, so its records and
+signatures differ from run to run. The committed one is the one that belongs to this run of the log.
+Only the log is pinned: its sha256 is `PINNED_LOG_SHA256` in `test_simworlds.py`.
+
+Where the tests ran: Fixture, Permit, Page and PageInBrowser ran on that Linux machine and on a Mac
+(Apple silicon, Python 3.14) without MuJoCo. The Simulator test, which runs the simulator again and
+compares the log with the committed one, ran only on the Linux machine. On the Mac it is skipped, and
+says why: MuJoCo is not installed there.
 
 ## What it is
 
@@ -49,7 +56,8 @@ One core and one world.
   view that follows R-2, and a fixed view at door 3. The panel keeps the last event, with its time, until
   the next one.
 - `page_check.mjs`: opens the page in a headless Chromium, served on 127.0.0.1 only, and reports what it
-  saw; the `PageInBrowser` tests read that report. It installs nothing: it uses a `playwright-core`
+  saw (script errors, console errors, requests that leave 127.0.0.1, and a coarse picture of each
+  camera view, so the test can tell that the three views differ); the `PageInBrowser` tests read that report. It installs nothing: it uses a `playwright-core`
   already on the machine (`PLAYWRIGHT_CORE`) and that one's cached full Chromium. Without one, those
   tests skip and say why. CI does not run them.
 
@@ -67,11 +75,13 @@ What a clone can run **without MuJoCo** (needs a tet-cli build):
 RISC0_SKIP_BUILD=1 cargo build -p tet-cli
 TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/test_simworlds.py   # Simulator tests skip without MuJoCo
 TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/build.py            # writes out/door3.json from the committed log
-TET_CLI=$PWD/target/debug/tet-cli bash prep/demos/sim-worlds/controls.sh            # each control must make its test fail
 python3 -m http.server --bind 127.0.0.1 -d prep/demos 8000                           # then open /sim-worlds/page.html
-# the page in a headless browser; SIM_WORLDS_RUN names a simrun.py output while no fixture is committed
+# the page in a headless browser; SIM_WORLDS_RUN names another simrun.py output to build it from
 PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core TET_CLI=$PWD/target/debug/tet-cli \
   python3 -m unittest prep/demos/sim-worlds/test_simworlds.py -k PageInBrowser
+# each control must make its test fail; the two browser controls need PLAYWRIGHT_CORE (exit 3 without it)
+PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core TET_CLI=$PWD/target/debug/tet-cli \
+  bash prep/demos/sim-worlds/controls.sh
 ```
 
 What **needs MuJoCo** (a private environment, nothing system-wide):

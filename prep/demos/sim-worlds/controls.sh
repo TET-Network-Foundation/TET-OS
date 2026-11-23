@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Negative controls for test_simworlds.py, as in ../home-permit/controls.sh. Each control copies the
-# files the tests run (notebook.py, the two-party sketch, the PX4 signer, tetcli_path.py, this folder)
-# into a scratch tree with the repo's layout, breaks ONE check there by replacing one exact line, and
-# runs the one test named for that check. Each must FAIL by its own assertion: the output must hold
-# "FAIL: <that test>" and no "ERROR:" line. An error (a crash, a failure in setUpClass) or any other
-# non-zero exit is not a failed control.
-# Exit 0 only if every control made its test fail that way and every replaced line was found once;
-# 1 otherwise; 2 if tet-cli is missing.
+# files the tests run (notebook.py, the two-party sketch, the PX4 signer and vendored three.js,
+# tetcli_path.py, this folder) into a scratch tree with the repo's layout, breaks ONE check there by
+# replacing one exact line, and runs the one test named for that check. Each must FAIL by its own
+# assertion: the output must hold "FAIL: <that test>" and no "ERROR:" line. An error (a crash, a
+# failure in setUpClass) or any other non-zero exit is not a failed control.
+# The pin's control is not a line: it changes one byte of the committed log and runs the pin test.
+# The PageInBrowser controls need a playwright-core (PLAYWRIGHT_CORE, as for the tests); without one
+# they are reported "not run" and the script exits 3.
+# Exit 0 only if every control ran, made its test fail that way, and every replaced line was found
+# once; 1 if one did not; 2 if tet-cli is missing; 3 if every control that ran failed as it must but
+# the browser controls could not run.
 #
-#   TET_CLI=path/to/tet-cli bash prep/demos/sim-worlds/controls.sh
+#   PLAYWRIGHT_CORE=path/to/playwright-core TET_CLI=path/to/tet-cli bash prep/demos/sim-worlds/controls.sh
 #
 # Not covered here: the door's gate in simrun.py (the actuator gets its target only after the notebook
 # wrote the record) runs only under MuJoCo; its test is Simulator, skipped where MuJoCo is absent.
@@ -32,31 +36,32 @@ controls=(
   'test-keys|prep/demos/sim-worlds/page.html|    <p id="test-keys">The keys are test keys, made and kept in software, in this simulation. No real device holds them.</p>|    <p id="test-keys">The keys are real.</p>|Page.test_page_says_test_keys_and_simulator_numbers'
   'page-checked|prep/demos/sim-worlds/page.html|  if (!r \|\| !r.checked \|\| !r.row \|\| r.row.kind === "header") {|  if (!r \|\| !r.row \|\| r.row.kind === "header") {|Page.test_page_draws_only_rows_marked_checked'
   'wording|prep/demos/sim-worlds/page.html|  <h1>Door 3: a delivery robot, a door controller, one one-time permit <span class="ja">配達ロボットとドアの制御機、一回だけの許可</span></h1>|  <h1>Door 3: an Optimus robot</h1>|Page.test_page_and_readme_keep_the_wording_rules'
+  'views-differ|prep/demos/sim-worlds/page.html|  if (VIEWS[name]) { camera.position.set(...VIEWS[name].pos); controls.target.set(...VIEWS[name].target); }|  if (VIEWS[name]) { camera.position.set(...VIEWS.close.pos); controls.target.set(...VIEWS.close.target); }|PageInBrowser.test_three_camera_views_differ_from_each_other'
+  'console-error|prep/demos/sim-worlds/page.html|setView("close");|setView("close"); console.error("control: console-error");|PageInBrowser.test_page_writes_no_console_error'
 )
 
 bad=0
 n=0
-for c in "${controls[@]}"; do
-  c="${c//\\|/$'\x1f'}"
-  IFS='|' read -r name file old new test <<<"$c"
-  old="${old//$'\x1f'/|}"; new="${new//$'\x1f'/|}"
-  tree="$scratch/$name"
+notrun=0
+total=$(( ${#controls[@]} + 1 ))
+have_browser=0
+[ -n "${PLAYWRIGHT_CORE:-}" ] && [ -d "$PLAYWRIGHT_CORE" ] && command -v node >/dev/null && have_browser=1
+
+copy_tree() {
+  local tree="$1"
   mkdir -p "$tree/tools" "$tree/prep/demos/robot-sim/px4"
   cp -R "$repo/tools/machine-notebook" "$tree/tools/"
   cp "$repo/prep/demos/tetcli_path.py" "$tree/prep/demos/"
   cp -R "$repo/prep/demos/two-party-v0" "$repo/prep/demos/sim-worlds" "$tree/prep/demos/"
   cp "$repo"/prep/demos/robot-sim/px4/*.py "$tree/prep/demos/robot-sim/px4/"
-  python3 - "$tree/$file" "$old" "$new" <<'PY'
-import sys
-p, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
-lines = open(p, encoding="utf-8").read().split("\n")
-n = lines.count(old)
-if n != 1:
-    sys.exit(f"expected the line once, found it {n} times")
-lines[lines.index(old)] = new
-open(p, "w", encoding="utf-8").write("\n".join(lines))
-PY
-  if [ $? -ne 0 ]; then echo "control $name: line not found once in $file"; bad=1; continue; fi
+  # the page imports the vendored three.js; only the browser tests read it
+  cp -R "$repo/prep/demos/robot-sim/px4/vendor" "$tree/prep/demos/robot-sim/px4/"
+  rm -rf "$tree/prep/demos/sim-worlds/out" "$tree/prep/demos/sim-worlds/__pycache__"
+}
+
+# judge NAME TEST TREE: run the one test in the broken tree; it must FAIL by its own assertion.
+judge() {
+  local name="$1" test="$2" tree="$3" rc fail_line
   python3 "$tree/prep/demos/sim-worlds/test_simworlds.py" "$test" >"$tree/out.log" 2>&1
   rc=$?
   fail_line="$(grep -E "^FAIL: ${test##*.} " "$tree/out.log" | head -1)"
@@ -69,6 +74,47 @@ PY
     echo "control $name: fails by its assertion, as it must: $fail_line"
     n=$((n + 1))
   fi
+}
+
+# The pin: one byte of the committed log changed (a digit of the first row's time), nothing else.
+tree="$scratch/pin"
+copy_tree "$tree"
+python3 -c '
+import sys
+p = sys.argv[1]
+buf = bytearray(open(p, "rb").read())
+row = buf.index(b"\n") + 1                  # start of the first row after the header
+at = buf.index(b"\"t\":", row) + 4          # first digit of that row time
+assert chr(buf[at]).isdigit(), buf[at - 5:at + 5]
+buf[at] = ord("1") if buf[at] != ord("1") else ord("2")
+open(p, "wb").write(buf)
+' "$tree/prep/demos/sim-worlds/fixtures/door3-seed7/sim.jsonl" || { echo "control pin: could not change the byte"; bad=1; }
+judge pin Fixture.test_committed_log_is_the_pinned_one "$tree"
+
+for c in "${controls[@]}"; do
+  c="${c//\\|/$'\x1f'}"
+  IFS='|' read -r name file old new test <<<"$c"
+  old="${old//$'\x1f'/|}"; new="${new//$'\x1f'/|}"
+  if [ "${test%%.*}" = PageInBrowser ] && [ $have_browser -eq 0 ]; then
+    echo "control $name: not run (PLAYWRIGHT_CORE does not name a playwright-core folder, or node is missing)"
+    notrun=$((notrun + 1)); continue
+  fi
+  tree="$scratch/$name"
+  copy_tree "$tree"
+  python3 - "$tree/$file" "$old" "$new" <<'PY'
+import sys
+p, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = open(p, encoding="utf-8").read().split("\n")
+n = lines.count(old)
+if n != 1:
+    sys.exit(f"expected the line once, found it {n} times")
+lines[lines.index(old)] = new
+open(p, "w", encoding="utf-8").write("\n".join(lines))
+PY
+  if [ $? -ne 0 ]; then echo "control $name: line not found once in $file"; bad=1; continue; fi
+  judge "$name" "$test" "$tree"
 done
-echo "controls failed by their assertion: $n of ${#controls[@]}"
-exit $bad
+echo "controls failed by their assertion: $n of $total; not run: $notrun"
+[ $bad -ne 0 ] && exit 1
+[ $notrun -ne 0 ] && exit 3
+exit 0

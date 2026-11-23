@@ -39,7 +39,7 @@ await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const port = server.address().port;
 
 const run = fs.mkdtempSync(path.join(os.tmpdir(), "sim-worlds-page-"));
-const result = { page_errors: [], outside_requests: [], panel_rows: 0, permit_rows: 0, views: {} };
+const result = { page_errors: [], console_errors: [], outside_requests: [], panel_rows: 0, permit_rows: 0, views: {} };
 let ctx;
 try {
   ctx = await chromium.launchPersistentContext(path.join(run, "profile"), {
@@ -54,6 +54,7 @@ try {
   });
   const page = ctx.pages()[0] || (await ctx.newPage());
   page.on("pageerror", (e) => result.page_errors.push(String(e.message || e)));
+  page.on("console", (m) => { if (m.type() === "error") result.console_errors.push(m.text()); });
   await page.goto(`http://127.0.0.1:${port}/sim-worlds/${htmlName}?t=20`, { waitUntil: "load" });
   await page.waitForTimeout(1500);
   const count = (sel) => page.evaluate((s) => document.querySelectorAll(s).length, sel);
@@ -72,12 +73,20 @@ try {
     // count of distinct colours (to 1/16) tells a drawn scene from a flat fill.
     let n = 0;
     const colours = new Set();
+    // A coarse picture of the view: mean brightness of each cell of an 8 x 8 grid, so the test can
+    // tell whether two camera views show different things.
+    const grid = new Array(64).fill(0), cells = new Array(64).fill(0);
     for (let i = 0; i < d.length; i += 4) {
       if (d[i + 3] !== 255) continue;
       colours.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4));
+      const px = (i / 4) % t.width, py = Math.floor(i / 4 / t.width);
+      const cell = Math.floor((py * 8) / t.height) * 8 + Math.floor((px * 8) / t.width);
+      grid[cell] += (d[i] + d[i + 1] + d[i + 2]) / 3;
+      cells[cell]++;
       if (Math.abs(d[i] - 0xec) + Math.abs(d[i + 1] - 0xe9) + Math.abs(d[i + 2] - 0xe2) > 24) n++;
     }
-    return { share: n / (d.length / 4), colours: colours.size };
+    return { share: n / (d.length / 4), colours: colours.size,
+             grid: grid.map((v, k) => (cells[k] ? Math.round(v / cells[k]) : 0)) };
   });
   result.views.start = await drawn();
   for (const b of await page.$$("button[data-view]")) {
