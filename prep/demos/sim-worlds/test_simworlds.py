@@ -197,6 +197,74 @@ class Page(unittest.TestCase):
         self.assertLess(self.html.index("if (!r || !r.checked || !r.row"), self.html.index("if (row) pose(row);"))
 
 
+def browser_skip_reason():
+    """Why the page cannot be opened here, or None. Installs nothing; CI has no browser for it."""
+    pw = os.environ.get("PLAYWRIGHT_CORE")
+    if not pw or not os.path.isdir(pw):
+        return "PLAYWRIGHT_CORE does not name a playwright-core folder here (CI does not set it)"
+    if not shutil.which("node"):
+        return "node is not on PATH"
+    if not os.path.exists(os.path.join(PAGE_RUN, "sim.jsonl")):
+        return "no simulator log to build the page from (set SIM_WORLDS_RUN to a simrun.py output)"
+    return None
+
+
+# The run the page is built from: the committed fixture, or a simrun.py output named by SIM_WORLDS_RUN.
+PAGE_RUN = os.environ.get("SIM_WORLDS_RUN") or FIXTURE
+
+
+class PageInBrowser(unittest.TestCase):
+    """Opens page.html in a headless Chromium (page_check.mjs), served on 127.0.0.1 only."""
+
+    @classmethod
+    def setUpClass(cls):
+        why = browser_skip_reason()
+        if why:
+            raise unittest.SkipTest(why)
+        cls.tmp = tempfile.mkdtemp(prefix="sim-worlds-page-test-")
+        build.build(PAGE_RUN, cls.tmp)
+        import subprocess
+        p = subprocess.run(["node", os.path.join(HERE, "page_check.mjs"), os.path.join(cls.tmp, "door3.json")],
+                           capture_output=True, text=True, timeout=180)
+        if p.returncode != 0:
+            raise AssertionError(f"page_check.mjs exited {p.returncode}: {p.stderr.strip()[-400:]}")
+        cls.seen = json.loads(p.stdout.strip().splitlines()[-1])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def test_page_loads_without_a_script_error(self):
+        self.assertEqual(self.seen["page_errors"], [])
+
+    def test_panel_has_its_15_rows_and_the_permit_its_6(self):
+        self.assertEqual(self.seen["panel_rows"], 15)
+        self.assertEqual(self.seen["permit_rows"], 6)
+
+    def test_view_is_drawn_not_blank(self):
+        v = self.seen["views"]["start"]
+        self.assertGreater(v["share"], 0.2, v)
+        self.assertGreaterEqual(v["colours"], 8, v)
+
+    def test_no_request_leaves_127_0_0_1(self):
+        self.assertEqual(self.seen["outside_requests"], [])
+
+    def test_three_camera_views_each_draw_and_are_pressed_from_the_keyboard(self):
+        views = {k: v for k, v in self.seen["views"].items() if k != "start"}
+        self.assertEqual(sorted(views), ["close", "door", "follow"])
+        for name, v in views.items():
+            self.assertEqual(v["pressed"], "true", name)
+            self.assertGreater(v["drawn"]["share"], 0.2, (name, v))
+            self.assertGreaterEqual(v["drawn"]["colours"], 8, (name, v))
+
+    def test_last_event_stays_on_screen_until_the_next(self):
+        # opened at t = 20 s: no row there carries an event; the door opened at about 17.6 s
+        self.assertRegex(self.seen["event_shown"] or "", r"^1[0-9]\.[0-9]{2} s: ask 1: door 3 opens$")
+
+    def test_banner_is_on_screen(self):
+        self.assertTrue((self.seen["banner"] or "").startswith("simulation: no robot moved"), self.seen["banner"])
+
+
 @unittest.skipUnless(HAVE_MUJOCO, "MuJoCo is not installed here (CI does not install it); the run needs the simulator")
 class Simulator(unittest.TestCase):
     def test_a_run_with_seed_7_writes_the_committed_log_bit_for_bit(self):

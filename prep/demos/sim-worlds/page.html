@@ -68,6 +68,11 @@
     <div id="chunkbar" aria-label="chunks: green checked, red refused"></div>
     <div class="stage">
       <div>
+        <p role="group" aria-label="camera / カメラ">
+          <button data-view="close" aria-pressed="true">Hallway, close <span class="ja">廊下 (近く)</span></button>
+          <button data-view="follow" aria-pressed="false">Follow R-2 <span class="ja">R-2 を追う</span></button>
+          <button data-view="door" aria-pressed="false">At door 3 <span class="ja">ドア 3</span></button>
+        </p>
         <canvas id="view" aria-label="3D view of hallway B, drawn from checked rows only"></canvas>
         <p><button id="play">Play / pause</button> <input id="time" type="range" min="0" max="0" value="0" aria-label="row"></p>
         <p id="hidden"></p>
@@ -115,9 +120,23 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xece9e2);
 const camera = new THREE.PerspectiveCamera(45, 2, 0.05, 100);
 camera.up.set(0, 0, 1);
-camera.position.set(5.5, -6.5, 6.5);
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(7.5, 1.2, 0.5);
+// Fixed views, in metres in the world's frame; "follow" is placed from R-2's checked pose each frame.
+const VIEWS = { close: { pos: [2.6, -0.7, 3.9], target: [6.8, 0.7, 0.2] },
+                door: { pos: [8.0, -0.85, 1.75], target: [9.0, 2.2, 0.4] } };
+let view = "close";
+function setView(name) {
+  view = name;
+  for (const b of document.querySelectorAll("button[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === name));
+  if (VIEWS[name]) { camera.position.set(...VIEWS[name].pos); controls.target.set(...VIEWS[name].target); }
+  controls.enabled = name !== "follow";
+}
+function follow() {
+  // behind R-2 and above it, looking at it; uses the pose last drawn, which came from a checked row
+  const p = groups.r2.position, back = new THREE.Vector3(-1.9, -0.9, 0).applyQuaternion(groups.r2.quaternion);
+  camera.position.set(p.x + back.x, p.y + back.y, p.z + 1.3);
+  camera.lookAt(p.x, p.y, p.z + 0.25);
+}
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.4);
 sun.position.set(3, -4, 8);
@@ -187,6 +206,14 @@ function permitState(upto) {
   if (asks.length === 1) return used + " / 許可 1 件: ドア制御機のノートの記録で使用済み";
   return used + "; a second request citing it was refused / 2回目の依頼は拒否された";
 }
+function lastEvent(upto) {
+  // the latest event among checked rows up to the row shown; it stays until the next one
+  for (let k = upto; k >= 0; k--) {
+    const r = rows[k];
+    if (r && r.checked && r.row && r.row.event) return `${f(r.row.t, 2)} s: ${r.row.event}`;
+  }
+  return "";
+}
 function chunkOf(i) { return data.cases[caseName].chunks.find((c) => c.i === i); }
 function show() {
   const r = rows[idx];
@@ -217,7 +244,7 @@ function show() {
     ["door 3 actuator force (N·m)", row ? f(j.door3_hinge[2], 2) : "—"],
     ["parcel position x, y, z (m)", row ? row.parcel.slice(0, 3).map((v) => f(v)).join(", ") : "—"],
     ["contacts (count, largest normal force N)", row ? `${row.contacts.length}, ${f(Math.max(0, ...row.contacts.map((k) => k[2])), 1)}` : "—"],
-    ["event", row && row.event ? row.event : ""],
+    ["last event", lastEvent(idx)],
     ["chunk", `${r.chunk} of ${data.cases[caseName].chunks.length}, record ${c ? c.record : "—"}`],
     ["chunk sha256 (signed)", c ? c.sha256 : "—"],
     ["chunk verdict", c ? c.status : "—"],
@@ -244,13 +271,15 @@ function load(name) {
   $("reasons").replaceChildren(...res.chunks.flatMap((c) => c.reasons.map((w) => Object.assign(document.createElement("li"), { textContent: `chunk ${c.i}: ${w}` })))
     .concat(res.file.map((w) => Object.assign(document.createElement("li"), { textContent: w }))));
   $("chunkbar").replaceChildren(...res.chunks.map((c) => Object.assign(document.createElement("span"),
-    { className: c.status === "checked" ? "" : "bad", title: `chunk ${c.i}: ${c.status}` , dataset: {} })));
+    { className: c.status === "checked" ? "" : "bad", title: `chunk ${c.i}: ${c.status}` })));
   [...$("chunkbar").children].forEach((s, k) => { s.dataset.i = res.chunks[k].i; });
   $("time").max = Math.max(0, rows.length - 1);
   idx = Math.min(idx, rows.length - 1);
   show();
 }
 for (const b of document.querySelectorAll("button[data-case]")) b.addEventListener("click", () => load(b.dataset.case));
+for (const b of document.querySelectorAll("button[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
+setView("close");
 $("play").addEventListener("click", () => { playing = !playing; });
 $("time").addEventListener("input", (e) => { idx = Number(e.target.value); show(); });
 const params = new URLSearchParams(location.search);
@@ -260,7 +289,7 @@ let last = 0;
 function frame(ms) {
   resize();
   if (playing && ms - last > 50) { last = ms; idx = (idx + 1) % rows.length; show(); }
-  controls.update();
+  if (view === "follow") follow(); else controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

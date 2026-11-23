@@ -8,10 +8,13 @@ sent anywhere.
 
 ## Status: not finished
 
-The real simulator log is **not committed yet**. MuJoCo has not been installed on the machine this was
-written on, so `simrun.py` has never run, `fixtures/door3-seed7/` does not exist, and the tests that read
-it fail. Everything below that needs that log is written but not yet run. Until the log is committed and
-its sha256 is pinned in `test_simworlds.py`, this folder shows nothing.
+The real simulator log is **not committed yet**. `simrun.py` has run on one machine (Linux x86_64,
+Python 3.13, MuJoCo 4.0.1, drawing off-screen); two runs there wrote the same `sim.jsonl`, byte for
+byte. That log was made before the last row of a run was tagged `"event": "run ends"`, so it is not the
+one to pin. MuJoCo is not installed on the machine this was written on. `fixtures/door3-seed7/` does
+not exist yet and the tests that read it fail. Until the log is made again, committed, and its sha256
+pinned in `test_simworlds.py`, with the platform it was made on written here, this folder shows nothing.
+The byte-for-byte repeat will be claimed only on that platform.
 
 ## What it is
 
@@ -25,7 +28,8 @@ One core and one world.
   writes the simulator's log, `sim.jsonl`. Line 1 is a header: the model file's sha256, the time step,
   the seed and the MuJoCo version. Then a row every 0.05 s of simulation time: seconds since the start of
   the run, R-2's position and heading, every joint's angle, velocity and actuator force, every contact
-  with its normal force, and the parcel's position. A row where something happened carries `event`.
+  with its normal force, and the parcel's position. A row where something happened carries `event`; so
+  does the last row, written when the episode stops, off the 0.05 s grid (`"event": "run ends"`).
 - `permit.py`: the one-time permit. Two notebooks: R (R-2, the operator's side) and D (door 3's
   controller, the building's side). D holds one permit, "open door 3 once". The record is made, checked
   and signed by both sides with the two-party sketch in `../two-party-v0`, brought in unchanged, with the
@@ -41,7 +45,13 @@ One core and one world.
   sample changed; the middle chunk dropped; two chunks swapped). Writes `out/door3.json` for the page.
 - `page.html`: a 3D view of hallway B with the three.js vendored in `../robot-sim/px4/vendor/three`,
   replaying only rows that the check marked checked, and panels with every number. Three buttons show
-  the damaged copies and which chunk reads INVALID and why.
+  the damaged copies and which chunk reads INVALID and why. Three camera buttons: the hallway close, a
+  view that follows R-2, and a fixed view at door 3. The panel keeps the last event, with its time, until
+  the next one.
+- `page_check.mjs`: opens the page in a headless Chromium, served on 127.0.0.1 only, and reports what it
+  saw; the `PageInBrowser` tests read that report. It installs nothing: it uses a `playwright-core`
+  already on the machine (`PLAYWRIGHT_CORE`) and that one's cached full Chromium. Without one, those
+  tests skip and say why. CI does not run them.
 
 ## The episode
 
@@ -59,6 +69,9 @@ TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/test_simworlds.p
 TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/build.py            # writes out/door3.json from the committed log
 TET_CLI=$PWD/target/debug/tet-cli bash prep/demos/sim-worlds/controls.sh            # each control must make its test fail
 python3 -m http.server --bind 127.0.0.1 -d prep/demos 8000                           # then open /sim-worlds/page.html
+# the page in a headless browser; SIM_WORLDS_RUN names a simrun.py output while no fixture is committed
+PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core TET_CLI=$PWD/target/debug/tet-cli \
+  python3 -m unittest prep/demos/sim-worlds/test_simworlds.py -k PageInBrowser
 ```
 
 What **needs MuJoCo** (a private environment, nothing system-wide):
