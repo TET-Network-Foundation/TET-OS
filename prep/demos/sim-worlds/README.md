@@ -18,10 +18,12 @@ on that platform.
 signatures differ from run to run. The committed one is the one that belongs to this run of the log.
 Only the log is pinned: its sha256 is `PINNED_LOG_SHA256` in `test_simworlds.py`.
 
-Where the tests ran: Fixture, Permit, Page and PageInBrowser ran on that Linux machine and on a Mac
-(Apple silicon, Python 3.14) without MuJoCo. The Simulator test, which runs the simulator again and
-compares the log with the committed one, ran only on the Linux machine. On the Mac it is skipped, and
-says why: MuJoCo is not installed there.
+Where the tests ran: on the Linux machine, 25 tests of the version before the log was committed,
+all ok (Fixture, Permit, Page, seven PageInBrowser tests, and Simulator). The two browser tests added
+since (no console error; the three camera views differ) and the pin, as committed, ran only on a Mac
+(Python 3.14) without MuJoCo. The Simulator test, which runs the simulator again and compares the log
+with the committed one, ran only on the Linux machine. On the Mac it is skipped, and says why: MuJoCo is
+not installed there. CI runs none of these tests.
 
 ## What it is
 
