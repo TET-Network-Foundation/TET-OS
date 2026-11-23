@@ -226,7 +226,11 @@ def run(world, seed, out_dir, work):
         going = ep.control()
         mj.mj_step(model, data)
         steps += 1
-        if steps % every == 0 or ep.event or not going:
+        if not going and not ep.event:
+            # The episode's last row is written when it stops, which is off the 20 Hz grid; it is an
+            # event row, so a reader of the regular rows sees only the grid.
+            ep.event = "run ends"
+        if steps % every == 0 or ep.event:
             row = ep.row()
             if ep.event:
                 row["event"] = ep.event
