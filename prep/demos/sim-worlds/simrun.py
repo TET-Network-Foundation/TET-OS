@@ -110,7 +110,7 @@ class Door3Episode:
                 self.drive(0, 0)
                 done = True
             else:
-                err = wrap(math.pi / 2 - yaw) + 2.0 * (x - 9.0)
+                err = wrap(math.pi / 2 - yaw) - 2.0 * (x - 9.0)  # reversing: the sign of the offset term flips
                 self.drive(-min(0.5, 1.2 * dist), 3 * err)
         elif st[0] == "face":
             err = wrap(st[1] - yaw)

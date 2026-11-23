@@ -54,19 +54,20 @@
     <geom name="room3_e" class="wall" size="0.05 1.5 1.2" pos="10.55 2.6 1.2"/>
     <geom name="room3_n" class="wall" size="1.6 0.05 1.2" pos="9 4.15 1.2"/>
 
-    <!-- door 3: hinge at its west edge (x = 8.56, y = 1.05); closed at angle 0, opens into room 3 -->
-    <body name="door_3" pos="8.56 1.05 0.01">
+    <!-- door 3: hinge at its west edge (x = 8.58, y = 1.05), so the panel's back corner clears wall_n2 (x <= 8.55)
+         at every angle; closed at angle 0, opens into room 3 -->
+    <body name="door_3" pos="8.58 1.05 0.01">
       <joint name="door3_hinge" type="hinge" axis="0 0 1" range="0 1.65" damping="4" armature="0.1"/>
-      <geom name="door_3_panel" class="door" size="0.44 0.02 1.04" pos="0.44 0 1.04" mass="20"/>
-      <geom name="door_3_handle" type="box" size="0.02 0.05 0.02" pos="0.80 -0.05 1.0" rgba="0.3 0.3 0.3 1" mass="0.2"/>
+      <geom name="door_3_panel" class="door" size="0.43 0.02 1.04" pos="0.43 0 1.04" mass="20"/>
+      <geom name="door_3_handle" type="box" size="0.02 0.05 0.02" pos="0.78 -0.05 1.0" rgba="0.3 0.3 0.3 1" mass="0.2"/>
     </body>
 
     <!-- R-2: a box base on two driven wheels and two passive ball casters, a tray on a hinge -->
     <body name="r2" pos="1.0 0 0.12">
       <freejoint name="r2_base"/>
       <geom name="r2_body" type="box" size="0.25 0.2 0.08" rgba="0.20 0.33 0.50 1" mass="12"/>
-      <geom name="r2_caster_f" type="sphere" size="0.04" pos="0.2 0 -0.08" friction="0.01 0.0001 0.0001" mass="0.2"/>
-      <geom name="r2_caster_b" type="sphere" size="0.04" pos="-0.2 0 -0.08" friction="0.01 0.0001 0.0001" mass="0.2"/>
+      <geom name="r2_caster_f" type="sphere" size="0.04" pos="0.2 0 -0.08" friction="0.01 0.0001 0.0001" priority="1" mass="0.2"/>
+      <geom name="r2_caster_b" type="sphere" size="0.04" pos="-0.2 0 -0.08" friction="0.01 0.0001 0.0001" priority="1" mass="0.2"/>
       <body name="r2_wheel_l" pos="0 0.23 -0.02">
         <joint name="wheel_l" type="hinge" axis="0 1 0" damping="0.01"/>
         <geom name="r2_wheel_l" type="cylinder" size="0.1 0.025" euler="1.5708 0 0" rgba="0.1 0.1 0.1 1" mass="1" friction="1.2 0.005 0.0001"/>
