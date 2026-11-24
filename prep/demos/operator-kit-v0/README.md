@@ -77,7 +77,7 @@ it is not switched off here.
 The plan is to stamp the hand-over record's hash on a **local test chain** (its own chain id and
 genesis, never a public node; no public TET node runs today). Nothing in this version does it, and
 nothing pretends to. Exactly what it will need (survey: `prep/design/CHAIN-ANCHOR-OPTIONS.md`,
-checked against main c05fd42):
+checked against this branch's base c05fd42):
 
 - **a running local TET node** (`TET-Core` from this repository, its own chain id), and a test wallet
   on it holding at least the 1,000 µTET file fee;

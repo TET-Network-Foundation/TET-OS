@@ -2,7 +2,8 @@
 
 A read-only survey, written for the operator kit (`prep/demos/operator-kit-v0`), whose chain step is
 planned and not built. No code was changed for this note, no node was started, and no transaction was
-sent. Checked against this branch's base, main at c05fd42, and the `tet-cli` binary built from this
+sent. Checked against this branch's base, c05fd42 (the merge of PR #286; local `main` and `origin/main` as
+last fetched are older and do not contain it), and the `tet-cli` binary built from this
 repository on 2026-11-22.
 
 **The honest limit, for every path below:** no public TET node runs today. Any anchor made now is on
@@ -117,9 +118,10 @@ block". The stamping code under it is `anchorRecord()` in `tet-network/ui/app/li
 called from `GenuinePanel.tsx`:
 
 1. upload the record, encrypted to its signer (`POST /files/upload`);
-2. get its `FileFee` submitted (`settleFileFee()` in `files_fee.ts`: either `"self"`, a signed
-   `TxV1::FileFee` to `POST /files/fee`, or `"demo-sponsor"`, a `SponsorFeeRequestV1` to
-   `POST /demo/files/sponsor-fee`);
+2. get its `FileFee` submitted (`settleFileFee()` in `files_fee.ts`, which has a `"self"` mode, a
+   signed `TxV1::FileFee` to `POST /files/fee`, and a `"demo-sponsor"` mode, a `SponsorFeeRequestV1`
+   to `POST /demo/files/sponsor-fee`; `anchorRecord()` calls only `"demo-sponsor"` and stops unless
+   the fee comes back sponsored, so the /try path today needs a node with a sponsor configured);
 3. wait until that transaction is mined (`checkStamp()`);
 4. give the node the full hash and the transaction (`publishAnchor()` in `proof_code.ts`,
    `POST /sigs/publish` with `anchor_tx`), so `check_anchor` can tie the 128-bit `file_id` back to
