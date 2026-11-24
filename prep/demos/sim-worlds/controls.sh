@@ -59,6 +59,7 @@ controls=(
   'log-verdict-scope|prep/demos/sim-worlds/page.html|    `. Covers only: the log notebook'\''s signatures over these ${res.chunks.length} chunks'\'' bytes, each chunk'\''s sha256, and their order in the file. / ログのチャンクの署名、各チャンクの sha256、順序だけ。`;|    "";|PageInBrowser.test_the_pins_line_and_the_log_verdicts_scope_are_on_the_page'
   'summary-not-from-record|prep/demos/sim-worlds/build.py|    return {"record_sha256": tp.sha(record), "summary": rec["summary"],|    return {"record_sha256": tp.sha(record), "summary": "open door 3 once",|RecordBoxIsTheSignedRecord.test_editing_the_signed_summary_flips_the_verdict'
   'holder-by-file-name|prep/demos/sim-worlds/build.py|    holder = next((i for i, n in enumerate(ORDER) if rec and party[n] and party[n] == rec["permit.party"]), None)|    holder = 0  # the door'\''s pin file, by name|RecordBoxIsTheSignedRecord.test_swapped_pin_file_names_leave_the_box_and_the_permit_count_as_they_were'
+  'judged-use-without-export|prep/demos/sim-worlds/page.html|  const use = RC.cited !== undefined;|  const use = true;|PageInBrowserRecordRefused.test_without_exports_the_permits_use_is_neither_shown_nor_named_as_judged'
 )
 
 bad=0

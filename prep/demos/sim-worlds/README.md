@@ -126,8 +126,9 @@ material is new on every run.
 
 - Which key signed which chunk of the simulator's log, and whether each chunk's bytes are the signed
   ones, in the order of the log it is given.
-- Both signatures on the record, both halves of each, over its bytes, and a second use of the permit
-  inside the log of the party the record names as the permit's holder: checked again by `build.py`
+- Both signatures on the record, both halves of each, over its bytes, and, when that party's export is
+  given, a second use of the permit inside the log of the party the record names as the permit's
+  holder: checked again by `build.py`
   each time the page is built, on `record/`. The summary the page quotes is the one in the signed bytes.
 
 ## What it does not judge

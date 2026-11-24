@@ -227,7 +227,7 @@ function recordBox(RC) {
   const seals = (p) => typeof C.parties[p].signature === "string" ? C.parties[p].signature
     : C.parties[p].signature.map((s) => `${s.keyid.split(":")[0]} ${s.sig} (${s.sig_len} chars)`).join("\n");
   return {
-    scope: `The record check covers exactly this: the two signatures given with the record, each over these record bytes (sha256 ${C.record_sha256}), each checked against the pin the record names for that party; and the fields below, read from those signed bytes. Nothing outside this box is covered by it. / この枠の中だけが確認の対象です。`,
+    scope: `The record check covers exactly this: the two signatures given with the record, each over these record bytes (sha256 ${C.record_sha256}), each checked against the pin the record names for that party; and the fields below, read from those signed bytes. The last row is read from the holder's export, checked against the pin that matches the holder the record names. Nothing outside this box is covered by it. / この枠の中だけが確認の対象です。`,
     rows: [
       ...head,
       ["summary, from the signed bytes", C.summary],
@@ -252,8 +252,12 @@ function judged(RC) {
   if (!RC.ran || !RC.covered) return;
   const li = document.createElement("li");
   li.id = "judged-record";
-  li.textContent = `Both signatures on the record whose signed summary reads "${RC.covered.summary}", over its bytes, and a second use of the permit inside the log of the party the record names as its holder: checked when this page was built. `;
-  const ja = Object.assign(document.createElement("span"), { className: "ja", textContent: `署名された要約が「${RC.covered.summary}」の記録の両方の署名と、記録が許可の持ち主とする側のログでの許可の2回目の使用: このページを作ったときに確認。` });
+  // The permit's use is named only when the holder's export was checked in this build (RC.cited set).
+  const use = RC.cited !== undefined;
+  li.textContent = `Both signatures on the record whose signed summary reads "${RC.covered.summary}", over its bytes` +
+    (use ? ", and a second use of the permit inside the log of the party the record names as its holder" : "") + ": checked when this page was built. ";
+  const ja = Object.assign(document.createElement("span"), { className: "ja", textContent: `署名された要約が「${RC.covered.summary}」の記録の両方の署名` +
+    (use ? "と、記録が許可の持ち主とする側のログでの許可の2回目の使用" : "") + ": このページを作ったときに確認。" });
   li.append(ja);
   $("judged").append(li);
 }

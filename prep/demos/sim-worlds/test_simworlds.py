@@ -571,7 +571,8 @@ class PageInBrowserRecordRefused(unittest.TestCase):
         for name, damage in (("half", other_record_half("R", 1)),
                              ("none", lambda box: shutil.rmtree(box)),
                              ("honest", lambda box: None),
-                             ("labels", lambda box: edit_labels(os.path.dirname(box)))):
+                             ("labels", lambda box: edit_labels(os.path.dirname(box))),
+                             ("noexport", lambda box: [shutil.rmtree(os.path.join(box, "export-" + n)) for n in ("D", "R")])):
             run = os.path.join(cls.tmp, name)
             shutil.copytree(FIXTURE, run)
             damage(os.path.join(run, "record"))
@@ -594,6 +595,14 @@ class PageInBrowserRecordRefused(unittest.TestCase):
         self.assertEqual(t.get("check of the record, made when this page was built"), "SIGNATURES: invalid; LOGS: not checked")
         self.assertRegex(t.get(f"party {r}'s signature, two seals") or "", r"^refused: [ab]: signature: ml-dsa-44 signature verification failed: invalid ml-dsa signature$")
         self.assertTrue((t.get(f"party {d}'s signature, two seals") or "").startswith("tet-ed25519 "))
+
+    def test_without_exports_the_permits_use_is_neither_shown_nor_named_as_judged(self):
+        seen = self.seen["noexport"]
+        t = dict(seen["permit_table"])
+        self.assertEqual(t.get("permit cited in its holder's export"), "not checked here")
+        self.assertTrue((seen["judged_record_text"] or "").startswith("Both signatures on the record"), seen["judged_record_text"])
+        self.assertNotIn("second use", seen["judged_record_text"])
+        self.assertIn("second use", self.seen["honest"]["judged_record_text"])
 
     def test_labels_the_run_made_up_stay_outside_the_box_and_change_nothing_in_it(self):
         honest, edited = self.seen["honest"], self.seen["labels"]
