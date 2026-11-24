@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Operator kit v0. Simulation, design sketch: not a format. Test keys only.
+
+A made-up job log from an inspection robot is signed in about one-second chunks, a hand-over record
+that the robot's side and the customer's side both sign names the job and the log's root hash, and
+the whole thing is written as one folder that a stranger checks with no key and no server:
+
+    python3 kit.py make  <package>     make a fresh demo package (new test keys every time)
+    python3 kit.py check <package>     check it; prints VALID or INVALID, then what it shows and does not
+
+It adds no cryptography. Every signature is `tet-cli agent sign` (Ed25519 and ML-DSA-44) through the
+machine notebook (tools/machine-notebook/notebook.py); the hand-over record is the two-party sketch
+(prep/demos/two-party-v0/twoparty.py), used as it is.
+
+Step 3, the chain anchor ("existed before block N"), is NOT built. No tet-cli command and no REST
+route mines a file stamp for a given hash today (tools/machine-notebook/README.md, "Anchoring: not
+possible from the notebook yet"). The package carries anchor/anchor.json saying so, and the checker
+refuses any package whose anchor file claims anything else, so no block can be faked into a VALID.
+
+Package layout:
+    job.log                       the robot's job log, exactly as written
+    robot-log/                    the robot's notebook export: one signed record per chunk, then the hand-over
+    customer-log/                 the customer side's notebook export: the hand-over
+    pins/robot.pin, customer.pin  the two pins (both key ids of each side)
+    handover/record.bin           the two-party record both sides signed
+    handover/sig.a.json, sig.b.json  each side's signature over it
+    handover/document.txt         what the record's agreed hash opens to: job id, log hash, log root
+    handover/random.hex           the random value the agreed hash was made with
+    anchor/anchor.json            {"status": "not-anchored"} in this version
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "two-party-v0"))
+sys.path.insert(0, os.path.dirname(HERE))
+import twoparty as tp  # noqa: E402
+import tetcli_path  # noqa: E402
+
+nb = tp.nb
+CHAIN = {"TET_CHAIN_ID": "tet-operator-kit-local-sketch",
+         "TET_GENESIS_HASH": hashlib.sha256(b"operator kit v0, no chain").hexdigest()}
+UNIT = "joblog-chunk"
+LINE = re.compile(r"joblog-chunk ([0-9]+) off=([0-9]+) len=([0-9]+) t0=([0-9]+) t1=([0-9]+) sha256=([0-9a-f]{64})")
+ROOT_TAG = b"tet-demo/operator-kit/log-root/v0"
+DOC_TAG = "tet-demo/operator-kit/handover/v0"
+JOB = "J-0412"
+SUMMARY = "inspection job J-0412 handed over"
+NOT_ANCHORED = {"status": "not-anchored"}
+MAX_LOG = 1 << 20
+
+
+class Fail(Exception):
+    pass
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+# ── the made-up job ───────────────────────────────────────────────────────────────────────────
+
+
+def job_log():
+    """A made-up tank inspection, about 20 seconds of log, one line per event: '<ms> <event>'."""
+    events = [
+        (0, "job J-0412 start: tank inspection, site T-3, route R2"),
+        (120, "self-test ok: lidar, camera, ultrasonic probe, tether"),
+        (900, "arm: wall crawler on hatch 1"),
+    ]
+    t = 1000
+    for i in range(1, 15):
+        events.append((t, f"waypoint {i}: reached, wall 2.{i:02d} m"))
+        events.append((t + 300, f"probe {i}: thickness {11.2 - i * 0.03:.2f} mm, ok"))
+        if i == 9:
+            events.append((t + 600, "probe 9: pitting 0.4 mm deep, photo 9a taken, flagged"))
+        t += 1000
+    events += [
+        (t, "route R2 done: 14 points, 1 flag"),
+        (t + 400, "return to hatch 1"),
+        (t + 1500, "tether stowed, crawler off"),
+        (t + 1700, "job J-0412 end"),
+    ]
+    return "".join(f"{ms} {ev}\n" for ms, ev in events).encode()
+
+
+def chunks(log):
+    """(off, len, t0, t1) for runs of whole lines in the same second of log time; every byte, in order."""
+    out, start, sec, t0, t1, off = [], 0, None, None, None, 0
+    for line in log.splitlines(keepends=True):
+        ms = int(line.split(b" ", 1)[0])
+        if sec is not None and ms // 1000 != sec:
+            out.append((start, off - start, t0, t1))
+            start, t0 = off, None
+        sec = ms // 1000
+        t0 = ms if t0 is None else t0
+        t1 = ms
+        off += len(line)
+    out.append((start, off - start, t0, t1))
+    return out
+
+
+def log_root(lines):
+    """The log root: SHA-256 over netstrings of ROOT_TAG and every signed chunk line, in order."""
+    return sha(tp.netstring(ROOT_TAG) + b"".join(tp.netstring(x.encode()) for x in lines))
+
+
+def handover_document(job, log_sha, root, n):
+    return f"{DOC_TAG}\njob={job}\nlog-sha256={log_sha}\nlog-root={root}\nchunks={n}\n".encode()
+
+
+# ── make ──────────────────────────────────────────────────────────────────────────────────────
+
+
+def notebook(argv, stdin=None):
+    r = subprocess.run([sys.executable, tp.NOTEBOOK, "--tet-cli", tetcli_path.tet_cli()] + argv, input=stdin,
+                       capture_output=True, text=True, env={**tetcli_path.tool_env(), **CHAIN})
+    if r.returncode != 0:
+        raise Fail(f"notebook.py {argv[0]} failed: {r.stderr.strip()[-300:]}")
+    return r.stdout
+
+
+def make(pkg):
+    if os.path.lexists(pkg):
+        raise Fail(f"{pkg} exists; make writes a new folder")
+    os.environ.update(CHAIN)
+    os.environ["TET_CLI"] = tetcli_path.tet_cli()
+    work = tempfile.mkdtemp(prefix="operator-kit-make-")
+    try:
+        robot, customer, scratch = (os.path.join(work, n) for n in ("robot", "customer", "scratch"))
+        os.makedirs(scratch)
+        notebook(["init", "--dir", robot])
+        notebook(["init", "--dir", customer])
+        log = job_log()
+        lines = []
+        for i, (off, n, t0, t1) in enumerate(chunks(log)):
+            lines.append(f"{UNIT} {i} off={off} len={n} t0={t0} t1={t1} sha256={sha(log[off:off + n])}")
+            notebook(["record", "--dir", robot, "--source", "stdin-json"], json.dumps({"value": lines[-1], "unit": UNIT}))
+        document = handover_document(JOB, sha(log), log_root(lines), len(lines))
+        rand = tp.new_random_value()
+        agreed = tp.agreed_of(document, rand)
+        record = tp.make(robot, customer, agreed, SUMMARY)
+        rec = tp.decode(record)
+        sigs = {}
+        for d, other in ((robot, customer), (customer, robot)):
+            sigs[tp.party_of(rec, tp.pin_of(d))] = tp.sign(d, record, scratch, tp.pin_of(other), agreed, SUMMARY, None)
+        tp.append(robot, record, sigs, tp.pin_of(customer))
+        tp.append(customer, record, sigs, tp.pin_of(robot))
+
+        os.makedirs(pkg)
+        for sub in ("pins", "handover", "anchor"):
+            os.makedirs(os.path.join(pkg, sub))
+        with open(os.path.join(pkg, "job.log"), "wb") as f:
+            f.write(log)
+        notebook(["export", "--dir", robot, "--out", os.path.join(pkg, "robot-log")])
+        notebook(["export", "--dir", customer, "--out", os.path.join(pkg, "customer-log")])
+        shutil.copy(os.path.join(robot, "device.pin"), os.path.join(pkg, "pins", "robot.pin"))
+        shutil.copy(os.path.join(customer, "device.pin"), os.path.join(pkg, "pins", "customer.pin"))
+        files = {"record.bin": record, "sig.a.json": sigs["a"], "sig.b.json": sigs["b"],
+                 "document.txt": document, "random.hex": rand.hex().encode() + b"\n"}
+        for n, b in files.items():
+            with open(os.path.join(pkg, "handover", n), "wb") as f:
+                f.write(b)
+        with open(os.path.join(pkg, "anchor", "anchor.json"), "w") as f:
+            json.dump(NOT_ANCHORED, f)
+            f.write("\n")
+    finally:
+        shutil.rmtree(work)  # the two test keys go with it
+    return len(lines)
+
+
+# ── check ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def read(pkg, *path, cap=MAX_LOG):
+    p = os.path.join(pkg, *path)
+    try:
+        if os.path.islink(p) or not os.path.isfile(p):
+            raise Fail(f"package: {'/'.join(path)} is missing or not a plain file")
+        if os.path.getsize(p) > cap:
+            raise Fail(f"package: {'/'.join(path)} is over {cap} bytes")
+        with open(p, "rb") as f:
+            return f.read()
+    except OSError as e:
+        raise Fail(f"package: {'/'.join(path)}: {e.strerror}")
+
+
+def read_pin(pkg, name):
+    m = nb.PIN_RE.fullmatch(read(pkg, "pins", name).decode("utf-8", "replace"))
+    if not m:
+        raise Fail(f"package: pins/{name} is not a pin")
+    return m.group(1), m.group(2)
+
+
+def chunk_problems(log, bodies):
+    """(problems, signed chunk lines). The chunk records must cover
+    every byte of job.log, in order, each with the SHA-256 of exactly its bytes."""
+    problems, lines, expect_off = [], [], 0
+    for seq in sorted(bodies):
+        reading = json.loads(bodies[seq]).get("reading", {})
+        if reading.get("unit") != UNIT:
+            continue
+        m = LINE.fullmatch(str(reading.get("value")))
+        if not m:
+            problems.append(f"chunk record {seq}: not a chunk line")
+            continue
+        i, off, n = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if i != len(lines):
+            problems.append(f"chunk {len(lines)}: missing (record {seq} is chunk {i})")
+            return problems, lines
+        if off != expect_off:
+            problems.append(f"chunk {i}: starts at byte {off}, not {expect_off}")
+        elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):
+            problems.append(f"chunk {i}: the bytes in job.log differ from the signed hash")
+        lines.append(m.group(0))
+        expect_off = off + n
+    if not lines:
+        problems.append("chunks: the robot's log holds no signed chunk")
+    elif expect_off != len(log):
+        problems.append(f"chunks: job.log has {len(log) - expect_off} bytes after the last signed chunk")
+    return problems, lines
+
+
+def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
+    record = read(pkg, "handover", "record.bin")
+    sigs = {p: read(pkg, "handover", f"sig.{p}.json") for p in ("a", "b")}
+    problems, notes = tp.check(record, sigs, [robot_pin, customer_pin], cenv,
+                               {0: os.path.join(pkg, "robot-log"), 1: os.path.join(pkg, "customer-log")})
+    problems = [f"handover: {x}" for x in problems] + [f"handover: {x}" for x in notes]
+    if problems:
+        return problems
+    rec = tp.decode(record)
+    document = read(pkg, "handover", "document.txt", cap=4096)
+    try:
+        rand = bytes.fromhex(read(pkg, "handover", "random.hex", cap=200).decode().strip())
+        opens = tp.agreed_of(document, rand) == rec["agreed"]
+    except (ValueError, tp.Refused):
+        opens = False
+    if not opens:
+        return ["handover: the agreed hash does not open to document.txt with random.hex"]
+    want = handover_document(job_of(document), sha(log), log_root(lines), len(lines))
+    if document != want:
+        return ["handover: document.txt does not name this job.log and its signed chunks"]
+    return []
+
+
+def job_of(document):
+    m = re.search(rb"\njob=([A-Za-z0-9-]{1,32})\n", document)
+    return m.group(1).decode() if m else ""
+
+
+def anchor_line(pkg):
+    try:
+        a = json.loads(read(pkg, "anchor", "anchor.json", cap=4096))
+    except ValueError:
+        a = None
+    if a != NOT_ANCHORED:
+        return None, "anchor: this version reads no chain proof, so an anchor claim is refused"
+    return "CHAIN: not anchored. Planned: a stamp on a local test chain (no tet-cli command mines one yet)", None
+
+
+def check(pkg):
+    """(problems, chain line). Problems are in order: pins, robot log, chunks, hand-over, anchor."""
+    os.environ["TET_CLI"] = tetcli_path.tet_cli()  # twoparty.py reads it
+    try:
+        robot_pin, customer_pin = read_pin(pkg, "robot.pin"), read_pin(pkg, "customer.pin")
+        log = read(pkg, "job.log")
+        cenv = nb.chain_env(os.path.join(pkg, "robot-log"))
+        if nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:
+            return ["package: the two logs are signed for different chains"], None
+        lp, _, _, bodies = nb.check_chain(os.path.join(pkg, "robot-log"), tetcli_path.tet_cli(), robot_pin)
+        if lp:
+            return [f"robot log: {'record ' + str(s) if s is not None else 'log'}: {why}" for s, why in lp], None
+        problems, lines = chunk_problems(log, bodies)
+        if problems:
+            return problems, None
+        problems = handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv)
+        if problems:
+            return problems, None
+        chain, why = anchor_line(pkg)
+        return ([why] if why else []), chain
+    except (Fail, nb.Fail, tp.Refused) as e:
+        return [str(e)], None
+
+
+SHOWS = [
+    "that the robot's pinned key signed every chunk of job.log (both halves, Ed25519 and ML-DSA-44), "
+    "in order, with no byte changed, added or left out",
+    "that both pinned keys signed one hand-over record, and that its agreed hash opens to a document "
+    "naming this job, this job.log and its signed chunks",
+    "that each side's log holds the hand-over at the place the record names",
+]
+DOES_NOT_SHOW = [
+    "that the job physically happened, or that any line of job.log is true: only that these bytes were signed",
+    "when anything happened: a log line's time is what the robot wrote, and nothing here is a clock",
+    "the chain: NOTHING is anchored in this version. Planned: a local test chain, never a public one; "
+    "no public TET node runs today",
+    "who holds either key, or that the 'customer' is a different organisation from the robot's operator",
+    "that the robot's operator did not sign a second, different log with the same key",
+    "anything about the pins' source: here they come inside the package; a real checker takes them from each side",
+    "these are test keys, made fresh by kit make and thrown away",
+    "that this is a format: it is a sketch",
+]
+
+
+def report(problems, chain):
+    print("INVALID" if problems else "VALID")
+    for p in problems:
+        print("  " + p)
+    if chain:
+        print(chain)
+    print("What this shows:")
+    for s in SHOWS:
+        print("  - " + s)
+    print("What this does NOT show:")
+    for s in DOES_NOT_SHOW:
+        print("  - " + s)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 2 or argv[0] not in ("make", "check"):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    try:
+        if argv[0] == "make":
+            n = make(argv[1])
+            print(f"made {argv[1]}: {n} chunks signed, hand-over signed by both sides, not anchored")
+            return 0
+    except (Fail, nb.Fail, tp.Refused) as e:
+        print(f"make: {e}", file=sys.stderr)
+        return 1
+    problems, chain = check(argv[1])
+    report(problems, chain)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

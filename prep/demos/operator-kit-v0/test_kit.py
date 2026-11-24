@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Tests for the operator kit v0, all through the real notebook.py and tet-cli; nothing mocked.
+Every refusal test asserts the exact list of problems, so another check answering instead fails it.
+
+    TET_CLI=/path/to/tet-cli python3 prep/demos/operator-kit-v0/test_kit.py
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import kit  # noqa: E402
+
+tp = kit.tp
+
+
+def run_check(pkg):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = kit.main(["check", pkg])
+    return rc, out.getvalue()
+
+
+class Kit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.t = tempfile.mkdtemp(prefix="operator-kit-test-")
+        cls.made = os.path.join(cls.t, "made")
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert kit.main(["make", cls.made]) == 0
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.t)
+
+    def setUp(self):
+        self.pkg = tempfile.mkdtemp(prefix="pkg-", dir=self.t)
+        os.rmdir(self.pkg)
+        shutil.copytree(self.made, self.pkg)
+
+    def path(self, *p):
+        return os.path.join(self.pkg, *p)
+
+    def rewrite(self, f, *p):
+        with open(self.path(*p), "rb") as h:
+            b = h.read()
+        with open(self.path(*p), "wb") as h:
+            h.write(f(b))
+
+    def robot_party(self):
+        with open(self.path("handover", "record.bin"), "rb") as f:
+            rec = tp.decode(f.read())
+        return tp.party_of(rec, kit.read_pin(self.pkg, "robot.pin"))
+
+    def fail_line(self, sig_path, payload_path):
+        """What tet-cli agent verify says about this envelope over this payload, as the checks quote it."""
+        with open(sig_path, "rb") as f:
+            s = f.read()
+        with open(payload_path, "rb") as f:
+            p = f.read()
+        rc, out = kit.nb.verify_bytes(kit.tetcli_path.tet_cli(), kit.CHAIN, s, p, "record")
+        self.assertNotEqual(rc, 0)
+        return kit.nb.refusal(out)
+
+    # ── the whole story ──
+
+    def test_made_package_is_valid_and_says_it_is_not_anchored(self):
+        rc, out = run_check(self.pkg)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.splitlines()[0], "VALID")
+        self.assertIn("CHAIN: not anchored.", out)
+        self.assertEqual(kit.check(self.pkg), ([], out.splitlines()[1]))
+
+    def test_package_holds_every_chunk_and_no_key(self):
+        chunks = kit.chunks(kit.job_log())
+        self.assertGreaterEqual(len(chunks), 15)
+        with open(self.path("handover", "document.txt"), "rb") as f:
+            self.assertIn(f"chunks={len(chunks)}\n".encode(), f.read())
+        for root, _, files in os.walk(self.pkg):
+            self.assertNotIn("device.key", files, root)
+
+    def test_report_names_its_limits(self):
+        _, out = run_check(self.pkg)
+        shows, not_shows = out.split("What this does NOT show:")
+        for must in ("that the job physically happened", "only that these bytes were signed",
+                     "NOTHING is anchored in this version", "a local test chain, never a public one",
+                     "no public TET node runs today", "test keys", "it is a sketch"):
+            self.assertIn(must, not_shows)
+        self.assertNotIn("physically", shows)
+
+    def test_a_false_story_signed_the_same_way_checks_valid(self):
+        """The checker judges bytes and keys, never the world: a log of a job that never ran, signed the
+        same way, is VALID, and the report says it does not show the job happened."""
+        real = kit.job_log
+        kit.job_log = lambda: real().replace(b"tank inspection", b"tank inspection that never ran")
+        try:
+            pkg = os.path.join(self.t, "false-story")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg]), 0)
+        finally:
+            kit.job_log = real
+        rc, out = run_check(pkg)
+        self.assertEqual((rc, out.splitlines()[0]), (0, "VALID"))
+        self.assertIn("that the job physically happened", out)
+
+    # ── each tamper refused for its own reason ──
+
+    def test_changed_byte_in_the_log_is_refused_for_its_chunk(self):
+        chunks = kit.chunks(kit.job_log())
+        off, n = chunks[9][0], chunks[9][1]
+        self.rewrite(lambda b: b[:off + n // 2] + bytes([b[off + n // 2] ^ 1]) + b[off + n // 2 + 1:], "job.log")
+        self.assertEqual(kit.check(self.pkg), (["chunk 9: the bytes in job.log differ from the signed hash"], None))
+
+    def test_bytes_added_after_the_last_chunk_are_refused(self):
+        self.rewrite(lambda b: b + b"99999 extra line\n", "job.log")
+        self.assertEqual(kit.check(self.pkg), (["chunks: job.log has 17 bytes after the last signed chunk"], None))
+
+    def swap_half(self, target, donor, half):
+        """Put the `half` signature of `donor` (same key, another payload: valid, but not over this one)
+        into `target`, so that exactly one half is wrong."""
+        with open(donor) as f:
+            d = json.load(f)
+        with open(target) as f:
+            t = json.load(f)
+        for i, s in enumerate(t["signatures"]):
+            if s["keyid"].startswith(half):
+                t["signatures"][i] = next(x for x in d["signatures"] if x["keyid"].startswith(half))
+        with open(target, "w") as f:
+            json.dump(t, f)
+
+    def test_one_swapped_half_of_a_handover_signature_is_refused(self):
+        for half in ("tet-ed25519:", "tet-mldsa44:"):
+            with self.subTest(half=half):
+                self.setUp()
+                p = self.robot_party()
+                target = self.path("handover", f"sig.{p}.json")
+                self.swap_half(target, self.path("robot-log", "records", "1.json.sig.json"), half)
+                why = self.fail_line(target, self.path("handover", "record.bin"))
+                self.assertIn("ed25519" if half.startswith("tet-ed") else "ml-dsa", why.lower())
+                self.assertEqual(kit.check(self.pkg), ([f"handover: {p}: signature: {why}"], None))
+
+    def test_one_swapped_half_of_a_chunk_signature_is_refused(self):
+        for half in ("tet-ed25519:", "tet-mldsa44:"):
+            with self.subTest(half=half):
+                self.setUp()
+                target = self.path("robot-log", "records", "4.json.sig.json")
+                self.swap_half(target, self.path("robot-log", "records", "5.json.sig.json"), half)
+                why = self.fail_line(target, self.path("robot-log", "records", "4.json"))
+                self.assertIn("ed25519" if half.startswith("tet-ed") else "ml-dsa", why.lower())
+                problems, chain = kit.check(self.pkg)
+                self.assertEqual((len(problems), chain), (1, None), problems)
+                self.assertTrue(problems[0].startswith("robot log: record 4: "), problems)
+                self.assertIn(why, problems[0])
+
+    def test_changed_handover_field_is_refused_by_both_signatures(self):
+        def other_summary(b):
+            rec = tp.decode(b)
+            rec["summary"] = "inspection job J-0412 handed over, no flags"
+            return tp.encode(rec)
+        self.rewrite(other_summary, "handover", "record.bin")
+        p = self.robot_party()
+        q = "b" if p == "a" else "a"
+        rec = tp.decode(open(self.path("handover", "record.bin"), "rb").read())
+        why = {x: self.fail_line(self.path("handover", f"sig.{x}.json"), self.path("handover", "record.bin")) for x in "ab"}
+        self.assertEqual(kit.check(self.pkg), ([
+            f"handover: {p}: signature: {why[p]}", f"handover: {q}: signature: {why[q]}",
+            f"handover: {p}: record {rec[p + '.seq']} is not this record",
+            f"handover: {q}: record {rec[q + '.seq']} is not this record"], None))
+
+    def test_changed_document_does_not_open_the_agreed_hash(self):
+        self.rewrite(lambda b: b.replace(b"job=J-0412", b"job=J-0413"), "handover", "document.txt")
+        self.assertEqual(kit.check(self.pkg),
+                         (["handover: the agreed hash does not open to document.txt with random.hex"], None))
+
+    def test_handover_signed_over_another_log_root_is_refused(self):
+        """Both sides correctly sign a hand-over whose document names another log root: every signature
+        is valid and the agreed hash opens, so only the root binding can refuse it."""
+        real = kit.handover_document
+        kit.handover_document = lambda job, s, root, n: real(job, s, "0" * 64, n)
+        try:
+            pkg = os.path.join(self.t, "other-root")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg]), 0)
+        finally:
+            kit.handover_document = real
+        self.assertEqual(kit.check(pkg), (["handover: document.txt does not name this job.log and its signed chunks"], None))
+
+    def test_an_anchor_claim_is_refused_not_trusted(self):
+        """No chain proof is read in this version, so a package claiming a block must not check VALID."""
+        with open(self.path("anchor", "anchor.json"), "w") as f:
+            json.dump({"status": "anchored", "block_height": 7, "tx_hash": "ab" * 32}, f)
+        self.assertEqual(kit.check(self.pkg),
+                         (["anchor: this version reads no chain proof, so an anchor claim is refused"], None))
+
+
+if __name__ == "__main__":
+    unittest.main()

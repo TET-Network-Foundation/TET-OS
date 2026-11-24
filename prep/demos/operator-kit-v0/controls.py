@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Negative controls: break ONE check of kit.py at a time in a scratch copy and require its tests to FAIL.
+
+    TET_CLI=/path/to/tet-cli python3 prep/demos/operator-kit-v0/controls.py
+
+Exit 0 only if every control made each of its tests fail (and the unbroken copy passes them).
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.dirname(HERE))
+import tetcli_path  # noqa: E402
+
+# (name, old text, new text, tests that must fail)
+CONTROLS = [
+    ("chunk hash not compared",
+     "elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):", "elif False:",
+     ["Kit.test_changed_byte_in_the_log_is_refused_for_its_chunk"]),
+    ("bytes after the last chunk allowed",
+     "elif expect_off != len(log):", "elif False:",
+     ["Kit.test_bytes_added_after_the_last_chunk_are_refused"]),
+    ("robot log signatures not checked",
+     "        if lp:\n", "        if False:\n",
+     ["Kit.test_one_swapped_half_of_a_chunk_signature_is_refused"]),
+    ("hand-over record and signatures not checked",
+     "problems, notes = tp.check(record, sigs", "problems, notes = [], [] or (record, sigs",
+     ["Kit.test_one_swapped_half_of_a_handover_signature_is_refused",
+      "Kit.test_changed_handover_field_is_refused_by_both_signatures"]),
+    ("agreed hash not opened",
+     "    if not opens:\n", "    if False:\n",
+     ["Kit.test_changed_document_does_not_open_the_agreed_hash"]),
+    ("document not bound to this log",
+     "    if document != want:\n", "    if False:\n",
+     ["Kit.test_handover_signed_over_another_log_root_is_refused"]),
+    ("an anchor claim accepted",
+     "    if a != NOT_ANCHORED:\n", "    if False:\n",
+     ["Kit.test_an_anchor_claim_is_refused_not_trusted"]),
+]
+
+
+def run_tests(root, tests):
+    r = subprocess.run([sys.executable, "-m", "unittest"] + [f"test_kit.{x}" for x in tests],
+                       cwd=os.path.join(root, "prep", "demos", "operator-kit-v0"), capture_output=True, text=True,
+                       env=tetcli_path.tool_env())
+    return r.returncode, r.stderr
+
+
+def scratch_copy(t):
+    root = os.path.join(t, "repo")
+    d = os.path.join(root, "prep", "demos", "operator-kit-v0")
+    os.makedirs(d)
+    for n in ("kit.py", "test_kit.py"):
+        shutil.copy(os.path.join(HERE, n), d)
+    shutil.copy(os.path.join(REPO, "prep", "demos", "tetcli_path.py"), os.path.dirname(d))
+    os.symlink(os.path.join(REPO, "prep", "demos", "two-party-v0"), os.path.join(os.path.dirname(d), "two-party-v0"))
+    os.symlink(os.path.join(REPO, "tools"), os.path.join(root, "tools"))
+    return root
+
+
+def main():
+    bad = 0
+    with tempfile.TemporaryDirectory(prefix="operator-kit-controls-") as t:
+        root = scratch_copy(t)
+        all_tests = sorted({x for c in CONTROLS for x in c[3]})
+        rc, err = run_tests(root, all_tests)
+        if rc != 0:
+            print("unbroken copy does not pass the controlled tests:\n" + err[-2000:])
+            return 2
+        path = os.path.join(root, "prep", "demos", "operator-kit-v0", "kit.py")
+        with open(path) as f:
+            clean = f.read()
+        for name, old, new, tests in CONTROLS:
+            if clean.count(old) != 1:
+                print(f"CONTROL BROKEN  {name}: the text to change is found {clean.count(old)} times, not once")
+                bad += 1
+                continue
+            with open(path, "w") as f:
+                f.write(clean.replace(old, new))
+            # every listed test on its own: one of them failing does not count for the others
+            still = []
+            for x in tests:
+                rc, err = run_tests(root, [x])
+                if not (rc != 0 and ("FAIL:" in err or "ERROR:" in err)):
+                    still.append(x)
+            print(f"{'fails as it must' if not still else 'STILL PASSES ' + ', '.join(still)}  {name}  ({', '.join(tests)})")
+            bad += 1 if still else 0
+        with open(path, "w") as f:
+            f.write(clean)
+    print(f"{len(CONTROLS) - bad} of {len(CONTROLS)} controls fail as they must")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
