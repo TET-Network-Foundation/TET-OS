@@ -36,6 +36,8 @@
   #chunkbar span.bad { background:var(--bad-bg); border-color:var(--bad); }
   #chunkbar span.now { outline:2px solid var(--ink); }
   #hidden { color:var(--bad); font-weight:600; min-height:1.5em; }
+  .box { border:2px solid var(--rule); padding:8px 12px; margin:8px 0 16px; }
+  #record-scope { font-weight:600; }
   @media (max-width:900px) { .stage { grid-template-columns:1fr; } main, header, #banner { padding-left:12px; padding-right:12px; } }
   @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
 </style>
@@ -84,8 +86,13 @@
 
   <section>
     <h2>The permit <span class="ja">許可</span></h2>
-    <p>Checked when this page was built: the two-party check, on the record's bytes, both signatures, both pins and both exports kept by the run. <span class="ja">このページを作ったときに確認: 記録のバイト、両方の署名、両方のピン、両方のエクスポートに対する二者の確認。</span></p>
-    <table id="permit"><tbody></tbody></table>
+    <div id="record-box" class="box">
+      <p id="record-scope"></p>
+      <table id="permit"><tbody></tbody></table>
+    </div>
+    <h3>Not covered by the record check <span class="ja">記録の確認の対象外</span></h3>
+    <p>The run's own labels. The check does not read them; a run could write anything here. <span class="ja">実行が付けたラベルです。確認はこれを読みません。</span></p>
+    <table id="permit-outside"><tbody></tbody></table>
   </section>
 
   <section>
@@ -100,6 +107,7 @@
       <li>When it happened: only the order inside each log. No date is judged. <span class="ja">いつ起きたか。各ログの中の順序だけで、日付は判定しません。</span></li>
       <li>Whether the log is complete at its end. <span class="ja">ログが最後まで揃っているか。</span></li>
       <li>Who holds a key: the check does not judge people or organisations. <span class="ja">誰が鍵を持っているか。人や組織は判定しません。</span></li>
+      <li id="pins-self-supplied">Whose keys these are. The pins both checks use are supplied with this demo, next to what they check: the record's two pins sit beside its signatures, and the log's pin is made in the same build that signs the log. The page trusts the keys it was given. Anyone can make new keys, a new record and new pins, and this page would read "valid". It does not show who holds the keys. <span class="ja">これが誰の鍵か。両方の確認が使うピンは、確認する対象と一緒にこのデモが用意したものです。ページは与えられた鍵を信頼します。誰でも新しい鍵、新しい記録、新しいピンを作れば、このページは「有効」と表示します。誰が鍵を持っているかは示しません。</span></li>
       <li>This is not a safety function. It plays no part in stopping or moving anything. <span class="ja">これは安全機能ではありません。何かを止めたり動かしたりすることには関わりません。</span></li>
     </ul>
   </section>
@@ -203,33 +211,49 @@ function permitState(upto) {
   const asks = ev.filter((e) => e.startsWith("ask "));
   if (asks.length === 0) return "Permit: 1, unused / 許可 1 件: 未使用";
   const RC = data.record_check;
-  const used = RC.ran && RC.d_seq ? `Permit: 1, used by record ${RC.d_seq} in the door controller's notebook` : "Permit: 1, used (the record was not checked here)";
-  if (asks.length === 1) return used + " / 許可 1 件: ドア制御機のノートの記録で使用済み";
+  const used = RC.ran && RC.d_seq ? `Permit: 1, used by record ${RC.d_seq} in the notebook of the party holding it` : "Permit: 1, used (the record was not checked here)";
+  if (asks.length === 1) return used + " / 許可 1 件: 許可を持つ側のノートの記録で使用済み";
   return used + "; a second request citing it was refused / 2回目の依頼は拒否された";
 }
-function permitRows(P, RC) {
-  // Only what the record check made in this build says; nothing the run stored about a check.
-  if (!RC.ran) return [["request", P.request], ["check of the record", RC.said],
-    ["second request, as the run's notebook wrote it", P.second_request || "—"]];
-  const seal = (n) => RC.seals[n] ? RC.seals[n].map((s) => `${s.keyid.split(":")[0]} ${s.sig} (${s.sig_len} chars)`).join("\n")
-    : `refused: ${RC.refused[n]}`;
+function recordBox(RC) {
+  // Inside the record check's box: only the check's own lines and fields read from the signed record
+  // bytes (RC.covered, build.py). No file name, display name or permit.json text comes in here.
+  if (!RC.ran) return { scope: "No record check ran in this build: nothing in this box is covered. / この確認は行われていません。",
+    rows: [["check of the record", RC.said]] };
+  const head = [["check of the record, made when this page was built", RC.verdict.join("; ")],
+    ["what that check found", RC.problems.concat(RC.notes).join("\n") || "nothing"]];
+  const C = RC.covered;
+  if (!C) return { scope: "The record bytes did not decode, so no field of them is shown. / 記録のバイトを読めませんでした。", rows: head };
+  const seals = (p) => typeof C.parties[p].signature === "string" ? C.parties[p].signature
+    : C.parties[p].signature.map((s) => `${s.keyid.split(":")[0]} ${s.sig} (${s.sig_len} chars)`).join("\n");
+  return {
+    scope: `The record check covers exactly this: the two signatures given with the record, each over these record bytes (sha256 ${C.record_sha256}), each checked against the pin the record names for that party; and the fields below, read from those signed bytes. Nothing outside this box is covered by it. / この枠の中だけが確認の対象です。`,
+    rows: [
+      ...head,
+      ["summary, from the signed bytes", C.summary],
+      ["permit, from the signed bytes", C.permit.id ? `${C.permit.id}, held by party ${C.permit.party}` : "none"],
+      ["party a's signature, two seals", seals("a")],
+      ["party b's signature, two seals", seals("b")],
+      ["permit cited in its holder's export", RC.cited === undefined ? "not checked here" : String(RC.cited)],
+    ],
+  };
+}
+function outsideRows(P, RC) {
+  // The run's labels: not covered by any check on this page.
+  const pinParty = (n) => RC.ran && RC.parties[n] ? `pin file ${n}.pin matched party ${RC.parties[n]}` : `pin file ${n}.pin`;
   return [
-    ["request", P.request],
-    ["check of the record, made when this page was built", RC.verdict.join("; ")],
-    ["what that check found", RC.problems.concat(RC.notes).join("\n") || "nothing"],
-    ["R-2's signature, two seals", seal("R")],
-    ["door controller's signature, two seals", seal("D")],
-    ["permit cited in the door controller's export", RC.cited === undefined ? "not checked here" : String(RC.cited)],
+    ...Object.entries(P.names).map(([n, name]) => [`run's name for ${pinParty(n)}`, name]),
     ["second request, as the run's notebook wrote it", P.second_request || "—"],
   ];
 }
 function judged(RC) {
-  // The record's signatures are named as judged only when the record check ran in this build.
-  if (!RC.ran) return;
+  // The record's signatures are named as judged only when the record check ran in this build; the
+  // summary quoted is the one read from the signed bytes.
+  if (!RC.ran || !RC.covered) return;
   const li = document.createElement("li");
   li.id = "judged-record";
-  li.textContent = 'Both signatures on the record "open door 3 once", and a second use of the permit inside the door controller\'s log: checked when this page was built. ';
-  const ja = Object.assign(document.createElement("span"), { className: "ja", textContent: "「ドア3を一回開ける」記録の両方の署名と、ドア制御機のログでの許可の2回目の使用: このページを作ったときに確認。" });
+  li.textContent = `Both signatures on the record whose signed summary reads "${RC.covered.summary}", over its bytes, and a second use of the permit inside the log of the party the record names as its holder: checked when this page was built. `;
+  const ja = Object.assign(document.createElement("span"), { className: "ja", textContent: `署名された要約が「${RC.covered.summary}」の記録の両方の署名と、記録が許可の持ち主とする側のログでの許可の2回目の使用: このページを作ったときに確認。` });
   li.append(ja);
   $("judged").append(li);
 }
@@ -277,7 +301,10 @@ function show() {
     ["chunk verdict", c ? c.status : "—"],
     ["permit", permitState(idx)],
   ]);
-  table("permit", permitRows(P, data.record_check));
+  const box = recordBox(data.record_check);
+  $("record-scope").textContent = box.scope;
+  table("permit", box.rows);
+  table("permit-outside", outsideRows(P, data.record_check));
 }
 function load(name) {
   caseName = name;
@@ -285,7 +312,8 @@ function load(name) {
   const res = data.cases[name];
   rows = res.rows;
   const ok = res.verdict === "VALID";
-  $("verdict").textContent = `${res.verdict} / ${ok ? "有効" : "無効"}` + (res.damaged_chunk !== null ? ` (damaged near chunk ${res.damaged_chunk})` : "");
+  $("verdict").textContent = `${res.verdict} / ${ok ? "有効" : "無効"}` + (res.damaged_chunk !== null ? ` (damaged near chunk ${res.damaged_chunk})` : "") +
+    `. Covers only: the log notebook's signatures over these ${res.chunks.length} chunks' bytes, each chunk's sha256, and their order in the file. / ログのチャンクの署名、各チャンクの sha256、順序だけ。`;
   $("verdict").className = ok ? "valid" : "invalid";
   $("reasons").replaceChildren(...res.chunks.flatMap((c) => c.reasons.map((w) => Object.assign(document.createElement("li"), { textContent: `chunk ${c.i}: ${w}` })))
     .concat(res.file.map((w) => Object.assign(document.createElement("li"), { textContent: w }))));

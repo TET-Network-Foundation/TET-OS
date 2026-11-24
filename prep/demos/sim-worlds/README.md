@@ -68,9 +68,12 @@ One core and one world.
   (one sample changed; the middle chunk dropped; two chunks swapped). Then it runs the two-party sketch's
   own check (`twoparty.check`, through `notebook.py` and tet-cli) on `record/`, and writes that check's
   verdict lines and problems, and the seals of the signatures it has just checked, into
-  `out/door3.json`. Nothing the run stored about a check is copied. With material missing, the page's
-  permit table says "not checked here" and what is missing, and "What the check judges" does not name
-  the record's signatures.
+  `out/door3.json`. Nothing the run stored about a check is copied. The page's box for that check shows
+  only the check's lines and fields read from the signed record bytes: its summary, its permit and which
+  party holds it, and each party's seals under the letter the record gives that party. The run's own
+  labels (its names for the pin files, the second request's refusal text) sit outside the box, marked as
+  not covered; `permit.json`'s request text is not shown. With material missing, the box says "not
+  checked here" and what is missing, and "What the check judges" does not name the record's signatures.
 - `page.html`: a 3D view of hallway B with the three.js vendored in `../robot-sim/px4/vendor/three`,
   replaying only rows that the check marked checked, and panels with every number. Three buttons show
   the damaged copies and which chunk reads INVALID and why. Three camera buttons: the hallway close, a
@@ -123,8 +126,9 @@ material is new on every run.
 
 - Which key signed which chunk of the simulator's log, and whether each chunk's bytes are the signed
   ones, in the order of the log it is given.
-- Both signatures on the record "open door 3 once", both halves of each, and a second use of the
-  permit inside D's log: checked again by `build.py` each time the page is built, on `record/`.
+- Both signatures on the record, both halves of each, over its bytes, and a second use of the permit
+  inside the log of the party the record names as the permit's holder: checked again by `build.py`
+  each time the page is built, on `record/`. The summary the page quotes is the one in the signed bytes.
 
 ## What it does not judge
 
@@ -134,4 +138,8 @@ material is new on every run.
 - When it happened: only the order inside each log. No date is judged.
 - Whether the log is complete at its end.
 - Who holds a key. The check does not judge people or organisations.
+- Whose keys these are. The pins both checks use are supplied with this demo, next to what they check:
+  the record's two pins are in `record/` beside its signatures, and the log's pin is made by the same
+  build that signs the log. The check trusts the keys it was given. Anyone can make new keys, a new
+  record and new pins (`permit.py --out`) and the page would read "valid".
 - This is not a safety function. It plays no part in stopping or moving anything.

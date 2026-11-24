@@ -8,7 +8,9 @@
 # The pin's control is not a line: it changes one byte of the committed log and runs the pin test.
 # The stored-verdict controls put back what e96bae6c did: the record check's result taken as stored by
 # the run (SIGNATURES: valid, LOGS: as promised, cited 1) instead of the check run by build.py.
-# The PageInBrowser controls need a playwright-core (PLAYWRIGHT_CORE, as for the tests); without one
+# The label controls put back, one at a time, what 02eb1e60 showed inside the record check's box
+# without the check covering it (a run label, a file-name role), and take out the pins line and the
+# verdicts' scope. The PageInBrowser controls need a playwright-core (PLAYWRIGHT_CORE, as for the tests); without one
 # they are reported "not run" and the script exits 3.
 # Exit 0 only if every control ran, made its test fail that way, and every replaced line was found
 # once; 1 if one did not; 2 if tet-cli is missing; 3 if every control that ran failed as it must but
@@ -49,6 +51,14 @@ controls=(
   'stored-verdict-7|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_missing_record_material_reads_not_checked_here'
   'stored-verdict-browser|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|PageInBrowserRecordRefused.test_a_borrowed_ml_dsa_44_half_is_shown_refused'
   'page-checked-browser|prep/demos/sim-worlds/page.html|  if (!r \|\| !r.checked \|\| !r.row \|\| r.row.kind === "header") {|  if (!r \|\| !r.row \|\| r.row.kind === "header") {|PageInBrowser.test_a_damaged_log_shows_its_refused_rows_as_not_shown'
+  'uncovered-label-in-box|prep/demos/sim-worlds/page.html|      ["summary, from the signed bytes", C.summary],|      ["summary, from the signed bytes", C.summary], ["R-2", data.permit.names.R],|Page.test_the_record_box_is_filled_only_from_the_record_check'
+  'uncovered-label-in-box-browser|prep/demos/sim-worlds/page.html|      ["summary, from the signed bytes", C.summary],|      ["summary, from the signed bytes", C.summary], ["R-2", data.permit.names.R],|PageInBrowser.test_every_row_in_the_record_box_is_the_check_or_a_field_of_the_decoded_record'
+  'file-role-in-box|prep/demos/sim-worlds/page.html|      ["party a'\''s signature, two seals", seals("a")],|      ["R-2'\''s signature, two seals", seals("a")],|Page.test_the_record_box_is_filled_only_from_the_record_check'
+  'labels-into-box-browser|prep/demos/sim-worlds/page.html|  table("permit", box.rows);|  table("permit", box.rows.concat(outsideRows(P, data.record_check)));|PageInBrowserRecordRefused.test_labels_the_run_made_up_stay_outside_the_box_and_change_nothing_in_it'
+  'pins-line|prep/demos/sim-worlds/page.html|      <li id="pins-self-supplied">Whose keys these are. The pins both checks use are supplied with this demo, next to what they check: the record'\''s two pins sit beside its signatures, and the log'\''s pin is made in the same build that signs the log. The page trusts the keys it was given. Anyone can make new keys, a new record and new pins, and this page would read "valid". It does not show who holds the keys. <span class="ja">これが誰の鍵か。両方の確認が使うピンは、確認する対象と一緒にこのデモが用意したものです。ページは与えられた鍵を信頼します。誰でも新しい鍵、新しい記録、新しいピンを作れば、このページは「有効」と表示します。誰が鍵を持っているかは示しません。</span></li>||Page.test_page_says_the_pins_are_supplied_with_the_demo'
+  'log-verdict-scope|prep/demos/sim-worlds/page.html|    `. Covers only: the log notebook'\''s signatures over these ${res.chunks.length} chunks'\'' bytes, each chunk'\''s sha256, and their order in the file. / ログのチャンクの署名、各チャンクの sha256、順序だけ。`;|    "";|PageInBrowser.test_the_pins_line_and_the_log_verdicts_scope_are_on_the_page'
+  'summary-not-from-record|prep/demos/sim-worlds/build.py|    return {"record_sha256": tp.sha(record), "summary": rec["summary"],|    return {"record_sha256": tp.sha(record), "summary": "open door 3 once",|RecordBoxIsTheSignedRecord.test_editing_the_signed_summary_flips_the_verdict'
+  'holder-by-file-name|prep/demos/sim-worlds/build.py|    holder = next((i for i, n in enumerate(ORDER) if rec and party[n] and party[n] == rec["permit.party"]), None)|    holder = 0  # the door'\''s pin file, by name|RecordBoxIsTheSignedRecord.test_swapped_pin_file_names_leave_the_box_and_the_permit_count_as_they_were'
 )
 
 bad=0

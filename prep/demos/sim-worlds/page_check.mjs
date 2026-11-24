@@ -103,6 +103,16 @@ try {
   });
   result.permit_table = await page.evaluate(() => [...document.querySelectorAll("#permit tbody tr")].map((r) => [r.cells[0].textContent, r.cells[1].textContent]));
   result.judged_record = await page.evaluate(() => !!document.getElementById("judged-record"));
+  // everything shown inside the record check's box, and what is shown outside it
+  result.record_box = await page.evaluate(() => {
+    const box = document.getElementById("record-box");
+    return box ? { scope: box.querySelector("#record-scope").textContent, text: box.textContent,
+      cells: [...box.querySelectorAll("td")].map((c) => c.textContent) } : null;
+  });
+  result.permit_outside = await page.evaluate(() => [...document.querySelectorAll("#permit-outside tbody tr")].map((r) => [r.cells[0].textContent, r.cells[1].textContent]));
+  result.judged_record_text = await page.evaluate(() => (document.getElementById("judged-record") || {}).textContent || null);
+  result.pins_line = await page.evaluate(() => (document.getElementById("pins-self-supplied") || {}).textContent || null);
+  result.verdict_honest = await page.evaluate(() => document.getElementById("verdict").textContent);
   // Each damaged case, opened at a row inside the chunk its damage touches: what the page shows there.
   const data = JSON.parse(fs.readFileSync(json, "utf-8"));
   result.damaged = {};

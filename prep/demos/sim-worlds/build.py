@@ -116,17 +116,35 @@ def check_record(run_dir):
             out["seals"][n] = seal(envs[n])
         else:
             out["refused"][n] = mine[0] if mine else "the record does not name this pin"
-    if not problems and 0 in exports:
-        _, _, uses, _ = nb.check_chain(exports[0], tp.cli(), pins["D"])
+    if rec:
+        out["covered"] = covered(record, rec, {party[n]: out["seals"].get(n) or "refused: " + out["refused"][n]
+                                               for n in ORDER if party[n]})
+    # The permit's use is looked up in the export of the party the signed record names as its holder,
+    # whatever its pin file is called.
+    holder = next((i for i, n in enumerate(ORDER) if rec and party[n] and party[n] == rec["permit.party"]), None)
+    if not problems and holder in exports:
+        _, _, uses, _ = nb.check_chain(exports[holder], tp.cli(), pins[ORDER[holder]])
         out["cited"] = sum(1 for _, u in uses if u["permit_id"] == rec["permit.id"])
-        out["d_seq"] = rec[party["D"] + ".seq"]
+        out["d_seq"] = rec[rec["permit.party"] + ".seq"]
     return out
 
 
+def covered(record, rec, signed):
+    """What the page may show inside the record check's box: fields read from the decoded record bytes,
+    and, per party letter the record names, the seals the check has just verified against the pin that
+    matches that letter (or why it refused them). No file name, display name or permit.json text."""
+    return {"record_sha256": tp.sha(record), "summary": rec["summary"],
+            "permit": {"party": rec["permit.party"], "id": rec["permit.id"]},
+            "parties": {p: {"ed": rec[p + ".ed"], "ml": rec[p + ".ml"], "seq": rec[p + ".seq"],
+                            "signature": signed.get(p, "no signature given for this party")} for p in ("a", "b")}}
+
+
 def permit_view(run_dir, permit):
-    """What door3.json holds about the permit: the request and the names as the run wrote them, the
-    second request's refusal as the run's notebook wrote it, and the record check made now."""
-    return {"permit": {"request": permit["request"], "names": permit["names"],
+    """What door3.json holds about the permit: the record check made now (its "covered" part is all the
+    page shows inside the check's box), and, outside that box and not covered by it, the names the run
+    gave its pin files and the second request's refusal as the run's notebook wrote it. permit.json's
+    "request" text is not shown: the record's own summary is."""
+    return {"permit": {"names": permit["names"],
                        "second_request": permit["asks"][1]["refusal"] if len(permit["asks"]) > 1 else None},
             "record_check": check_record(run_dir)}  # control:record-check
 

@@ -189,6 +189,29 @@ def run_copy(tmp, damage=None):
         return build.permit_view(run, json.load(f))["record_check"]
 
 
+def fixture_record():
+    """The committed record's bytes and its decoded fields, and the letters the record gives R-2 and
+    the door controller (found by matching each pin file against the record's key ids)."""
+    with open(os.path.join(FIXTURE, "record", "accepted.record.bin"), "rb") as f:
+        b = f.read()
+    rec = build.tp.decode(b)
+    with open(os.path.join(FIXTURE, "record", "R.pin"), encoding="utf-8") as f:
+        m = build.nb.PIN_RE.fullmatch(f.read())
+    r = build.tp.party_of(rec, (m.group(1), m.group(2)))
+    return b, rec, r, ("b" if r == "a" else "a")
+
+
+def edit_labels(run):
+    """permit.json's request and names changed to say something else: none of it is covered."""
+    p = os.path.join(run, "permit.json")
+    with open(p, encoding="utf-8") as f:
+        permit = json.load(f)
+    permit["request"] = "open every door, any number of times"
+    permit["names"] = {"R": "a label the run made up for R", "D": "a label the run made up for D"}
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(permit, f)
+
+
 def other_record_half(side, i):
     """Replace one half (0 Ed25519, 1 ML-DSA-44) of SIDE's signature on the accepted record by the same
     key's half over the refused second record. That half is a valid signature, by the pinned key, over
@@ -298,6 +321,69 @@ class RecordCheckedAtBuild(unittest.TestCase):
         self.assertIn(os.path.join("record", "export-D", "chain.json"), names)
 
 
+class RecordBoxIsTheSignedRecord(unittest.TestCase):
+    """What the page shows inside the record check's box (record_check["covered"]) is read from the
+    decoded record bytes, and nothing a file name or permit.json says reaches it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="sim-worlds-box-")
+        cls.bytes, cls.rec, cls.r, cls.d = fixture_record()
+        cls.honest = run_copy(cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def test_every_value_in_the_box_is_a_field_of_the_decoded_record(self):
+        c = self.honest["covered"]
+        self.assertEqual(sorted(c), ["parties", "permit", "record_sha256", "summary"])
+        self.assertEqual(c["record_sha256"], hashlib.sha256(self.bytes).hexdigest())
+        self.assertEqual(c["summary"], self.rec["summary"])
+        self.assertEqual(c["permit"], {"party": self.rec["permit.party"], "id": self.rec["permit.id"]})
+        self.assertEqual(sorted(c["parties"]), ["a", "b"])
+        for p in ("a", "b"):
+            self.assertEqual({k: c["parties"][p][k] for k in ("ed", "ml", "seq")},
+                             {k: self.rec[f"{p}.{k}"] for k in ("ed", "ml", "seq")})
+            self.assertEqual([s["keyid"] for s in c["parties"][p]["signature"]], [self.rec[p + ".ed"], self.rec[p + ".ml"]])
+
+    def test_editing_the_signed_summary_flips_the_verdict(self):
+        def damage(box):
+            p = os.path.join(box, "accepted.record.bin")
+            with open(p, "rb") as f:
+                b = f.read()
+            assert b.count(b",16:open door 3 once,") == 1
+            with open(p, "wb") as f:
+                f.write(b.replace(b",16:open door 3 once,", b",16:open door 4 once,"))
+        rc = run_copy(self.tmp, damage)
+        self.assertEqual(rc["verdict"][0], "SIGNATURES: invalid")
+        self.assertEqual(rc["covered"]["summary"], "open door 4 once")
+        self.assertEqual(rc["seals"], {})
+        self.assertTrue(all(c["parties"][p]["signature"].startswith("refused: ") for c in [rc["covered"]] for p in ("a", "b")))
+
+    def test_editing_the_runs_labels_changes_nothing_the_check_returns(self):
+        run = os.path.join(self.tmp, "labels")
+        shutil.rmtree(run, ignore_errors=True)
+        shutil.copytree(FIXTURE, run)
+        edit_labels(run)
+        with open(os.path.join(run, "permit.json"), encoding="utf-8") as f:
+            view = build.permit_view(run, json.load(f))
+        self.assertEqual(view["record_check"], self.honest)
+        self.assertNotIn("request", view["permit"])
+
+    def test_swapped_pin_file_names_leave_the_box_and_the_permit_count_as_they_were(self):
+        def swap(box):
+            for a, b in (("D.pin", "R.pin"), ("accepted.sig.D.json", "accepted.sig.R.json"), ("export-D", "export-R")):
+                os.rename(os.path.join(box, a), os.path.join(box, "tmp"))
+                os.rename(os.path.join(box, b), os.path.join(box, a))
+                os.rename(os.path.join(box, "tmp"), os.path.join(box, b))
+        rc = run_copy(self.tmp, swap)
+        self.assertEqual(rc["verdict"], ["SIGNATURES: valid", "LOGS: as promised"])
+        self.assertEqual(rc["covered"], self.honest["covered"])
+        self.assertEqual(rc["parties"], {"D": self.r, "R": self.d})
+        self.assertEqual((rc["cited"], rc["d_seq"]), (1, self.honest["d_seq"]))
+
+
 class Page(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -329,6 +415,22 @@ class Page(unittest.TestCase):
             for word in ("Tesla", "Optimus", "Boston Dynamics", "Unitree", "Figure AI", "safety function is",
                          "real robot moved", "guarantee"):
                 self.assertNotIn(word, text)
+
+    def test_the_record_box_is_filled_only_from_the_record_check(self):
+        src = self.html
+        body = src[src.index("function recordBox(RC) {"):]
+        body = body[:body.index("\nfunction ", 1)]
+        self.assertEqual(re.findall(r"\bP\.|\bdata\.|\.names\b|\.request\b|R-2|door controller|\.pin\b", body), [])
+        self.assertEqual(re.findall(r'table\("permit",[^)]*\)', src), ['table("permit", box.rows)'])
+        self.assertEqual(src.count("recordBox("), 2)  # its definition and the one call in show()
+
+    def test_page_says_the_pins_are_supplied_with_the_demo(self):
+        m = re.search(r'<ul id="not-judged">(.*?)</ul>', self.html, re.S)
+        li = re.search(r'<li id="pins-self-supplied">(.*?)</li>', m.group(1), re.S)
+        self.assertIsNotNone(li)
+        for words in ("supplied with this demo", "The page trusts the keys it was given",
+                      'this page would read "valid"', "It does not show who holds the keys"):
+            self.assertIn(words, li.group(1))
 
     def test_page_draws_only_rows_marked_checked(self):
         self.assertIn("if (!r || !r.checked || !r.row", self.html)
@@ -390,6 +492,29 @@ class PageInBrowser(unittest.TestCase):
         self.assertEqual(t["what that check found"], "nothing")
         self.assertTrue(self.seen["judged_record"])
 
+    def test_every_row_in_the_record_box_is_the_check_or_a_field_of_the_decoded_record(self):
+        b, rec, _, _ = fixture_record()
+        t = dict(self.seen["permit_table"])
+        self.assertEqual(sorted(t), sorted([
+            "check of the record, made when this page was built", "what that check found",
+            "summary, from the signed bytes", "permit, from the signed bytes",
+            "party a's signature, two seals", "party b's signature, two seals",
+            "permit cited in its holder's export"]))
+        self.assertEqual(t["summary, from the signed bytes"], rec["summary"])
+        self.assertEqual(t["permit, from the signed bytes"], f"{rec['permit.id']}, held by party {rec['permit.party']}")
+        for p in ("a", "b"):
+            self.assertEqual([x.split(" ")[0] for x in t[f"party {p}'s signature, two seals"].split("\n")], ["tet-ed25519", "tet-mldsa44"])
+        box = self.seen["record_box"]
+        self.assertIn(hashlib.sha256(b).hexdigest(), box["scope"])
+        self.assertTrue(box["scope"].startswith("The record check covers exactly this: the two signatures given with the record, each over these record bytes"), box["scope"])
+        for label in ("R-2", "door controller", "D.pin", "R.pin", "delivery robot"):
+            self.assertNotIn(label, box["text"])
+        self.assertIn(f'signed summary reads "{rec["summary"]}"', self.seen["judged_record_text"])
+
+    def test_the_pins_line_and_the_log_verdicts_scope_are_on_the_page(self):
+        self.assertIn("supplied with this demo", self.seen["pins_line"] or "")
+        self.assertRegex(self.seen["verdict_honest"], r"^VALID / 有効\. Covers only: the log notebook's signatures over these \d+ chunks' bytes, each chunk's sha256, and their order in the file\.")
+
     def test_a_damaged_log_shows_its_refused_rows_as_not_shown(self):
         for case in ("change", "drop", "swap"):
             seen = self.seen["damaged"][case]
@@ -432,7 +557,8 @@ class PageInBrowser(unittest.TestCase):
 
 class PageInBrowserRecordRefused(unittest.TestCase):
     """The page built from a run folder whose R-2 signature has its ML-DSA-44 half taken from another
-    record, and from one with no record material: the permit table says what the check said."""
+    record, from one with no record material, and from one whose permit.json labels were edited (with
+    the unedited run beside it): the permit table says what the check said, and only that."""
 
     @classmethod
     def setUpClass(cls):
@@ -443,7 +569,9 @@ class PageInBrowserRecordRefused(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="sim-worlds-page-record-")
         cls.seen = {}
         for name, damage in (("half", other_record_half("R", 1)),
-                             ("none", lambda box: shutil.rmtree(box))):
+                             ("none", lambda box: shutil.rmtree(box)),
+                             ("honest", lambda box: None),
+                             ("labels", lambda box: edit_labels(os.path.dirname(box)))):
             run = os.path.join(cls.tmp, name)
             shutil.copytree(FIXTURE, run)
             damage(os.path.join(run, "record"))
@@ -459,10 +587,21 @@ class PageInBrowserRecordRefused(unittest.TestCase):
         shutil.rmtree(cls.tmp)
 
     def test_a_borrowed_ml_dsa_44_half_is_shown_refused(self):
+        # the rows are named by the letter the signed record gives each party, not by file name
+        _, _, r, d = fixture_record()
         t = dict(self.seen["half"]["permit_table"])
-        self.assertEqual(t["check of the record, made when this page was built"], "SIGNATURES: invalid; LOGS: not checked")
-        self.assertRegex(t["R-2's signature, two seals"], r"^refused: [ab]: signature: ml-dsa-44 signature verification failed: invalid ml-dsa signature$")
-        self.assertTrue(t["door controller's signature, two seals"].startswith("tet-ed25519 "))
+        self.assertEqual(self.seen["half"]["page_errors"], [])
+        self.assertEqual(t.get("check of the record, made when this page was built"), "SIGNATURES: invalid; LOGS: not checked")
+        self.assertRegex(t.get(f"party {r}'s signature, two seals") or "", r"^refused: [ab]: signature: ml-dsa-44 signature verification failed: invalid ml-dsa signature$")
+        self.assertTrue((t.get(f"party {d}'s signature, two seals") or "").startswith("tet-ed25519 "))
+
+    def test_labels_the_run_made_up_stay_outside_the_box_and_change_nothing_in_it(self):
+        honest, edited = self.seen["honest"], self.seen["labels"]
+        self.assertEqual(edited["record_box"], honest["record_box"])
+        for words in ("open every door", "a label the run made up"):
+            self.assertNotIn(words, edited["record_box"]["text"])
+        self.assertEqual(sorted(v for _, v in edited["permit_outside"] if v.startswith("a label")),
+                         ["a label the run made up for D", "a label the run made up for R"])
 
     def test_no_record_material_reads_not_checked_here_and_judges_no_record(self):
         t = dict(self.seen["none"]["permit_table"])
