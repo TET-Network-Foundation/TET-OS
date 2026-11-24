@@ -299,7 +299,10 @@ SHOWS = [
 ]
 DOES_NOT_SHOW = [
     "that the job physically happened, or that any line of job.log is true: only that these bytes were signed",
-    "when anything happened: a log line's time is what the robot wrote, and nothing here is a clock",
+    "when anything happened: a log line's time is what the robot wrote, each notebook record's clock_utc is what "
+    "the signing machine wrote, and nothing here checks either against a clock",
+    "anything in a file the check does not read: only the files listed in the README are checked; extra files, "
+    "and where a folder link inside the package points, are not judged",
     "the chain: NOTHING is anchored in this version. Planned: a local test chain, never a public one; "
     "no public TET node runs today",
     "who holds either key, or that the 'customer' is a different organisation from the robot's operator",

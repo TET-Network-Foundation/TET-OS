@@ -144,6 +144,7 @@ class Kit(unittest.TestCase):
                 self.swap_half(target, self.path("robot-log", "records", "1.json.sig.json"), half)
                 why = self.fail_line(target, self.path("handover", "record.bin"))
                 self.assertIn("ed25519" if half.startswith("tet-ed") else "ml-dsa", why.lower())
+                self.assertNotIn("ml-dsa" if half.startswith("tet-ed") else "ed25519", why.lower())
                 self.assertEqual(kit.check(self.pkg), ([f"handover: {p}: signature: {why}"], None))
 
     def test_one_swapped_half_of_a_chunk_signature_is_refused(self):
@@ -154,10 +155,8 @@ class Kit(unittest.TestCase):
                 self.swap_half(target, self.path("robot-log", "records", "5.json.sig.json"), half)
                 why = self.fail_line(target, self.path("robot-log", "records", "4.json"))
                 self.assertIn("ed25519" if half.startswith("tet-ed") else "ml-dsa", why.lower())
-                problems, chain = kit.check(self.pkg)
-                self.assertEqual((len(problems), chain), (1, None), problems)
-                self.assertTrue(problems[0].startswith("robot log: record 4: "), problems)
-                self.assertIn(why, problems[0])
+                self.assertNotIn("ml-dsa" if half.startswith("tet-ed") else "ed25519", why.lower())
+                self.assertEqual(kit.check(self.pkg), ([f"robot log: record 4: signature: {why}"], None))
 
     def test_changed_handover_field_is_refused_by_both_signatures(self):
         def other_summary(b):
@@ -167,7 +166,8 @@ class Kit(unittest.TestCase):
         self.rewrite(other_summary, "handover", "record.bin")
         p = self.robot_party()
         q = "b" if p == "a" else "a"
-        rec = tp.decode(open(self.path("handover", "record.bin"), "rb").read())
+        with open(self.path("handover", "record.bin"), "rb") as f:
+            rec = tp.decode(f.read())
         why = {x: self.fail_line(self.path("handover", f"sig.{x}.json"), self.path("handover", "record.bin")) for x in "ab"}
         self.assertEqual(kit.check(self.pkg), ([
             f"handover: {p}: signature: {why[p]}", f"handover: {q}: signature: {why[q]}",
