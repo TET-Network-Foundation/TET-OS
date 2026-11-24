@@ -118,11 +118,30 @@ class Fixture(unittest.TestCase):
             self.assertEqual(marked, [], case)
 
     def test_a_changed_header_leaves_no_row_marked_checked(self):
+        # the log is signed as committed; then one byte of its header is changed (the seed, 7 -> 8) and
+        # the copy is checked with the same records and pin
         buf, _, _ = read_log()
-        parts = simsign.chunks(buf)
-        rows = [{"i": i, "off": off, "len": n, "status": "refused" if i == 0 else "checked"}
-                for i, (off, n, _, _) in enumerate(parts)]
-        self.assertFalse(any(r["checked"] for r in simsign.replay_rows(buf, rows)))
+        head_end = buf.index(b"\n")
+        at = buf.index(b'"seed": 7', 0, head_end) + len(b'"seed": ')
+        work = tempfile.mkdtemp(prefix="sim-worlds-header-")
+        try:
+            os.environ.update(door_permit.CHAIN)
+            dev = os.path.join(work, "dev")
+            self.assertEqual(simsign.us.notebook(["init", "--dir", dev])[0], 0)
+            pin = os.path.join(work, "dev.pin")
+            shutil.copy(os.path.join(dev, "device.pin"), pin)
+            logp = os.path.join(work, "sim.jsonl")
+            with open(logp, "wb") as f:
+                f.write(buf)
+            simsign.cmd_sign(__import__("argparse").Namespace(log=logp, dir=dev, seconds=1.0))
+            copy = os.path.join(work, "copy.jsonl")
+            with open(copy, "wb") as f:
+                f.write(buf[:at] + b"8" + buf[at + 1:])
+            res = simsign.check(copy, dev, pin)
+        finally:
+            shutil.rmtree(work)
+        self.assertEqual([c["i"] for c in res["chunks"] if c["status"] != "checked"], [0])
+        self.assertFalse(any(r["checked"] for r in res["rows"]))
 
     def test_episode_door_opens_once_and_stays_shut_on_the_second_request(self):
         _, _, rows = read_log()
@@ -158,6 +177,127 @@ class Permit(unittest.TestCase):
             shutil.rmtree(work)
 
 
+def run_copy(tmp, damage=None):
+    """A copy of the committed run folder with one damage made to its record material, and what the
+    page would show about the permit from it (build.permit_view, the same call build.build makes)."""
+    run = os.path.join(tmp, "run")
+    shutil.rmtree(run, ignore_errors=True)
+    shutil.copytree(FIXTURE, run)
+    if damage:
+        damage(os.path.join(run, "record"))
+    with open(os.path.join(run, "permit.json"), encoding="utf-8") as f:
+        return build.permit_view(run, json.load(f))["record_check"]
+
+
+def other_record_half(side, i):
+    """Replace one half (0 Ed25519, 1 ML-DSA-44) of SIDE's signature on the accepted record by the same
+    key's half over the refused second record. That half is a valid signature, by the pinned key, over
+    other bytes; the other half is left as it was, so only a check of this half can refuse it."""
+    def damage(box):
+        with open(os.path.join(box, f"accepted.sig.{side}.json"), encoding="utf-8") as f:
+            env = json.load(f)
+        with open(os.path.join(box, f"refused.sig.{side}.json"), "rb") as f:
+            other_bytes = f.read()
+        with open(os.path.join(box, "refused.record.bin"), "rb") as f:
+            other_record = f.read()
+        other = json.loads(other_bytes)
+        assert env["signatures"][i]["keyid"] == other["signatures"][i]["keyid"]
+        assert env["signatures"][i]["sig"] != other["signatures"][i]["sig"]
+        # the borrowed envelope is a good signature over its own record, so its halves are valid ones
+        assert build.tp.signature_problem(other_record, other_bytes, (env["signatures"][0]["keyid"], env["signatures"][1]["keyid"]),
+                                          build.nb.chain_env(os.path.join(box, "export-D"))) is None
+        env["signatures"][i] = other["signatures"][i]
+        with open(os.path.join(box, f"accepted.sig.{side}.json"), "w", encoding="utf-8") as f:
+            json.dump(env, f, indent=2)
+    return damage
+
+
+class RecordCheckedAtBuild(unittest.TestCase):
+    """The permit panel shows only what the two-party check, run by build.py on the run folder's
+    record material, says now. Each damage below must be refused for its own reason."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="sim-worlds-record-")
+        with open(os.path.join(FIXTURE, "record", "accepted.record.bin"), "rb") as f:
+            rec = build.tp.decode(f.read())
+        with open(os.path.join(FIXTURE, "record", "R.pin"), encoding="utf-8") as f:
+            m = build.nb.PIN_RE.fullmatch(f.read())
+        cls.r = build.tp.party_of(rec, (m.group(1), m.group(2)))   # R-2's letter in the record
+        cls.d = "b" if cls.r == "a" else "a"
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def test_the_committed_record_checks_valid_at_build_time(self):
+        rc = run_copy(self.tmp)
+        self.assertEqual((rc["ran"], rc["verdict"], rc["problems"], rc["notes"]),
+                         (True, ["SIGNATURES: valid", "LOGS: as promised"], [], []))
+        self.assertEqual(sorted(rc["seals"]), ["D", "R"])
+        self.assertEqual(rc["cited"], 1)
+
+    def test_ed25519_half_of_r2_over_another_record_is_refused(self):
+        rc = run_copy(self.tmp, other_record_half("R", 0))
+        self.assertEqual(rc["verdict"], ["SIGNATURES: invalid", "LOGS: not checked"])
+        self.assertEqual(rc["problems"], [f"{self.r}: signature: ed25519 signature verification failed: Ed25519Failed"])
+        self.assertNotIn("R", rc["seals"])
+
+    def test_ml_dsa_44_half_of_r2_over_another_record_is_refused(self):
+        rc = run_copy(self.tmp, other_record_half("R", 1))
+        self.assertEqual(rc["verdict"], ["SIGNATURES: invalid", "LOGS: not checked"])
+        self.assertEqual(rc["problems"], [f"{self.r}: signature: ml-dsa-44 signature verification failed: invalid ml-dsa signature"])
+        self.assertNotIn("R", rc["seals"])
+
+    def test_ed25519_half_of_the_door_over_another_record_is_refused(self):
+        rc = run_copy(self.tmp, other_record_half("D", 0))
+        self.assertEqual(rc["problems"], [f"{self.d}: signature: ed25519 signature verification failed: Ed25519Failed"])
+        self.assertNotIn("D", rc["seals"])
+
+    def test_ml_dsa_44_half_of_the_door_over_another_record_is_refused(self):
+        rc = run_copy(self.tmp, other_record_half("D", 1))
+        self.assertEqual(rc["problems"], [f"{self.d}: signature: ml-dsa-44 signature verification failed: invalid ml-dsa signature"])
+        self.assertNotIn("D", rc["seals"])
+
+    def test_one_changed_record_byte_is_refused_by_both_signatures_and_both_logs(self):
+        def damage(box):
+            p = os.path.join(box, "accepted.record.bin")
+            with open(p, "rb") as f:
+                b = f.read()
+            i = b.index(b",16:open door 3 once") - 1   # last hex digit of the agreed hash, before ",16:"
+            assert b[i:i + 1] in b"0123456789abcdef", b[i - 4:i + 4]
+            with open(p, "wb") as f:
+                f.write(b[:i] + (b"0" if b[i:i + 1] != b"0" else b"1") + b[i + 1:])
+        rc = run_copy(self.tmp, damage)
+        self.assertEqual(rc["verdict"], ["SIGNATURES: invalid", f"LOGS: conflict at a, b (cause not shown)"])
+        self.assertEqual(rc["problems"], [
+            f"{p}: signature: record is not the 626 bytes this envelope signed" for p in (self.d, self.r)] + [
+            f"{p}: record 2 is not this record" for p in (self.d, self.r)])
+        self.assertEqual(rc["seals"], {})
+
+    def test_a_missing_export_is_named_on_the_logs_line(self):
+        rc = run_copy(self.tmp, lambda box: shutil.rmtree(os.path.join(box, "export-R")))
+        self.assertEqual(rc["verdict"], ["SIGNATURES: valid", f"LOGS: as promised where an export was given; no export for {self.r}"])
+        self.assertEqual(rc["notes"], [f"{self.r}: no export, so nothing here shows that {self.r} kept this record"])
+        self.assertEqual(rc["problems"], [])
+
+    def test_missing_record_material_reads_not_checked_here(self):
+        rc = run_copy(self.tmp, lambda box: os.remove(os.path.join(box, "accepted.sig.D.json")))
+        self.assertEqual(rc, {"ran": False, "said": "not checked here: the run folder has no record/accepted.sig.D.json"})
+
+    def test_the_run_folder_holds_no_private_key(self):
+        names = []
+        for root, _, files in os.walk(FIXTURE):
+            for n in files:
+                names.append(os.path.relpath(os.path.join(root, n), FIXTURE))
+                with open(os.path.join(root, n), "rb") as f:
+                    body = f.read()
+                self.assertNotIn(b"PRIVATE KEY", body, n)
+                self.assertNotIn(b"TET_MNEMONIC", body, n)
+        self.assertEqual([n for n in names if os.path.basename(n) in ("device.key", "device.head", "device.keyid")], [])
+        self.assertIn(os.path.join("record", "export-D", "chain.json"), names)
+
+
 class Page(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -167,7 +307,7 @@ class Page(unittest.TestCase):
             cls.readme = f.read()
 
     def test_banner_is_on_screen_outside_every_section(self):
-        m = re.search(r'<p id="banner" role="status">simulation: no robot moved', self.html)
+        m = re.search(r'<p id="banner" role="status">Simulation: no robot moved\. ', self.html)
         self.assertIsNotNone(m)
         self.assertLess(m.start(), self.html.index("<main>"))
         self.assertIn("position:sticky", self.html)
@@ -240,9 +380,22 @@ class PageInBrowser(unittest.TestCase):
     def test_page_writes_no_console_error(self):
         self.assertEqual(self.seen["console_errors"], [])
 
-    def test_panel_has_its_15_rows_and_the_permit_its_6(self):
+    def test_panel_has_its_15_rows_and_the_permit_its_7(self):
         self.assertEqual(self.seen["panel_rows"], 15)
-        self.assertEqual(self.seen["permit_rows"], 6)
+        self.assertEqual(self.seen["permit_rows"], 7)
+
+    def test_permit_table_shows_the_record_check_made_in_this_build(self):
+        t = dict(self.seen["permit_table"])
+        self.assertEqual(t["check of the record, made when this page was built"], "SIGNATURES: valid; LOGS: as promised")
+        self.assertEqual(t["what that check found"], "nothing")
+        self.assertTrue(self.seen["judged_record"])
+
+    def test_a_damaged_log_shows_its_refused_rows_as_not_shown(self):
+        for case in ("change", "drop", "swap"):
+            seen = self.seen["damaged"][case]
+            self.assertTrue(seen["verdict"].startswith("INVALID / 無効"), (case, seen))
+            self.assertEqual(seen["state"], "INVALID: not shown", (case, seen))
+            self.assertTrue(seen["hidden"].startswith(f"Not shown: this row is in chunk {seen['chunk']}, which reads INVALID"), (case, seen))
 
     def test_view_is_drawn_not_blank(self):
         v = self.seen["views"]["start"]
@@ -274,7 +427,49 @@ class PageInBrowser(unittest.TestCase):
         self.assertRegex(self.seen["event_shown"] or "", r"^1[0-9]\.[0-9]{2} s: ask 1: door 3 opens$")
 
     def test_banner_is_on_screen(self):
-        self.assertTrue((self.seen["banner"] or "").startswith("simulation: no robot moved"), self.seen["banner"])
+        self.assertTrue((self.seen["banner"] or "").startswith("Simulation: no robot moved. "), self.seen["banner"])
+
+
+class PageInBrowserRecordRefused(unittest.TestCase):
+    """The page built from a run folder whose R-2 signature has its ML-DSA-44 half taken from another
+    record, and from one with no record material: the permit table says what the check said."""
+
+    @classmethod
+    def setUpClass(cls):
+        why = browser_skip_reason()
+        if why:
+            raise unittest.SkipTest(why)
+        import subprocess
+        cls.tmp = tempfile.mkdtemp(prefix="sim-worlds-page-record-")
+        cls.seen = {}
+        for name, damage in (("half", other_record_half("R", 1)),
+                             ("none", lambda box: shutil.rmtree(box))):
+            run = os.path.join(cls.tmp, name)
+            shutil.copytree(FIXTURE, run)
+            damage(os.path.join(run, "record"))
+            build.build(run, os.path.join(cls.tmp, name + "-out"))
+            p = subprocess.run(["node", os.path.join(HERE, "page_check.mjs"), os.path.join(cls.tmp, name + "-out", "door3.json")],
+                               capture_output=True, text=True, timeout=180)
+            if p.returncode != 0:
+                raise AssertionError(f"page_check.mjs exited {p.returncode}: {p.stderr.strip()[-400:]}")
+            cls.seen[name] = json.loads(p.stdout.strip().splitlines()[-1])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def test_a_borrowed_ml_dsa_44_half_is_shown_refused(self):
+        t = dict(self.seen["half"]["permit_table"])
+        self.assertEqual(t["check of the record, made when this page was built"], "SIGNATURES: invalid; LOGS: not checked")
+        self.assertRegex(t["R-2's signature, two seals"], r"^refused: [ab]: signature: ml-dsa-44 signature verification failed: invalid ml-dsa signature$")
+        self.assertTrue(t["door controller's signature, two seals"].startswith("tet-ed25519 "))
+
+    def test_no_record_material_reads_not_checked_here_and_judges_no_record(self):
+        t = dict(self.seen["none"]["permit_table"])
+        self.assertTrue(t["check of the record"].startswith("not checked here: the run folder has no record/"), t)
+        self.assertNotIn("check of the record, made when this page was built", t)
+        self.assertFalse(self.seen["none"]["judged_record"])
+        self.assertEqual(self.seen["none"]["page_errors"], [])
 
 
 @unittest.skipUnless(HAVE_MUJOCO, "MuJoCo is not installed here (CI does not install it); the run needs the simulator")

@@ -101,6 +101,26 @@ try {
     const tr = [...document.querySelectorAll("#panel tbody tr")].find((r) => r.cells[0].textContent === "last event");
     return tr ? tr.cells[1].textContent : null;
   });
+  result.permit_table = await page.evaluate(() => [...document.querySelectorAll("#permit tbody tr")].map((r) => [r.cells[0].textContent, r.cells[1].textContent]));
+  result.judged_record = await page.evaluate(() => !!document.getElementById("judged-record"));
+  // Each damaged case, opened at a row inside the chunk its damage touches: what the page shows there.
+  const data = JSON.parse(fs.readFileSync(json, "utf-8"));
+  result.damaged = {};
+  for (const name of ["change", "drop", "swap"]) {
+    const res = data.cases[name];
+    const row = res.rows.find((r) => r.chunk === res.damaged_chunk && r.row && typeof r.row.t === "number");
+    if (!row) { result.damaged[name] = { error: "no row in the damaged chunk" }; continue; }
+    await page.goto(`http://127.0.0.1:${port}/sim-worlds/${htmlName}?case=${name}&t=${row.row.t}`, { waitUntil: "load" });
+    await page.waitForTimeout(300);
+    result.damaged[name] = await page.evaluate(() => {
+      const tr = [...document.querySelectorAll("#panel tbody tr")].find((r) => r.cells[0].textContent === "state");
+      return { verdict: document.getElementById("verdict").textContent, state: tr ? tr.cells[1].textContent : null,
+               hidden: document.getElementById("hidden").textContent };
+    });
+    result.damaged[name].chunk = row.chunk;
+  }
+  await page.goto(`http://127.0.0.1:${port}/sim-worlds/${htmlName}?t=20`, { waitUntil: "load" });
+  await page.waitForTimeout(300);
   result.banner = await page.evaluate(() => {
     const b = document.getElementById("banner");
     const r = b.getBoundingClientRect();

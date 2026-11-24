@@ -6,6 +6,8 @@
 # assertion: the output must hold "FAIL: <that test>" and no "ERROR:" line. An error (a crash, a
 # failure in setUpClass) or any other non-zero exit is not a failed control.
 # The pin's control is not a line: it changes one byte of the committed log and runs the pin test.
+# The stored-verdict controls put back what e96bae6c did: the record check's result taken as stored by
+# the run (SIGNATURES: valid, LOGS: as promised, cited 1) instead of the check run by build.py.
 # The PageInBrowser controls need a playwright-core (PLAYWRIGHT_CORE, as for the tests); without one
 # they are reported "not run" and the script exits 3.
 # Exit 0 only if every control ran, made its test fail that way, and every replaced line was found
@@ -32,12 +34,21 @@ controls=(
   'swap-hash|prep/demos/sim-worlds/simsign.py|        elif hashlib.sha256(buf[off:off + n]).hexdigest() != h:|        elif False:|Fixture.test_swapped_chunks_are_both_refused_for_their_hash'
   'header|prep/demos/sim-worlds/simsign.py|    head_ok = trusted(owner(0)) and isinstance(lines[0][2], dict) and lines[0][2].get("kind") == "header"  # control:header|    head_ok = True|Fixture.test_a_changed_header_leaves_no_row_marked_checked'
   'rows-checked|prep/demos/sim-worlds/simsign.py|        out.append({"chunk": r["i"] if r else None, "checked": head_ok and trusted(r), "row": obj})|        out.append({"chunk": r["i"] if r else None, "checked": head_ok, "row": obj})|Fixture.test_no_row_of_a_refused_chunk_is_marked_checked'
-  'banner|prep/demos/sim-worlds/page.html|<p id="banner" role="status">simulation: no robot moved <span class="ja">シミュレーション: ロボットは動いていません</span></p>|<p id="banner" role="status"></p>|Page.test_banner_is_on_screen_outside_every_section'
+  'banner|prep/demos/sim-worlds/page.html|<p id="banner" role="status">Simulation: no robot moved. <span class="ja">シミュレーション: ロボットは動いていません</span></p>|<p id="banner" role="status"></p>|Page.test_banner_is_on_screen_outside_every_section'
   'test-keys|prep/demos/sim-worlds/page.html|    <p id="test-keys">The keys are test keys, made and kept in software, in this simulation. No real device holds them.</p>|    <p id="test-keys">The keys are real.</p>|Page.test_page_says_test_keys_and_simulator_numbers'
   'page-checked|prep/demos/sim-worlds/page.html|  if (!r \|\| !r.checked \|\| !r.row \|\| r.row.kind === "header") {|  if (!r \|\| !r.row \|\| r.row.kind === "header") {|Page.test_page_draws_only_rows_marked_checked'
   'wording|prep/demos/sim-worlds/page.html|  <h1>Door 3: a delivery robot, a door controller, one one-time permit <span class="ja">配達ロボットとドアの制御機、一回だけの許可</span></h1>|  <h1>Door 3: an Optimus robot</h1>|Page.test_page_and_readme_keep_the_wording_rules'
   'views-differ|prep/demos/sim-worlds/page.html|  if (VIEWS[name]) { camera.position.set(...VIEWS[name].pos); controls.target.set(...VIEWS[name].target); }|  if (VIEWS[name]) { camera.position.set(...VIEWS.close.pos); controls.target.set(...VIEWS.close.target); }|PageInBrowser.test_three_camera_views_differ_from_each_other'
   'console-error|prep/demos/sim-worlds/page.html|setView("close");|setView("close"); console.error("control: console-error");|PageInBrowser.test_page_writes_no_console_error'
+  'stored-verdict-1|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_ed25519_half_of_r2_over_another_record_is_refused'
+  'stored-verdict-2|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_ml_dsa_44_half_of_r2_over_another_record_is_refused'
+  'stored-verdict-3|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_ed25519_half_of_the_door_over_another_record_is_refused'
+  'stored-verdict-4|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_ml_dsa_44_half_of_the_door_over_another_record_is_refused'
+  'stored-verdict-5|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_one_changed_record_byte_is_refused_by_both_signatures_and_both_logs'
+  'stored-verdict-6|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_a_missing_export_is_named_on_the_logs_line'
+  'stored-verdict-7|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|RecordCheckedAtBuild.test_missing_record_material_reads_not_checked_here'
+  'stored-verdict-browser|prep/demos/sim-worlds/build.py|            "record_check": check_record(run_dir)}  # control:record-check|            "record_check": {"ran": True, "problems": [], "notes": [], "verdict": ["SIGNATURES: valid", "LOGS: as promised"], "cited": 1, "seals": {"D": [], "R": []}, "refused": {}}}  # the verdict the run stored at e96bae6c|PageInBrowserRecordRefused.test_a_borrowed_ml_dsa_44_half_is_shown_refused'
+  'page-checked-browser|prep/demos/sim-worlds/page.html|  if (!r \|\| !r.checked \|\| !r.row \|\| r.row.kind === "header") {|  if (!r \|\| !r.row \|\| r.row.kind === "header") {|PageInBrowser.test_a_damaged_log_shows_its_refused_rows_as_not_shown'
 )
 
 bad=0
@@ -95,7 +106,7 @@ for c in "${controls[@]}"; do
   c="${c//\\|/$'\x1f'}"
   IFS='|' read -r name file old new test <<<"$c"
   old="${old//$'\x1f'/|}"; new="${new//$'\x1f'/|}"
-  if [ "${test%%.*}" = PageInBrowser ] && [ $have_browser -eq 0 ]; then
+  if [[ "${test%%.*}" == PageInBrowser* ]] && [ $have_browser -eq 0 ]; then
     echo "control $name: not run (PLAYWRIGHT_CORE does not name a playwright-core folder, or node is missing)"
     notrun=$((notrun + 1)); continue
   fi

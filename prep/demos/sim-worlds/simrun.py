@@ -12,7 +12,8 @@ Writes into DIR:
                  time: t (seconds since the start of the run), R-2's position and heading, every
                  joint's angle, velocity and actuator force, every contact with its normal force, and
                  the parcel's position and orientation. A row where something happened carries "event".
-    permit.json  each request at door 3 and its outcome, the sketch's offline check, the seals.
+    permit.json  each request at door 3 and its outcome, as the run saw it; no check result.
+    record/      the record material build.py checks again (permit.py write_material).
     geoms.json   the world's shapes as the compiled model holds them, for the page's 3D view.
 
 The run is the same bit for bit on one machine with the same seed, model and MuJoCo version (the log's
@@ -238,9 +239,9 @@ def run(world, seed, out_dir, work):
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "sim.jsonl"), "w") as f:
         f.write("\n".join(lines) + "\n")
-    info = {"asks": permit.asks, "outside_check": permit.outside_check(), "seals": permit.seals(),
-            "names": __import__("permit").NAMES, "request": __import__("permit").REQUEST,
-            "finished": not going, "sim_seconds": r(data.time)}
+    # The record material, for build.py to check again; the run stores no verdict of its own.
+    permit.write_material(out_dir)
+    info = {**permit.summary(), "finished": not going, "sim_seconds": r(data.time)}
     with open(os.path.join(out_dir, "permit.json"), "w") as f:
         json.dump(info, f, indent=1, ensure_ascii=False)
     with open(os.path.join(out_dir, "geoms.json"), "w") as f:

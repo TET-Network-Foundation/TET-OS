@@ -1,0 +1,1 @@
+{"clock_utc":"2026-11-24T08:46:26Z","kind":"tet_machine_log_v1","prev":"ce4d364b5490290e8e6ecaa604ea8e0582471dd0d31413a29da248efde0092aa","reading":{"source":"stdin-json","unit":"two-party-v0.1","value":"two-party-abort bca3ed2cb4f2efb91efa57510507dac74d368b2ea4ecc7d6bb3adb1d2c2f8622"},"seq":3,"v":1}

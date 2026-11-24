@@ -100,8 +100,36 @@ class Door3Permit:
             tp.append(self.dirs["R"], rec, sigs, self.pin["D"])
             entry.update(opened=True, refusal=None, d_seq=fields[self.party(rec, "D") + ".seq"])
             self.record, self.sigs = rec, sigs
+        if not entry["opened"]:
+            self.refused_record, self.refused_sigs = rec, sigs
         self.asks.append(entry)
         return entry["opened"]
+
+    def write_material(self, out_dir):
+        """Everything a third party needs to check the accepted record again, and nothing more, into
+        out_dir/record/: the record's bytes, both sides' full signatures, both pins (as held outside),
+        both notebooks' exports (notebook.py export, which leaves device.key out), and the refused
+        second record with its two signatures. No verdict is written: build.py checks this again."""
+        box = os.path.join(out_dir, "record")
+        shutil.rmtree(box, ignore_errors=True)
+        os.makedirs(box)
+        for name, rec, sigs in (("accepted", self.record, self.sigs),
+                                ("refused", getattr(self, "refused_record", None), getattr(self, "refused_sigs", None))):
+            if rec is None:
+                continue
+            with open(os.path.join(box, name + ".record.bin"), "wb") as f:
+                f.write(rec)
+            for n in ("D", "R"):
+                with open(os.path.join(box, f"{name}.sig.{n}.json"), "wb") as f:
+                    f.write(sigs[self.party(rec, n)])
+        for n, d in self.dirs.items():
+            shutil.copy(os.path.join(self.pins_dir, n + ".pin"), os.path.join(box, n + ".pin"))
+            notebook("export", "--dir", d, "--out", os.path.join(box, "export-" + n))
+        return box
+
+    def summary(self):
+        """What the run says happened at the door, for permit.json. It holds no check result."""
+        return {"asks": self.asks, "names": NAMES, "request": REQUEST}
 
     def outside_check(self):
         """The sketch's own check, offline, on fresh exports and the pins held outside."""
@@ -124,11 +152,32 @@ class Door3Permit:
         cited = sum(1 for _, p in uses if p["permit_id"] == self.permit_id)
         return {"problems": problems, "notes": notes, "verdict": list(tp.verdict(problems, notes)), "cited": cited}
 
-    def seals(self):
-        """The two seals of each side's signature on the accepted record (Ed25519, ML-DSA-44): the key id
-        and the first 24 characters of each signature, for the page. The check is notebook.py's."""
-        out = {}
-        for n in ("D", "R"):
-            env = json.loads(self.sigs[self.party(self.record, n)])
-            out[n] = [{"keyid": s["keyid"], "sig": s["sig"][:24] + "…", "sig_len": len(s["sig"])} for s in env["signatures"]]
-        return out
+
+def main(argv=None):
+    """Make the permit's record material without the simulator: R-2 asks twice, as the Door 3 episode
+    does; the first is recorded, the second is refused. Writes OUT/permit.json and OUT/record/."""
+    import argparse
+    import tempfile
+    ap = argparse.ArgumentParser(description="Simulation: no robot moved. " + __doc__.splitlines()[0].split(". ", 1)[1])
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    work = tempfile.mkdtemp(prefix="sim-worlds-permit-")
+    try:
+        p = Door3Permit(os.path.join(work, "notebooks"))
+        if not (p.ask() is True and p.ask() is False):
+            raise SystemExit("the permit did not open once and refuse once")
+        os.makedirs(a.out, exist_ok=True)
+        p.write_material(a.out)
+        with open(os.path.join(a.out, "permit.json"), "w", encoding="utf-8") as f:
+            json.dump(p.summary(), f, indent=1, ensure_ascii=False)
+            f.write("\n")
+    finally:
+        shutil.rmtree(work)
+    print("Simulation: no robot moved.")
+    for ask in p.asks:
+        print(f"ask {ask['n']}: {'recorded' if ask['opened'] else ask['refusal']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

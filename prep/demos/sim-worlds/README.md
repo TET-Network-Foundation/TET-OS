@@ -1,6 +1,6 @@
 Simulation: no robot moved. Design sketch: not a format.
 
-# Sim worlds: a physics core, and the first world, Door 3
+# Sim worlds: a physics core and one world, Door 3
 
 Local only, throwaway. There is no real robot, no real door and no real building. Test keys on a
 made-up chain: made and kept in software, in this simulation. No real device holds them. Nothing is
@@ -8,22 +8,35 @@ sent anywhere.
 
 ## Status: the log is committed and pinned
 
-`fixtures/door3-seed7/` holds the three files of one run of `simrun.py --world door3 --seed 7`:
-`sim.jsonl` (the simulator's log, 485,485 bytes, 903 lines), `geoms.json` and `permit.json`. The run
-was made on Linux x86_64 with Python 3.13.18 and MuJoCo 4.0.1, drawing off-screen. Two runs there wrote
-the same `sim.jsonl`, byte for byte, and the same `geoms.json`. The byte-for-byte repeat is claimed only
-on that platform.
+`fixtures/door3-seed7/` holds one run of the Door 3 world, made in two places:
 
-`permit.json` does not repeat: every run makes a new permit id and new test keys, so its records and
-signatures differ from run to run. The committed one is the one that belongs to this run of the log.
-Only the log is pinned: its sha256 is `PINNED_LOG_SHA256` in `test_simworlds.py`.
+- `sim.jsonl` (the simulator's log, 485,485 bytes, 903 lines) and `geoms.json` were written by
+  `simrun.py --world door3 --seed 7` on Linux x86_64 with Python 3.13.18 and MuJoCo 4.0.1, drawing
+  off-screen. Two runs there wrote the same `sim.jsonl`, byte for byte, and the same `geoms.json`. The
+  byte-for-byte repeat is claimed only on that platform.
+- `permit.json` and `record/` were made on a Mac, without the simulator, by `permit.py --out`: the same
+  two requests at door 3 (one recorded, then one refused), through the same two notebooks. The
+  log holds no key id, signature, record hash or permit id, only the words of each event
+  (`ask 1: door 3 opens`, `ask 2: door 3 stays closed, request refused`), so nothing in it has to agree
+  with this material.
+
+The permit's material does not repeat: every run makes a new permit id and new test keys. Only the log
+is pinned: its sha256 is `PINNED_LOG_SHA256` in `test_simworlds.py`. The record material is not pinned;
+it is checked again every time the page is built (below).
+
+`record/` holds what a third party needs to check the permit's record again, and nothing more: the
+accepted record's bytes (`accepted.record.bin`), both sides' full signatures (`accepted.sig.D.json`,
+`accepted.sig.R.json`), both pins as held outside the notebooks (`D.pin`, `R.pin`), both notebooks'
+exports (`export-D/`, `export-R/`, made by `notebook.py export`, which leaves the device key out), and
+the refused second record with its two signatures (`refused.*`). No private key: a test walks the folder.
 
 Where the tests ran: on the Linux machine, 25 tests of the version before the log was committed,
-all ok (Fixture, Permit, Page, seven PageInBrowser tests, and Simulator). The two browser tests added
-since (no console error; the three camera views differ) and the pin, as committed, ran only on a Mac
-(Python 3.14) without MuJoCo. The Simulator test, which runs the simulator again and compares the log
-with the committed one, ran only on the Linux machine. On the Mac it is skipped, and says why: MuJoCo is
-not installed there. CI runs none of these tests.
+all ok (Fixture, Permit, Page, seven PageInBrowser tests, and the Simulator test). Everything added
+since, including the record checks, ran only on a Mac (Python 3.14) without MuJoCo. The Simulator test
+(there is one), which runs the simulator again and compares the log with the committed one, ran only on
+the Linux machine, before `simrun.py` was changed to write `record/`; the lines that write the log were
+not changed. On the Mac it is skipped, and says why: MuJoCo is not installed there. CI runs none of these
+tests.
 
 ## What it is
 
@@ -50,8 +63,14 @@ One core and one world.
   `notebook.py verify` are that file's. Only the cutting differs (at line boundaries, not ULog messages)
   and the record line's unit (`simlog-chunk`, same grammar as `ulog-chunk`). The check says VALID or
   INVALID, and for each chunk `checked` or `refused` with its reason.
-- `build.py`: signs the log with R-2's log notebook, checks it, and checks three damaged copies (one
-  sample changed; the middle chunk dropped; two chunks swapped). Writes `out/door3.json` for the page.
+- `build.py`: signs the log with R-2's log notebook, a new test key made for that build (so the log is
+  signed when the page is built, not while the simulator ran), checks it, and checks three damaged copies
+  (one sample changed; the middle chunk dropped; two chunks swapped). Then it runs the two-party sketch's
+  own check (`twoparty.check`, through `notebook.py` and tet-cli) on `record/`, and writes that check's
+  verdict lines and problems, and the seals of the signatures it has just checked, into
+  `out/door3.json`. Nothing the run stored about a check is copied. With material missing, the page's
+  permit table says "not checked here" and what is missing, and "What the check judges" does not name
+  the record's signatures.
 - `page.html`: a 3D view of hallway B with the three.js vendored in `../robot-sim/px4/vendor/three`,
   replaying only rows that the check marked checked, and panels with every number. Three buttons show
   the damaged copies and which chunk reads INVALID and why. Three camera buttons: the hallway close, a
@@ -75,13 +94,14 @@ What a clone can run **without MuJoCo** (needs a tet-cli build):
 
 ```sh
 RISC0_SKIP_BUILD=1 cargo build -p tet-cli
-TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/test_simworlds.py   # Simulator tests skip without MuJoCo
-TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/build.py            # writes out/door3.json from the committed log
+TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/test_simworlds.py   # the Simulator test skips without MuJoCo
+TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/build.py            # writes out/door3.json from the committed run
+TET_CLI=$PWD/target/debug/tet-cli python3 prep/demos/sim-worlds/permit.py --out /tmp/door3-permit   # new record material, no simulator
 python3 -m http.server --bind 127.0.0.1 -d prep/demos 8000                           # then open /sim-worlds/page.html
 # the page in a headless browser; SIM_WORLDS_RUN names another simrun.py output to build it from
 PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core TET_CLI=$PWD/target/debug/tet-cli \
   python3 -m unittest prep/demos/sim-worlds/test_simworlds.py -k PageInBrowser
-# each control must make its test fail; the two browser controls need PLAYWRIGHT_CORE (exit 3 without it)
+# each control must make its test fail; the browser controls need PLAYWRIGHT_CORE (exit 3 without it)
 PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core TET_CLI=$PWD/target/debug/tet-cli \
   bash prep/demos/sim-worlds/controls.sh
 ```
@@ -94,15 +114,17 @@ TET_CLI=$PWD/target/debug/tet-cli .venv-sim/bin/python prep/demos/sim-worlds/sim
 TET_CLI=$PWD/target/debug/tet-cli .venv-sim/bin/python prep/demos/sim-worlds/test_simworlds.py    # the Simulator test runs here
 ```
 
-A run is the same bit for bit on one machine with the same seed, model and MuJoCo version. Across
-machines or versions it is not promised: floating point may differ, and then the Simulator test fails
-while the committed log still checks.
+Two runs on the Linux machine above, with the same seed, model and MuJoCo version, wrote the same log
+byte for byte; that is all that is claimed. On other machines or versions it is not promised: floating
+point may differ, and then the Simulator test fails while the committed log still checks. The permit's
+material is new on every run.
 
 ## What the check judges
 
 - Which key signed which chunk of the simulator's log, and whether each chunk's bytes are the signed
   ones, in the order of the log it is given.
-- Both signatures on the record "open door 3 once", and a second use of the permit inside D's log.
+- Both signatures on the record "open door 3 once", both halves of each, and a second use of the
+  permit inside D's log: checked again by `build.py` each time the page is built, on `record/`.
 
 ## What it does not judge
 

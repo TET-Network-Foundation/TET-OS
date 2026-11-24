@@ -3,12 +3,12 @@
   {
    "n": 1,
    "summary": "open door 3 once",
-   "permit_id": "819a3d39b57a7640f9ac502f5bc4594c",
+   "permit_id": "03f92e7590e2832a31e690f5dadcc78c",
    "signed_by": [
     "D",
     "R"
    ],
-   "record_sha256": "0db4b0ef10ccd387a274c48295cbb66ae62518c0b3d3804c8603a6a749757100",
+   "record_sha256": "b86fe44ac54de91a8859400794fe4605154e84a0fa9d3243c2bce33d74c07c2e",
    "opened": true,
    "refusal": null,
    "d_seq": "2"
@@ -16,56 +16,19 @@
   {
    "n": 2,
    "summary": "open door 3 once",
-   "permit_id": "819a3d39b57a7640f9ac502f5bc4594c",
+   "permit_id": "03f92e7590e2832a31e690f5dadcc78c",
    "signed_by": [
     "D",
     "R"
    ],
-   "record_sha256": "26d2660cd3a6e3f94db8c4e710e3d5122fa8744e0a3d37e92a3ed1c189733c22",
+   "record_sha256": "bca3ed2cb4f2efb91efa57510507dac74d368b2ea4ecc7d6bb3adb1d2c2f8622",
    "opened": false,
-   "refusal": "append: notebook.py record refused: error: not recorded: permit: 819a3d39b57a7640f9ac502f5bc4594c was already used by record 2"
+   "refusal": "append: notebook.py record refused: error: not recorded: permit: 03f92e7590e2832a31e690f5dadcc78c was already used by record 2"
   }
  ],
- "outside_check": {
-  "problems": [],
-  "notes": [],
-  "verdict": [
-   "SIGNATURES: valid",
-   "LOGS: as promised"
-  ],
-  "cited": 1
- },
- "seals": {
-  "D": [
-   {
-    "keyid": "tet-ed25519:fe8a0a65a7c69249a4c453ff0325d3e8fe35884b9c018dbfb3f19089fd5d3504",
-    "sig": "Iy8CLgCzvCueV7bLFuW4U6rq…",
-    "sig_len": 88
-   },
-   {
-    "keyid": "tet-mldsa44:47794d0a5297a79fae3ac903caa73e811a5ba9104de72fda7468c0ec476d8efa",
-    "sig": "RRozqm7Qntc5oJPy0hqZTRWq…",
-    "sig_len": 3228
-   }
-  ],
-  "R": [
-   {
-    "keyid": "tet-ed25519:48515ebd2a59eb844ad88daaa17745288c42e306aedf729b6c2f8b235e1dd827",
-    "sig": "BTUACGrdTFEAyijjlckNXjf0…",
-    "sig_len": 88
-   },
-   {
-    "keyid": "tet-mldsa44:a1d3879b6bc19f09f323b3f1a7c6f157b93dd867c5e78cd8839b740d600f67d7",
-    "sig": "c9zZ+twHYwnIiG8GUl1XBJks…",
-    "sig_len": 3228
-   }
-  ]
- },
  "names": {
   "R": "R-2, delivery robot (simulated)",
   "D": "door 3 controller (simulated)"
  },
- "request": "open door 3 once",
- "finished": true,
- "sim_seconds": 44.938
+ "request": "open door 3 once"
 }

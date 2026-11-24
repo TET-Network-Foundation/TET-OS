@@ -4,9 +4,9 @@ copies of it; write what the page reads.
 
     TET_CLI=... python3 build.py [--run DIR] [--out DIR]
 
---run is a folder simrun.py wrote (sim.jsonl, permit.json, geoms.json); the default is the committed
-run in fixtures/door3-seed7, so this needs tet-cli but not MuJoCo. Writes OUT/door3.json (default:
-out/ beside this file).
+--run is a folder simrun.py wrote (sim.jsonl, permit.json, geoms.json, record/); the default is the
+committed run in fixtures/door3-seed7, so this needs tet-cli but not MuJoCo. Writes OUT/door3.json
+(default: out/ beside this file).
 
 The log is signed by its own notebook, R-2's log notebook (a test key, made here), in chunks of about
 one second, by simsign.py; its pin is copied out before anything is checked. Then, each on its own
@@ -19,6 +19,12 @@ copy of the log, with the same records and that pin:
 
 Every verdict and reason the page shows is simsign.py check's, and the rows the page replays are the
 ones that check marks checked.
+
+The permit's record is checked again here, at build time, by the two-party sketch's own check
+(twoparty.check, through notebook.py and tet-cli), on the material in RUN/record/: the record's bytes,
+both sides' signatures, both pins and both exports. The page shows that check's verdict lines and
+problems, and the seals of the signatures it has just checked. Nothing the run stored about a check is
+copied. If material is missing the page says "not checked here" and what is missing.
 """
 
 import argparse
@@ -33,8 +39,11 @@ sys.path.insert(0, HERE)
 import simsign  # noqa: E402
 import permit as door_permit  # noqa: E402  (its made-up chain: the log notebook signs for the same one)
 
+tp = door_permit.tp
+nb = door_permit.nb
+
 FIXTURE = os.path.join(HERE, "fixtures", "door3-seed7")
-BANNER = "simulation: no robot moved"
+BANNER = "Simulation: no robot moved."
 CASES = ("honest", "change", "drop", "swap")
 
 
@@ -56,6 +65,70 @@ def damaged(buf, parts, case):
         off2, n2, _, _ = parts[k + 1]
         return buf[:off] + buf[off2:off2 + n2] + buf[off:off + n] + buf[off2 + n2:], k
     raise ValueError(case)
+
+
+RECORD_FILES = ("accepted.record.bin", "accepted.sig.D.json", "accepted.sig.R.json", "D.pin", "R.pin")
+ORDER = ("D", "R")  # the pins are given to the check in this order: the door controller, then R-2
+
+
+def seal(env_bytes):
+    """The two seals of one signature as the page shows them: key id, the first 24 characters of the
+    signature and its length. Taken from the envelope the check has just been given."""
+    env = json.loads(env_bytes)
+    return [{"keyid": x["keyid"], "sig": x["sig"][:24] + "…", "sig_len": len(x["sig"])} for x in env["signatures"]]
+
+
+def check_record(run_dir):
+    """The two-party sketch's check, run now on RUN/record/. Returns what the page shows about the
+    record; "ran" is False, with the reason in the check's place, when the material is not all there."""
+    box = os.path.join(run_dir, "record")
+    missing = [n for n in RECORD_FILES if not os.path.isfile(os.path.join(box, n))]
+    if missing:
+        return {"ran": False, "said": "not checked here: the run folder has no " + ", ".join("record/" + m for m in missing)}
+    with open(os.path.join(box, "accepted.record.bin"), "rb") as f:
+        record = f.read()
+    pins = {}
+    for n in ORDER:
+        with open(os.path.join(box, n + ".pin"), encoding="utf-8") as f:
+            m = nb.PIN_RE.fullmatch(f.read())
+        if not m:
+            return {"ran": False, "said": f"not checked here: record/{n}.pin is not a pin"}
+        pins[n] = (m.group(1), m.group(2))
+    envs = {}
+    for n in ORDER:
+        with open(os.path.join(box, f"accepted.sig.{n}.json"), "rb") as f:
+            envs[n] = f.read()
+    try:
+        rec = tp.decode(record)
+    except tp.Refused:
+        rec = None
+    party = {n: (tp.party_of(rec, pins[n]) if rec else None) for n in ORDER}
+    sigs = {party[n]: envs[n] for n in ORDER if party[n]}
+    exports = {i: os.path.join(box, "export-" + n) for i, n in enumerate(ORDER)
+               if os.path.isdir(os.path.join(box, "export-" + n))}
+    chain = nb.chain_env(next(iter(exports.values()))) if exports else dict(door_permit.CHAIN)
+    problems, notes = tp.check(record, sigs, [pins[n] for n in ORDER], chain, exports)
+    out = {"ran": True, "verdict": list(tp.verdict(problems, notes)), "problems": [str(x) for x in problems],
+           "notes": [str(x) for x in notes], "parties": {n: party[n] for n in ORDER}, "seals": {}, "refused": {}}
+    for n in ORDER:
+        mine = [str(x) for x in problems if party[n] and str(x).startswith(party[n] + ": signature")]
+        if party[n] and not mine and party[n] in sigs:
+            out["seals"][n] = seal(envs[n])
+        else:
+            out["refused"][n] = mine[0] if mine else "the record does not name this pin"
+    if not problems and 0 in exports:
+        _, _, uses, _ = nb.check_chain(exports[0], tp.cli(), pins["D"])
+        out["cited"] = sum(1 for _, u in uses if u["permit_id"] == rec["permit.id"])
+        out["d_seq"] = rec[party["D"] + ".seq"]
+    return out
+
+
+def permit_view(run_dir, permit):
+    """What door3.json holds about the permit: the request and the names as the run wrote them, the
+    second request's refusal as the run's notebook wrote it, and the record check made now."""
+    return {"permit": {"request": permit["request"], "names": permit["names"],
+                       "second_request": permit["asks"][1]["refusal"] if len(permit["asks"]) > 1 else None},
+            "record_check": check_record(run_dir)}  # control:record-check
 
 
 def simsign_round(x):
@@ -94,8 +167,8 @@ def build(run_dir, out_dir):
             cases[case] = res
     finally:
         shutil.rmtree(work)
-    out = {"banner": BANNER, "chunks_signed": len(parts), "log_bytes": len(buf), "permit": permit,
-           "geoms": geoms, "cases": cases}
+    out = {"banner": BANNER, "chunks_signed": len(parts), "log_bytes": len(buf),
+           **permit_view(run_dir, permit), "geoms": geoms, "cases": cases}
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "door3.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
@@ -118,6 +191,10 @@ def main(argv=None):
                 print(f"  chunk {c['i']}: {why}")
         for why in res["file"]:
             print(f"  {why}")
+    rc = out["record_check"]
+    print("record: " + ("; ".join(rc["verdict"]) if rc["ran"] else rc["said"]))
+    for why in rc.get("problems", []) + rc.get("notes", []):
+        print(f"  {why}")
     return 0 if out["cases"]["honest"]["verdict"] == "VALID" and all(out["cases"][c]["verdict"] == "INVALID" for c in CASES[1:]) else 1
 
 

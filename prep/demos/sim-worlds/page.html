@@ -41,7 +41,7 @@
 </style>
 </head>
 <body>
-<p id="banner" role="status">simulation: no robot moved <span class="ja">シミュレーション: ロボットは動いていません</span></p>
+<p id="banner" role="status">Simulation: no robot moved. <span class="ja">シミュレーション: ロボットは動いていません</span></p>
 <header>
   <h1>Door 3: a delivery robot, a door controller, one one-time permit <span class="ja">配達ロボットとドアの制御機、一回だけの許可</span></h1>
 </header>
@@ -49,10 +49,11 @@
   <section>
     <p>This is a physics simulation. A delivery robot, R-2, and the controller of door 3 in hallway B. There is no real robot, no real door and no real building. R-2 is our own plain design.</p>
     <p class="ja">物理シミュレーションです。配達ロボット R-2 と、廊下 B のドア 3 の制御機。本物のロボットもドアも建物もありません。R-2 は私たち自身の簡単な設計です。</p>
-    <p>The motion is computed by the MuJoCo physics simulator: positions, joint angles, actuator forces and contacts are its own output, written to its log. That log is signed in chunks by a machine notebook and checked offline. The view and every number below come only from chunks that passed that check.</p>
-    <p class="ja">動きは物理シミュレータ MuJoCo が計算したものです。位置、関節の角度、アクチュエータの力、接触は、シミュレータ自身の出力で、そのログに書かれます。ログはマシンノートがチャンクごとに署名し、オフラインで確かめます。下の表示と数字は、すべてその確認を通ったチャンクだけから来ています。</p>
+    <p>The motion is computed by the MuJoCo physics simulator: positions, joint angles, actuator forces and contacts are its own output, written to its log. That log is signed in chunks by a machine notebook and checked offline. The view and every number in the replay panel come only from chunks that passed that check. The permit table comes from a separate check of the permit's record, also made when this page was built.</p>
+    <p class="ja">動きは物理シミュレータ MuJoCo が計算したものです。位置、関節の角度、アクチュエータの力、接触は、シミュレータ自身の出力で、そのログに書かれます。ログはマシンノートがチャンクごとに署名し、オフラインで確かめます。表示と再生パネルの数字は、すべてその確認を通ったチャンクだけから来ています。許可の表は、このページを作ったときに行った、許可の記録の別の確認から来ています。</p>
     <p id="test-keys">The keys are test keys, made and kept in software, in this simulation. No real device holds them.</p>
     <p class="ja">鍵はテスト用の鍵で、このシミュレーションの中でソフトウェアが作って持っています。本物の機器は持っていません。</p>
+    <p id="signed-when">The log is signed when this page is built, by a new test key made for that build, not while the simulator ran. <span class="ja">ログは、シミュレータの実行中ではなく、このページを作るときに、そのために作った新しいテスト鍵で署名されます。</span></p>
   </section>
 
   <section>
@@ -83,6 +84,7 @@
 
   <section>
     <h2>The permit <span class="ja">許可</span></h2>
+    <p>Checked when this page was built: the two-party check, on the record's bytes, both signatures, both pins and both exports kept by the run. <span class="ja">このページを作ったときに確認: 記録のバイト、両方の署名、両方のピン、両方のエクスポートに対する二者の確認。</span></p>
     <table id="permit"><tbody></tbody></table>
   </section>
 
@@ -90,7 +92,6 @@
     <h2>What the check judges <span class="ja">確認が判定すること</span></h2>
     <ul id="judged">
       <li>Which key signed which chunk of the simulator's log, and whether a chunk's bytes are the signed ones, in the order of the log. <span class="ja">どの鍵がログのどのチャンクに署名したか、チャンクのバイトが署名されたものか。</span></li>
-      <li>Both signatures on the record "open door 3 once", and a second use of the permit inside the door controller's log. <span class="ja">「ドア3を一回開ける」記録の両方の署名と、ドア制御機のログでの許可の2回目の使用。</span></li>
     </ul>
     <h2>What it does not judge <span class="ja">判定しないこと</span></h2>
     <ul id="not-judged">
@@ -200,11 +201,37 @@ function permitState(upto) {
   // from the events of checked rows only, up to the row shown
   const ev = rows.slice(0, upto + 1).filter((r) => r.checked && r.row && r.row.event).map((r) => r.row.event);
   const asks = ev.filter((e) => e.startsWith("ask "));
-  const P = data.permit;
   if (asks.length === 0) return "Permit: 1, unused / 許可 1 件: 未使用";
-  const used = `Permit: 1, used by record ${P.asks[0].d_seq} in the door controller's notebook`;
+  const RC = data.record_check;
+  const used = RC.ran && RC.d_seq ? `Permit: 1, used by record ${RC.d_seq} in the door controller's notebook` : "Permit: 1, used (the record was not checked here)";
   if (asks.length === 1) return used + " / 許可 1 件: ドア制御機のノートの記録で使用済み";
   return used + "; a second request citing it was refused / 2回目の依頼は拒否された";
+}
+function permitRows(P, RC) {
+  // Only what the record check made in this build says; nothing the run stored about a check.
+  if (!RC.ran) return [["request", P.request], ["check of the record", RC.said],
+    ["second request, as the run's notebook wrote it", P.second_request || "—"]];
+  const seal = (n) => RC.seals[n] ? RC.seals[n].map((s) => `${s.keyid.split(":")[0]} ${s.sig} (${s.sig_len} chars)`).join("\n")
+    : `refused: ${RC.refused[n]}`;
+  return [
+    ["request", P.request],
+    ["check of the record, made when this page was built", RC.verdict.join("; ")],
+    ["what that check found", RC.problems.concat(RC.notes).join("\n") || "nothing"],
+    ["R-2's signature, two seals", seal("R")],
+    ["door controller's signature, two seals", seal("D")],
+    ["permit cited in the door controller's export", RC.cited === undefined ? "not checked here" : String(RC.cited)],
+    ["second request, as the run's notebook wrote it", P.second_request || "—"],
+  ];
+}
+function judged(RC) {
+  // The record's signatures are named as judged only when the record check ran in this build.
+  if (!RC.ran) return;
+  const li = document.createElement("li");
+  li.id = "judged-record";
+  li.textContent = 'Both signatures on the record "open door 3 once", and a second use of the permit inside the door controller\'s log: checked when this page was built. ';
+  const ja = Object.assign(document.createElement("span"), { className: "ja", textContent: "「ドア3を一回開ける」記録の両方の署名と、ドア制御機のログでの許可の2回目の使用: このページを作ったときに確認。" });
+  li.append(ja);
+  $("judged").append(li);
 }
 function lastEvent(upto) {
   // the latest event among checked rows up to the row shown; it stays until the next one
@@ -250,15 +277,7 @@ function show() {
     ["chunk verdict", c ? c.status : "—"],
     ["permit", permitState(idx)],
   ]);
-  const seal = (n) => P.seals[n].map((s) => `${s.keyid.split(":")[0]} ${s.sig} (${s.sig_len} chars)`).join("\n");
-  table("permit", [
-    ["request", P.request],
-    ["R-2's signature, two seals", seal("R")],
-    ["door controller's signature, two seals", seal("D")],
-    ["offline check of the record", P.outside_check.verdict.join("; ")],
-    ["permit cited in the door controller's export", String(P.outside_check.cited)],
-    ["second request", P.asks[1] ? P.asks[1].refusal : "—"],
-  ]);
+  table("permit", permitRows(P, data.record_check));
 }
 function load(name) {
   caseName = name;
@@ -280,6 +299,7 @@ function load(name) {
 for (const b of document.querySelectorAll("button[data-case]")) b.addEventListener("click", () => load(b.dataset.case));
 for (const b of document.querySelectorAll("button[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
 setView("close");
+judged(data.record_check);
 $("play").addEventListener("click", () => { playing = !playing; });
 $("time").addEventListener("input", (e) => { idx = Number(e.target.value); show(); });
 const params = new URLSearchParams(location.search);
