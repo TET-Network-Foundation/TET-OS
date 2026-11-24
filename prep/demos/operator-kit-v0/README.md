@@ -4,7 +4,7 @@
 
 - The job is made up. No robot moved, and no company is named or meant.
 - **Nothing is anchored on a chain in this version.** The chain step ("existed before block N") is
-  planned, not built: no `tet-cli` command and no node route mines a stamp for a given hash today
+  PLANNED (設計中), not built: no `tet-cli` command signs the stamp transaction a node would mine
   (see "The chain step" below). The package says so, and the checker refuses a package that claims
   an anchor.
 - Test keys only. `kit make` creates two fresh keys and throws them away when it finishes.
@@ -72,20 +72,28 @@ check judges bytes and keys, never the world.
 for it to fail (7 of 7 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here.
 
-## The chain step (planned)
+## The chain step: PLANNED (設計中), not built
 
 The plan is to stamp the hand-over record's hash on a **local test chain** (its own chain id and
-genesis, never a public node) and have `check` read the block and the inclusion from the package.
-What is missing, checked against this repository's main (c05fd42):
+genesis, never a public node; no public TET node runs today). Nothing in this version does it, and
+nothing pretends to. Exactly what it will need (survey: `prep/design/CHAIN-ANCHOR-OPTIONS.md`,
+checked against main c05fd42):
 
-- no `tet-cli` command signs and submits a `TxV1::FileFee` (or a `SponsorFeeRequestV1`) for a given
-  hash; today only browser code builds that transaction (`tools/machine-notebook/README.md`,
-  "Anchoring: not possible from the notebook yet");
-- the existing anchor check (`notebook.py verify --node`) asks a running node over HTTP
-  (`/sigs/search`, `/explorer/tx/<hash>`); there is no offline inclusion proof that a package could
-  carry and a checker could verify with no node.
+- **a running local TET node** (`TET-Core` from this repository, its own chain id), and a test wallet
+  on it holding at least the 1,000 µTET file fee;
+- **a signed `TxV1::FileFee`** whose `file_id` is `stamp_file_id(<hand-over record>)` (the first 16
+  bytes of its SHA-256, as a UUID), **posted to `POST /tx/submit`** (or `POST /files/fee`, the same
+  handler) and **mined**: `GET /explorer/tx/<hash>` gives the block height. `FileFee` has an arm in
+  `apply_consensus_block_batch`, so a block carrying it is applied, not refused. No new transaction
+  variant and no new signed format;
+- **a signer outside the browser.** No `tet-cli` command builds or signs a `FileFee` today; only browser
+  code does (`tet-network/ui/app/lib/files.ts`). That is a `tet-cli` change, the maintainer's call;
+- **a way to check it.** The existing anchor check (`check_anchor` in `tet-core/src/sigs.rs`, used by
+  `notebook.py verify --node`) asks a node over HTTP. There is no offline inclusion proof, so an
+  offline `check` could only say "checked against node X" or "not checked".
 
-Both are changes to `tet-cli` or the node, so they are the maintainer's call and are not in this demo.
+Until then the package says `not-anchored`, the `CHAIN:` line says PLANNED and names these needs, and
+the checker refuses any package that claims an anchor.
 
 ## What it does not show
 

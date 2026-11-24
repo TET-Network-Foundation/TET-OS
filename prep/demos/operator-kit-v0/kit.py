@@ -263,7 +263,9 @@ def anchor_line(pkg):
         a = None
     if a != NOT_ANCHORED:
         return None, "anchor: this version reads no chain proof, so an anchor claim is refused"
-    return "CHAIN: not anchored. Planned: a stamp on a local test chain (no tet-cli command mines one yet)", None
+    return ("CHAIN: not anchored. PLANNED (設計中), not built: a running local TET node and a signed "
+            "TxV1::FileFee carrying the hand-over record's stamp, posted to POST /tx/submit and mined; "
+            "no tet-cli command signs one yet (prep/design/CHAIN-ANCHOR-OPTIONS.md)"), None
 
 
 def check(pkg):
@@ -303,8 +305,10 @@ DOES_NOT_SHOW = [
     "the signing machine wrote, and nothing here checks either against a clock",
     "anything in a file the check does not read: only the files listed in the README are checked; extra files, "
     "and where a folder link inside the package points, are not judged",
-    "the chain: NOTHING is anchored in this version. Planned: a local test chain, never a public one; "
-    "no public TET node runs today",
+    "the chain: NOTHING is anchored in this version. The chain anchor is PLANNED (設計中), not built. "
+    "It will need a running local TET node and a signed TxV1::FileFee carrying the hand-over record's "
+    "stamp, posted to POST /tx/submit and mined; no tet-cli command signs one yet. It will be a local "
+    "test chain, never a public one: no public TET node runs today",
     "who holds either key, or that the 'customer' is a different organisation from the robot's operator",
     "that the robot's operator did not sign a second, different log with the same key",
     "anything about the pins' source: here they come inside the package; a real checker takes them from each side",

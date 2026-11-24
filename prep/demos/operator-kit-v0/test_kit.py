@@ -77,6 +77,13 @@ class Kit(unittest.TestCase):
         self.assertEqual(out.splitlines()[0], "VALID")
         self.assertIn("CHAIN: not anchored.", out)
         self.assertEqual(kit.check(self.pkg), ([], out.splitlines()[1]))
+        # The chain line says the anchor is planned, not built, and names exactly what it needs.
+        chain = out.splitlines()[1]
+        self.assertTrue(chain.startswith("CHAIN: not anchored. PLANNED (設計中), not built:"), chain)
+        for need in ("a running local TET node", "TxV1::FileFee", "POST /tx/submit", "mined",
+                     "no tet-cli command signs one yet"):
+            self.assertIn(need, chain)
+        self.assertIn("The chain anchor is PLANNED (設計中), not built.", out)
 
     def test_package_holds_every_chunk_and_no_key(self):
         chunks = kit.chunks(kit.job_log())
