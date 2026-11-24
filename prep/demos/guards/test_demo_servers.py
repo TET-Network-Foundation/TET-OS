@@ -64,6 +64,7 @@ NOT_SERVERS = {
     "robot-sim/px4/ulogsign.py": ("names a socket only as a kind of file the checker refuses", False),
     "robot-sim/controls.sh": ("copies the shared rule into its scratch copy; serves nothing", False),
     "agent-console/controls.sh": ("copies the shared rule into its scratch copy; serves nothing", False),
+    "sign-in-with-tet/controls.sh": ("copies the shared rule into its scratch copy; serves nothing", False),
     "robot-sim/test_robotsim.py": ("test harness: starts robotsim's own handler on 127.0.0.1", True),
     "agent-console/test_console.py": ("test harness: starts console's own handler on 127.0.0.1", True),
     "guards/test_demo_servers.py": ("this guard; it names the markers it looks for", True),

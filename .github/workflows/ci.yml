@@ -313,6 +313,17 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 tools/sign-in/test_signin.py
 
+      # The Sign in with TET demo page (prep/demos/sign-in-with-tet), a prototype on test keys: it
+      # adds an account's two-key pin to the prototype above and checks through tet-cli. A replay, an
+      # expired challenge, another site's challenge, one signature half from another challenge (each
+      # half in turn) and another key (each half in turn) must each be refused for that reason.
+      # Controls: prep/demos/sign-in-with-tet/controls.sh. scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: sign-in demo — each refusal for its own reason, one signature half at a time
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/sign-in-with-tet/test_signin_demo.py
+
       # Node backups (scripts/backup-node-data.sh): a local node, loopback only, is backed up while it
       # runs, and a second node comes back up from the tarball with the same block at that height.
       # Runs on the release TET-Core built above; scripts/run_guards.sh picks this line up too.
