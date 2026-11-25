@@ -245,6 +245,12 @@ def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
         opens = False
     if not opens:
         return ["handover: the agreed hash does not open to document.txt with random.hex"]
+    log_job = job_in_log(log)
+    if log_job is None:
+        return ["handover: job.log does not name one job from its start to its end"]
+    if job_of(document) != log_job:
+        return [f"handover: document.txt names job {job_of(document) or '(none)'}, "
+                f"but job.log is job {log_job}"]
     want = handover_document(job_of(document), sha(log), log_root(lines), len(lines))
     if document != want:
         return ["handover: document.txt does not name this job.log and its signed chunks"]
@@ -254,6 +260,18 @@ def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
 def job_of(document):
     m = re.search(rb"\njob=([A-Za-z0-9-]{1,32})\n", document)
     return m.group(1).decode() if m else ""
+
+
+def job_in_log(log):
+    """The job id job.log names from its start to its end, or None unless 'job <id> start' and
+    'job <id> end' both appear and name the same id. The hand-over document's job= must equal this,
+    so a document handed over naming a different job than its job.log is refused (not taken from the
+    document itself, which proves nothing)."""
+    start = re.search(rb"\bjob ([A-Za-z0-9-]{1,32}) start\b", log)
+    end = re.search(rb"\bjob ([A-Za-z0-9-]{1,32}) end\b", log)
+    if start and end and start.group(1) == end.group(1):
+        return start.group(1).decode()
+    return None
 
 
 def anchor_line(pkg):

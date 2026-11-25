@@ -199,6 +199,23 @@ class Kit(unittest.TestCase):
             kit.handover_document = real
         self.assertEqual(kit.check(pkg), (["handover: document.txt does not name this job.log and its signed chunks"], None))
 
+    def test_handover_naming_another_job_than_the_log_is_refused(self):
+        """Both sides correctly sign a hand-over whose document names a job the log does not: every
+        signature is valid and the agreed hash opens to the document, so only the job binding can
+        refuse it. job.log still names J-0412 (job_log hard-codes it); the document names J-9999."""
+        real_job, real_summary = kit.JOB, kit.SUMMARY
+        kit.JOB, kit.SUMMARY = "J-9999", "inspection job J-9999 handed over"
+        try:
+            pkg = os.path.join(self.t, "other-job")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg]), 0)
+        finally:
+            kit.JOB, kit.SUMMARY = real_job, real_summary
+        self.assertIn(b"job J-0412 start", kit.read(pkg, "job.log"))
+        self.assertIn(b"job=J-9999", kit.read(pkg, "handover", "document.txt"))
+        self.assertEqual(kit.check(pkg),
+                         (["handover: document.txt names job J-9999, but job.log is job J-0412"], None))
+
     def test_an_anchor_claim_is_refused_not_trusted(self):
         """No chain proof is read in this version, so a package claiming a block must not check VALID."""
         with open(self.path("anchor", "anchor.json"), "w") as f:
