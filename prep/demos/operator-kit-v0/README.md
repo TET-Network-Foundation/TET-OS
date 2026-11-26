@@ -77,7 +77,7 @@ A log of a job that never happened, signed the same way, checks `VALID`. That is
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (19 of 19 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (21 of 21 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -115,8 +115,10 @@ different log with the same key; where the pins came from.
 Two job rules judge `job.log`. A line "mentions a job" when it holds the words `job` and `start` or
 `end` in any case and spacing; the first such line must be the exact start line, the last the exact
 end line, and no other line may be one. And wherever the word `job` (any case) is followed on the same
-line by an id-shaped token, that token must be the start line's id. This fails closed: an honest log
-that names a second job, or writes `job` before any other word (`the job site`), is refused too.
+line by an id-shaped token, that token must be the start line's id; the token may follow `job` with no
+space (`jobJ-0413`), and every `job` is judged, also one inside the id. This fails closed: an honest log
+that names a second job, writes `job` before any other word (`the job site`), or writes `jobs`, is refused
+too, and so is a start line whose id begins with `-`.
 
 Not seen by either rule, so not judged (each example was checked: the package checks VALID although
 that line names another job than the hand-over does):
@@ -124,8 +126,8 @@ that line names another job than the hand-over does):
 - a look-alike letter from another alphabet: `0 jоb J-0412 start: ...` with a Cyrillic `о`;
 - a word split by another character, `0 j-ob J-0412 start: ...`, or over two lines when no id follows
   the word job on its line: `0 job` / `1 J-0412 start: ...`;
-- another noun than job: `0 task J-0412 start: ...`, or the plural on a line without `start` or `end`:
-  `5 now doing jobs J-0413`;
+- another noun than job, or an id with no word `job` right before it: `0 task J-0412 start: ...`,
+  `5 switched to J-0413`, or a lone CR that starts a new log line inside one line;
 - `begin` or `finish` instead of `start` and `end` where no `job <id>` is written: `0 J-0412 begin` /
   `16700 J-0412 finish` (written as `job J-0412 begin`, the id rule refuses it).
 

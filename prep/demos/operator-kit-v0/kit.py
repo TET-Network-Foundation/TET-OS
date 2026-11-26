@@ -268,9 +268,10 @@ JOB_MENTION = re.compile(rb"(?i)(?=.*job)(?=.*(?:start|end))")
 # The exact forms, matched against the whole line (no space, tab or CR before the newline).
 JOB_START = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) start(?:: [\x20-\x7e]*[\x21-\x7e])?")
 JOB_END = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) end")
-# The word job (any case, also inside a longer word) followed, on the same line, by bytes that are not a
-# letter or digit and then an id-shaped token. Every such token in job.log must be the start line's id.
-JOB_ID = re.compile(rb"(?i)job[^A-Za-z0-9\n]+([A-Za-z0-9][A-Za-z0-9-]*)")
+# The word job (any case, also inside a longer word) followed, on the same line, by any bytes that are not
+# a letter or digit (or none: 'jobJ-0413') and then an id-shaped token. Every such token in job.log must be
+# the start line's id. The lookahead does not consume, so every 'job' is judged, also one inside a token.
+JOB_ID = re.compile(rb"(?i)job(?=[^A-Za-z0-9\n]*([A-Za-z0-9][A-Za-z0-9-]*))")
 
 
 def whole_line(rx, line):
@@ -377,11 +378,11 @@ DOES_NOT_SHOW = [
     "anything about a line that names a job with neither the words job and start or end (in any case and "
     "spacing) nor the word job followed by an id on the same line: a look-alike letter from another alphabet "
     "('jоb J-0412' with a Cyrillic о), a word split by another character ('j-ob J-0412') or over two lines "
-    "('job' / 'J-0412 start'), another noun ('task J-0412', or 'jobs J-0413' "
-    "on a line without start or end), or begin or finish where no "
+    "('job' / 'J-0412 start'), another noun ('task J-0412'), an id with no word "
+    "job right before it ('J-0412\\r6 now J-0413', 'switched to J-0413'), or begin or finish where no "
     "'job <id>' is written ('J-0412 begin') is not seen, so neither job rule judges it",
     "that every honest log checks VALID: wherever the word job is followed by an id, it must "
-    "be the start line's id, so an honest log that names a second job, or the job site, is refused too",
+    "be the start line's id, so an honest log that names a second job, the job site, or 'jobs', is refused too",
     "anything about the pins' source: here they come inside the package; a real checker takes them from each side",
     "these are test keys, made fresh by kit make and thrown away",
     "that this is a format: it is a sketch",

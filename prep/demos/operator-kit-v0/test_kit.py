@@ -361,6 +361,24 @@ class Kit(unittest.TestCase):
         pkg = self.make_with_log("middle-other", lambda log: log.replace(START, START + b"\n" + bad, 1))
         self.assertEqual(kit.check(pkg), self.another_job(2, "J-0413", 1, self.line_no(pkg, END)))
 
+    def test_an_id_glued_to_the_word_job_is_seen(self):
+        """'now doing jobJ-0413': no space between the word job and the id; the hand-over names J-0412."""
+        bad = b"5 now doing jobJ-0413"
+        pkg = self.make_with_log("glued-id", lambda log: log.replace(START, START + b"\n" + bad, 1))
+        self.assertEqual(kit.check(pkg), self.another_job(2, "J-0413", 1, self.line_no(pkg, END)))
+
+    def test_every_word_job_is_judged_also_one_inside_the_id(self):
+        """The job's id is the word job itself ('0 job job start: x' ... '16700 job job end'), a middle line
+        says 'now doing job job J-0413', and the hand-over names job. Read 'job <id>' by 'job <id>' without
+        overlap, every 'job job' is one match and J-0413 is never looked at. Judging every 'job' refuses
+        line 1 already: its second 'job' is followed by 'start', another id than the start line's."""
+        def change(log):
+            log = log.replace(START, b"0 job job start: x\n5 now doing job job J-0413", 1)
+            return log.replace(b"\n" + END + b"\n", b"\n16700 job job end\n", 1)
+        pkg = self.make_with_log("id-is-job", change, job="job")
+        self.assertIn(b"job=job", kit.read(pkg, "handover", "document.txt"))
+        self.assertEqual(kit.check(pkg), self.another_job(1, "start", 1, self.line_no(pkg, b"16700 job job end")))
+
     def test_job_in_log_takes_one_whole_line_start_and_end(self):
         ok = b"0 job A start: x\n5 job A end\n"
         self.assertEqual(kit.job_in_log(ok), "A")
