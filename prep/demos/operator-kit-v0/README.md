@@ -134,13 +134,16 @@ that line names another job than the hand-over does):
   `16700 J-0412 finish` (written as `job J-0412 begin`, the id rule refuses it).
 
 Two caps bound what the check reads, and both fail closed. A line of `job.log` over 1024 bytes is refused,
-never cut or skipped, before any job rule runs, also when it is honest; the made-up job's longest line is 59
-bytes, and a longer event should be split into lines. A side's log of more than 600 records (a ten-minute
+never cut or skipped, before any job rule runs, also when it is honest; the made-up job's longest line is 58
+bytes (59 with its newline), and a longer event should be split into lines. A side's log of more than 600 records (a ten-minute
 job at one chunk a second) is refused before any record is verified, because each record costs one
 `tet-cli agent verify`. `job.log` itself is at most 1 MiB. On the machine this was built on, the longest
 check the caps still allow, a 1 MiB `job.log` whose lines are all exactly 1024 bytes, took at most 1.5 s
 (three hostile shapes, three runs each, every signature valid); the job rules read each line once. The record
 cap is the slow one: a robot log of exactly 600 records checked VALID in 156 s, nearly all of it one
-`tet-cli agent verify` per record.
+`tet-cli agent verify` per record. That is not the worst the caps allow: the cap is per side, so the
+customer's log may hold 600 records too, the robot's log is verified twice (once for its chunks, once for
+the hand-over), and a record that cites a permit costs a second verify. The slowest package the caps
+allow was not measured; from these parts it is several times 156 s.
 
 The keys are test keys, and this is a sketch, not a format.

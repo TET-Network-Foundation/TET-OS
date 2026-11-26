@@ -55,7 +55,7 @@ JOB = "J-0412"
 SUMMARY = "inspection job J-0412 handed over"
 NOT_ANCHORED = {"status": "not-anchored"}
 MAX_LOG = 1 << 20
-# The longest line of job.log the check reads. The made-up job's longest line is 59 bytes; 1024 leaves room for
+# The longest line of job.log the check reads. The made-up job's longest line is 58 bytes (59 with its newline); 1024 leaves room for
 # a longer event line and keeps the job scans below cheap (their cost grows with MAX_LOG times this cap). A line
 # over it is refused before any pattern reads job.log, never cut or skipped, also when the line is honest.
 MAX_LINE = 1024
