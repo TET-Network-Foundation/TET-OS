@@ -268,6 +268,9 @@ JOB_MENTION = re.compile(rb"(?i)(?=.*job)(?=.*(?:start|end))")
 # The exact forms, matched against the whole line (no space, tab or CR before the newline).
 JOB_START = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) start(?:: [\x20-\x7e]*[\x21-\x7e])?")
 JOB_END = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) end")
+# The word job (any case, also inside a longer word) followed, on the same line, by bytes that are not a
+# letter or digit and then an id-shaped token. Every such token in job.log must be the start line's id.
+JOB_ID = re.compile(rb"(?i)job[^A-Za-z0-9\n]+([A-Za-z0-9][A-Za-z0-9-]*)")
 
 
 def whole_line(rx, line):
@@ -278,7 +281,9 @@ def job_and_reason(log):
     """(job id, None) if job.log names exactly one job, else (None, the reason, naming the line).
 
     The first line that mentions a job must be its start line in the exact form, the last such line its
-    end line in the exact form with the same id, and no other line may mention a job at all. The hand-over
+    end line in the exact form with the same id, and no other line may mention a job at all. Then every place
+    in any line where the word job is followed by an id-shaped token must carry that same id: a line naming
+    another job is refused, even in an honest log (this fails closed). The hand-over
     document's job= must equal this id, so a document naming a different job than its job.log is refused
     (the id is not taken from the document itself, which proves nothing)."""
     mentions = [(i + 1, line) for i, line in enumerate(log.split(b"\n")) if JOB_MENTION.search(line)]
@@ -298,6 +303,11 @@ def job_and_reason(log):
     if len(mentions) > 2:
         return None, (f"line {mentions[1][0]} mentions a job start or end between the job's start line and "
                       f"its end line")
+    for no, line in enumerate(log.split(b"\n"), 1):
+        other = next((m.group(1) for m in JOB_ID.finditer(line) if m.group(1) != start.group(1)), None)
+        if other is not None:
+            return None, (f"line {no} names job {other.decode()}, another job than the one its start line "
+                          f"{first_no} and end line {last_no} name")
     return start.group(1).decode(), None
 
 
@@ -364,9 +374,14 @@ DOES_NOT_SHOW = [
     "that any of it is real: the job, the company and the customer are made up; there is no real customer",
     "who holds either key, or that the 'customer' is a different organisation from the robot's operator",
     "that the robot's operator did not sign a second, different log with the same key",
-    "anything about a line that names a job without the words job and start or end (in any case and spacing): "
-    "a word split by another character, a look-alike letter from another alphabet, or begin or finish is not "
-    "seen as a job line, so the one-job rule does not judge it",
+    "anything about a line that names a job with neither the words job and start or end (in any case and "
+    "spacing) nor the word job followed by an id on the same line: a look-alike letter from another alphabet "
+    "('jоb J-0412' with a Cyrillic о), a word split by another character ('j-ob J-0412') or over two lines "
+    "('job' / 'J-0412 start'), another noun ('task J-0412', or 'jobs J-0413' "
+    "on a line without start or end), or begin or finish where no "
+    "'job <id>' is written ('J-0412 begin') is not seen, so neither job rule judges it",
+    "that every honest log checks VALID: wherever the word job is followed by an id, it must "
+    "be the start line's id, so an honest log that names a second job, or the job site, is refused too",
     "anything about the pins' source: here they come inside the package; a real checker takes them from each side",
     "these are test keys, made fresh by kit make and thrown away",
     "that this is a format: it is a sketch",

@@ -17,6 +17,9 @@ REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.dirname(HERE))
 import tetcli_path  # noqa: E402
 
+# The line that turns the two-party check's findings into the hand-over's problems.
+HANDOVER = '    problems = [f"handover: {x}" for x in problems] + [f"handover: {x}" for x in notes]\n'
+
 # (name, old text, new text, tests that must fail)
 CONTROLS = [
     ("chunk hash not compared",
@@ -28,10 +31,20 @@ CONTROLS = [
     ("robot log signatures not checked",
      "        if lp:\n", "        if False:\n",
      ["Kit.test_one_swapped_half_of_a_chunk_signature_is_refused"]),
-    ("hand-over record and signatures not checked",
-     "problems, notes = tp.check(record, sigs", "problems, notes = [], [] or (record, sigs",
-     ["Kit.test_one_swapped_half_of_a_handover_signature_is_refused",
-      "Kit.test_changed_handover_field_is_refused_by_both_signatures"]),
+    # The hand-over check has three parts, each broken on its own: what the two logs hold for the record,
+    # and each half of the signatures. A half's verify runs inside tet-cli; here the kit drops that half's
+    # refusal, which is what a kit that skipped the half would report.
+    ("hand-over: the logs' record check dropped (signatures still checked)",
+     HANDOVER, HANDOVER.replace("for x in problems]", "for x in problems if not isinstance(x, tp.LogConflict)]"),
+     ["Kit.test_changed_handover_field_is_refused_by_both_signatures"]),
+    ("hand-over: an Ed25519 half's refusal dropped (ML-DSA-44 and the logs still checked)",
+     HANDOVER, HANDOVER.replace("for x in problems]",
+                                "for x in problems if isinstance(x, tp.LogConflict) or 'ed25519' not in x.lower()]"),
+     ["Kit.test_one_swapped_half_of_a_handover_signature_is_refused"]),
+    ("hand-over: an ML-DSA-44 half's refusal dropped (Ed25519 and the logs still checked)",
+     HANDOVER, HANDOVER.replace("for x in problems]",
+                                "for x in problems if isinstance(x, tp.LogConflict) or 'ml-dsa' not in x.lower()]"),
+     ["Kit.test_one_swapped_half_of_a_handover_signature_is_refused"]),
     ("agreed hash not opened",
      "    if not opens:\n", "    if False:\n",
      ["Kit.test_changed_document_does_not_open_the_agreed_hash"]),
@@ -60,6 +73,11 @@ CONTROLS = [
      "    end = whole_line(JOB_END, last) if last_no != first_no else None\n",
      "    end = next((m for m in (whole_line(JOB_END, x) for _, x in mentions[1:]) if m), None)\n",
      ["Kit.test_a_near_miss_end_after_the_end_line_is_refused"]),
+    ("an id after the word job not compared with the start line's",
+     "        if other is not None:\n", "        if False:\n",
+     ["Kit.test_an_outer_job_split_over_two_lines_around_another_job_is_refused",
+      "Kit.test_a_start_line_whose_text_names_another_job_is_refused",
+      "Kit.test_a_middle_line_naming_another_job_is_refused"]),
     ("the end line's job not compared with the start line's",
      "    if end.group(1) != start.group(1):\n", "    if False:\n",
      ["Kit.test_job_in_log_takes_one_whole_line_start_and_end"]),

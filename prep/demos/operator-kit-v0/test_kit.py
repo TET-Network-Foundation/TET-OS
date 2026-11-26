@@ -327,6 +327,40 @@ class Kit(unittest.TestCase):
         pkg = self.make_with_log("whole-start", lambda log: log.replace(START, b"0 note " + START, 1))
         self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + FIRST_NOT_START.format(1)], None))
 
+    # ── wherever the word job is followed by an id, it is the start line's id ──
+    # Each input below passes every earlier check (the v0c rules judge it VALID), so only this rule refuses it.
+
+    def another_job(self, n, other, start_no, end_no):
+        return [NOT_ONE_JOB + f"line {n} names job {other}, another job than the one its start line {start_no} "
+                f"and end line {end_no} name"], None
+
+    def test_an_outer_job_split_over_two_lines_around_another_job_is_refused(self):
+        """The log's own start is split over two lines ('0 job J-0412' / '1 start: ...') and its end too,
+        around exact lines for J-0413; both sides hand over J-0413. Neither outer line mentions a job start
+        or end, so the exact J-0413 lines are the first and last; line 1 still names job J-0412."""
+        def split(log):
+            log = log.replace(START, b"0 job J-0412\n1 start: tank inspection, site T-3, route R2\n"
+                                     b"5 job J-0413 start: x", 1)
+            return log.replace(b"\n" + END + b"\n", b"\n16000 job J-0413 end\n16700 job J-0412\n16701 done\n", 1)
+        pkg = self.make_with_log("split-outer", split, job="J-0413")
+        self.assertIn(b"job=J-0413", kit.read(pkg, "handover", "document.txt"))
+        self.assertEqual(kit.check(pkg), self.another_job(1, "J-0412", 3,
+                                                          self.line_no(pkg, b"16000 job J-0413 end")))
+
+    def test_a_start_line_whose_text_names_another_job_is_refused(self):
+        """The exact start line's own text says 'switched to job J-0413 start'; the hand-over names J-0412.
+        The line is a whole-line start for J-0412, so only the id after the second 'job' can refuse it."""
+        bad = b"0 job J-0412 start: switched to job J-0413 start"
+        pkg = self.make_with_log("start-text", lambda log: log.replace(START, bad, 1))
+        self.assertEqual(kit.check(pkg), self.another_job(1, "J-0413", 1, self.line_no(pkg, END)))
+
+    def test_a_middle_line_naming_another_job_is_refused(self):
+        """'now doing job J-0413' inside the job, with no start or end word, so it is not a job line; the
+        hand-over names J-0412. Fails closed: an honest log naming a second job is refused the same way."""
+        bad = b"5 now doing job J-0413"
+        pkg = self.make_with_log("middle-other", lambda log: log.replace(START, START + b"\n" + bad, 1))
+        self.assertEqual(kit.check(pkg), self.another_job(2, "J-0413", 1, self.line_no(pkg, END)))
+
     def test_job_in_log_takes_one_whole_line_start_and_end(self):
         ok = b"0 job A start: x\n5 job A end\n"
         self.assertEqual(kit.job_in_log(ok), "A")
@@ -336,6 +370,12 @@ class Kit(unittest.TestCase):
                     b"0 job A start: x\n1 job B end\n",                       # start and end differ
                     b"0 job A start: x\n1 job A end\n2 job B start: y\n3 job B end\n"):  # two jobs
             self.assertIsNone(kit.job_in_log(bad), bad)
+        # Each of these also names job B after the word job, so the id rule would refuse it too: the reason
+        # pins the check that must answer first.
+        self.assertEqual(kit.job_and_reason(b"0 job A start: x\n5 job B start: y\n9 job A end\n"),
+                         (None, "line 2 mentions a job start or end between the job's start line and its end line"))
+        self.assertEqual(kit.job_and_reason(b"0 job A start: x\n1 job B end\n"),
+                         (None, "line 2 ends a different job than line 1 starts"))
 
     def test_an_anchor_claim_is_refused_not_trusted(self):
         """No chain proof is read in this version, so a package claiming a block must not check VALID."""

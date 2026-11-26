@@ -70,14 +70,17 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | `job.log` starts a second job before the first ends (signed by the robot) | `handover: job.log does not name one job from its start to its end: line N mentions a job start or end between ...` |
 | the first line that mentions a job is not its start line in the exact form (a space before the colon, text before it) | `... from its start to its end: line N, the first line that mentions a job, is not a start line ...` |
 | the last such line is not its end line in the exact form (a trailing space, tab or CR, text after `end`) | `... from its start to its end: line N, the last line that mentions a job, is not an end line ...` |
+| any line where the word `job` is followed by another id than the start and end lines' (`0 job J-0412` on its own line, `start: switched to job J-0413 start`, `now doing job J-0413`) | `... from its start to its end: line N names job J-0413, another job than the one its start line 1 and end line M name` |
 | `anchor.json` claims a block | `anchor: this version reads no chain proof, so an anchor claim is refused` |
 
 A log of a job that never happened, signed the same way, checks `VALID`. That is a test too: the
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (16 of 16 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
-it is not switched off here.
+for it to fail (19 of 19 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
+and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
+the swapped-half tests above, and the half check itself is tet-cli's.
 
 ## The chain step: PLANNED (設計中), not built
 
@@ -107,8 +110,23 @@ the checker refuses any package that claims an anchor.
 The check prints its full list. In short: that the job happened; when anything happened (a log
 time is what the robot wrote); anything about a chain (nothing is anchored); who holds either key,
 or that the two sides are different organisations; that the robot's side did not sign a second,
-different log with the same key; where the pins came from. A line "mentions a job" when it holds the
-words `job` and `start` or `end` in any case and spacing; a line that spells them otherwise (a letter
-split by another character, a look-alike letter from another alphabet, `begin` or `finish`) is not seen
-as a job line, so the one-job rule does not judge it. The keys are test keys, and this is a
-sketch, not a format.
+different log with the same key; where the pins came from.
+
+Two job rules judge `job.log`. A line "mentions a job" when it holds the words `job` and `start` or
+`end` in any case and spacing; the first such line must be the exact start line, the last the exact
+end line, and no other line may be one. And wherever the word `job` (any case) is followed on the same
+line by an id-shaped token, that token must be the start line's id. This fails closed: an honest log
+that names a second job, or writes `job` before any other word (`the job site`), is refused too.
+
+Not seen by either rule, so not judged (each example was checked: the package checks VALID although
+that line names another job than the hand-over does):
+
+- a look-alike letter from another alphabet: `0 jоb J-0412 start: ...` with a Cyrillic `о`;
+- a word split by another character, `0 j-ob J-0412 start: ...`, or over two lines when no id follows
+  the word job on its line: `0 job` / `1 J-0412 start: ...`;
+- another noun than job: `0 task J-0412 start: ...`, or the plural on a line without `start` or `end`:
+  `5 now doing jobs J-0413`;
+- `begin` or `finish` instead of `start` and `end` where no `job <id>` is written: `0 J-0412 begin` /
+  `16700 J-0412 finish` (written as `job J-0412 begin`, the id rule refuses it).
+
+The keys are test keys, and this is a sketch, not a format.
