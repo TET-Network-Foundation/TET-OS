@@ -267,10 +267,17 @@ def job_in_log(log):
     'job <id> end' both appear and name the same id. The hand-over document's job= must equal this,
     so a document handed over naming a different job than its job.log is refused (not taken from the
     document itself, which proves nothing)."""
-    start = re.search(rb"\bjob ([A-Za-z0-9-]{1,32}) start\b", log)
-    end = re.search(rb"\bjob ([A-Za-z0-9-]{1,32}) end\b", log)
-    if start and end and start.group(1) == end.group(1):
-        return start.group(1).decode()
+    # Whole lines only ('<ms> job <id> start...' and '<ms> job <id> end'): a mention inside another line
+    # does not count. Exactly one start and one end, the start before the end, the same id.
+    starts = [(i, m.group(1)) for i, line in enumerate(log.split(b"\n"))
+              for m in [re.match(rb"\d+ job ([A-Za-z0-9-]{1,32}) start(?::|$)", line)] if m]
+    ends = [(i, m.group(1)) for i, line in enumerate(log.split(b"\n"))
+            for m in [re.match(rb"\d+ job ([A-Za-z0-9-]{1,32}) end$", line)] if m]
+    if len(starts) != 1 or len(ends) != 1:
+        return None
+    (si, sid), (ei, eid) = starts[0], ends[0]
+    if si < ei and sid == eid:
+        return sid.decode()
     return None
 
 

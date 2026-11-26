@@ -226,6 +226,34 @@ class Kit(unittest.TestCase):
         self.assertEqual(kit.check(pkg),
                          (["handover: document.txt names job J-9999, but job.log is job J-0412"], None))
 
+    def test_a_log_naming_two_jobs_is_refused(self):
+        """The robot signs a log in which a second job starts before the first ends; both sides sign a
+        hand-over naming the first job. Every signature is valid, so only the one-job rule can refuse it."""
+        real = kit.job_log
+
+        def two_jobs():
+            log = real()
+            return log.replace(b"\n2000 ", b"\n1950 job J-0413 start: other tank\n2000 ", 1)
+        kit.job_log = two_jobs
+        try:
+            pkg = os.path.join(self.t, "two-jobs")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg]), 0)
+        finally:
+            kit.job_log = real
+        self.assertIn(b"job J-0413 start", kit.read(pkg, "job.log"))
+        self.assertEqual(kit.check(pkg), (["handover: job.log does not name one job from its start to its end"], None))
+
+    def test_job_in_log_takes_one_whole_line_start_and_end(self):
+        ok = b"0 job A start: x\n5 job A end\n"
+        self.assertEqual(kit.job_in_log(ok), "A")
+        for bad in (b"0 job A start: x\n5 job B start: y\n9 job A end\n",   # a second job starts
+                    b"0 job A end\n5 job A start: x\n",                       # the end before the start
+                    b"0 note: job A start\n1 job A end\n",                   # a mention inside a line
+                    b"0 job A start: x\n1 job B end\n",                       # start and end differ
+                    b"0 job A start: x\n1 job A end\n2 job B start: y\n3 job B end\n"):  # two jobs
+            self.assertIsNone(kit.job_in_log(bad), bad)
+
     def test_an_anchor_claim_is_refused_not_trusted(self):
         """No chain proof is read in this version, so a package claiming a block must not check VALID."""
         with open(self.path("anchor", "anchor.json"), "w") as f:

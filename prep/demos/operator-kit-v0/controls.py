@@ -41,6 +41,12 @@ CONTROLS = [
     ("document's job not compared with the log's",
      "    if job_of(document) != log_job:\n", "    if False:\n",
      ["Kit.test_handover_naming_another_job_than_the_log_is_refused"]),
+    ("a second start or end line in job.log allowed",
+     "    if len(starts) != 1 or len(ends) != 1:\n", "    if not starts or not ends:\n",
+     ["Kit.test_a_log_naming_two_jobs_is_refused", "Kit.test_job_in_log_takes_one_whole_line_start_and_end"]),
+    ("the end line allowed before the start line",
+     "    if si < ei and sid == eid:\n", "    if sid == eid:\n",
+     ["Kit.test_job_in_log_takes_one_whole_line_start_and_end"]),
     ("one person holding both keys left out of the limits",
      "    \"that two parties took part: here one person made and held both sides' keys, the robot's and the \"\n"
      "    \"customer's, on one machine\",\n", "",
