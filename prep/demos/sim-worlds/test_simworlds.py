@@ -442,8 +442,11 @@ class Page(unittest.TestCase):
         ul = re.search(r'<ul id="judged">(.*?)</ul>', src, re.S).group(1)
         rd = self.readme[self.readme.index("## What the check judges"):self.readme.index("## What it does not judge")]
         for where, text in (("judged()", fn), ('<ul id="judged">', ul), ("README", rd)):
-            for words in ("second use", "second request", "2回目", "used once", "used only once"):
-                self.assertNotIn(words, text, where)
+            # the synonyms of a second use, in both languages the page writes; English compared lower-cased
+            for words in ("second use", "second request", "2回目", "used once", "used only once",
+                          "used twice", "second time", "more than once", "reused", "re-used",
+                          "2回", "二回", "2度", "二度", "複数回", "再使用", "再利用"):
+                self.assertNotIn(words, text.lower(), where)
         self.assertIn("cite the permit (${RC.cited})", fn)
         self.assertIn("as given, cite the permit", rd.replace("\n  ", " "))
         nj = re.search(r'<ul id="not-judged">(.*?)</ul>', src, re.S).group(1)
@@ -458,6 +461,40 @@ class Page(unittest.TestCase):
         for words in ("supplied with this demo", "The page trusts the keys it was given",
                       'this page would read "valid"', "It does not show who holds the keys"):
             self.assertIn(words, li.group(1))
+
+    def test_the_panel_source_sentence_names_the_record_check_for_the_permit_row(self):
+        # the permit row shows d_seq from the check of the record (build.py), not a number from a log
+        # chunk, so the page may not say that every panel number comes from the chunks
+        en = re.search(r'<p id="panel-source">(.*?)</p>', self.html, re.S)
+        ja = re.search(r'<p class="ja" id="panel-source-ja">(.*?)</p>', self.html, re.S)
+        self.assertIsNotNone(en)
+        self.assertIsNotNone(ja)
+        self.assertIn("the simulator's numbers in the replay panel", en.group(1))
+        self.assertIn("The panel's chunk rows (which chunk, its record in the log, its sha256 and its verdict) "
+                      "are that check's own result.", en.group(1))
+        self.assertIn("the record number it names comes from the check of the permit's record, not from the log",
+                      en.group(1))
+        self.assertIn("パネルのチャンクの行(どのチャンクか、ログの中の記録、sha256、判定)は、その確認自身の結果です。",
+                      ja.group(1))
+        self.assertIn("その行が示す記録番号は、ログからではなく、許可の記録の確認から来ています。", ja.group(1))
+        self.assertIn("the permit row's record number comes from the check of the permit's record",
+                      self.readme.replace("\n  ", " "))
+        for text in (self.html, self.readme.replace("\n  ", " ")):
+            for words in ("every number in the replay panel", "数字は、すべて"):
+                self.assertNotIn(words, text)
+
+    def test_the_record_box_points_to_the_pins_line(self):
+        src = self.html
+        m = re.search(r'<p id="record-pins-pointer">(.*?)</p>', src, re.S)
+        self.assertIsNotNone(m)
+        # right under the record box, before the labels the check does not cover
+        self.assertLess(src.index('<div id="record-box"'), m.start())
+        self.assertLess(m.start(), src.index("<h3>Not covered by the record check"))
+        links = re.findall(r'<a href="#([^"]+)">', m.group(1))
+        self.assertEqual(links, ["pins-self-supplied", "pins-self-supplied"])  # English, then Japanese
+        self.assertIn('<span class="ja"><a href="#pins-self-supplied">', m.group(1))
+        self.assertEqual(len(re.findall(r'\bid="pins-self-supplied"', src)), 1)
+        self.assertRegex(src, r'<li id="pins-self-supplied">Whose keys these are\.')
 
     def test_page_draws_only_rows_marked_checked(self):
         self.assertIn("if (!r || !r.checked || !r.row", self.html)

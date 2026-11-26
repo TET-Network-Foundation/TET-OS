@@ -75,7 +75,10 @@ One core and one world.
   not covered; `permit.json`'s request text is not shown. With material missing, the box says "not
   checked here" and what is missing, and "What the check judges" does not name the record's signatures.
 - `page.html`: a 3D view of hallway B with the three.js vendored in `../robot-sim/px4/vendor/three`,
-  replaying only rows that the check marked checked, and panels with every number. Three buttons show
+  replaying only rows that the check marked checked, and panels with every number. The simulator's
+  numbers in the replay panel come only from checked chunks and the chunk rows are the log check's own
+  result; the permit row's record number comes from the check of the permit's record, not from the
+  log. The page says this in its first section, and the record box links to the pins line. Three buttons show
   the damaged copies and which chunk reads INVALID and why. Three camera buttons: the hallway close, a
   view that follows R-2, and a fixed view at door 3. The panel keeps the last event, with its time, until
   the next one.

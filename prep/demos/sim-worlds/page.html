@@ -51,8 +51,8 @@
   <section>
     <p>This is a physics simulation. A delivery robot, R-2, and the controller of door 3 in hallway B. There is no real robot, no real door and no real building. R-2 is our own plain design.</p>
     <p class="ja">物理シミュレーションです。配達ロボット R-2 と、廊下 B のドア 3 の制御機。本物のロボットもドアも建物もありません。R-2 は私たち自身の簡単な設計です。</p>
-    <p>The motion is computed by the MuJoCo physics simulator: positions, joint angles, actuator forces and contacts are its own output, written to its log. That log is signed in chunks by a machine notebook and checked offline. The view and every number in the replay panel come only from chunks that passed that check. The permit table comes from a separate check of the permit's record, also made when this page was built.</p>
-    <p class="ja">動きは物理シミュレータ MuJoCo が計算したものです。位置、関節の角度、アクチュエータの力、接触は、シミュレータ自身の出力で、そのログに書かれます。ログはマシンノートがチャンクごとに署名し、オフラインで確かめます。表示と再生パネルの数字は、すべてその確認を通ったチャンクだけから来ています。許可の表は、このページを作ったときに行った、許可の記録の別の確認から来ています。</p>
+    <p id="panel-source">The motion is computed by the MuJoCo physics simulator: positions, joint angles, actuator forces and contacts are its own output, written to its log. That log is signed in chunks by a machine notebook and checked offline. The view and the simulator's numbers in the replay panel (time, position, heading, speeds, angles, forces, contacts and the last event) come only from chunks that passed that check. The panel's chunk rows (which chunk, its record in the log, its sha256 and its verdict) are that check's own result. The permit row's state comes from the events in those checked chunks, but the record number it names comes from the check of the permit's record, not from the log. The permit table comes from that separate check of the permit's record, also made when this page was built.</p>
+    <p class="ja" id="panel-source-ja">動きは物理シミュレータ MuJoCo が計算したものです。位置、関節の角度、アクチュエータの力、接触は、シミュレータ自身の出力で、そのログに書かれます。ログはマシンノートがチャンクごとに署名し、オフラインで確かめます。表示と、再生パネルのシミュレータの数字(時刻、位置、向き、速度、角度、力、接触、最後のイベント)は、その確認を通ったチャンクだけから来ています。パネルのチャンクの行(どのチャンクか、ログの中の記録、sha256、判定)は、その確認自身の結果です。許可の行の状態は確認を通ったチャンクのイベントから来ていますが、その行が示す記録番号は、ログからではなく、許可の記録の確認から来ています。許可の表は、このページを作ったときに行った、許可の記録の別の確認から来ています。</p>
     <p id="test-keys">The keys are test keys, made and kept in software, in this simulation. No real device holds them.</p>
     <p class="ja">鍵はテスト用の鍵で、このシミュレーションの中でソフトウェアが作って持っています。本物の機器は持っていません。</p>
     <p id="signed-when">The log is signed when this page is built, by a new test key made for that build, not while the simulator ran. <span class="ja">ログは、シミュレータの実行中ではなく、このページを作るときに、そのために作った新しいテスト鍵で署名されます。</span></p>
@@ -90,6 +90,7 @@
       <p id="record-scope"></p>
       <table id="permit"><tbody></tbody></table>
     </div>
+    <p id="record-pins-pointer"><a href="#pins-self-supplied">Whose keys these are: the pins this check uses are supplied with this demo (see "What it does not judge").</a> <span class="ja"><a href="#pins-self-supplied">これが誰の鍵か: この確認が使うピンはこのデモが用意したものです(「判定しないこと」を参照)。</a></span></p>
     <h3>Not covered by the record check <span class="ja">記録の確認の対象外</span></h3>
     <p>The run's own labels. The check does not read them; a run could write anything here. <span class="ja">実行が付けたラベルです。確認はこれを読みません。</span></p>
     <table id="permit-outside"><tbody></tbody></table>
