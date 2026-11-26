@@ -20,7 +20,7 @@ import tetcli_path  # noqa: E402
 # The line that turns the two-party check's findings into the hand-over's problems.
 HANDOVER = '    problems = [f"handover: {x}" for x in problems] + [f"handover: {x}" for x in notes]\n'
 
-# (name, old text, new text, tests that must fail)
+# (name, old text, new text, tests that must fail); old may be a list of (old, new) edits, new then None
 CONTROLS = [
     ("chunk hash not compared",
      "elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):", "elif False:",
@@ -80,12 +80,11 @@ CONTROLS = [
       "Kit.test_a_middle_line_naming_another_job_is_refused", "Kit.test_an_id_glued_to_the_word_job_is_seen",
       "Kit.test_every_word_job_is_judged_also_one_inside_the_id"]),
     ("each 'job <id>' consumed by the scan (no lookahead), so a 'job' inside an id is not judged",
-     'rb"(?i)job(?=[^A-Za-z0-9\\n]*([A-Za-z0-9][A-Za-z0-9-]*))"',
-     'rb"(?i)job[^A-Za-z0-9\\n]*([A-Za-z0-9][A-Za-z0-9-]*)"',
+     "        pos = w.end()\n", "        pos = k.start() + len(head)\n",
      ["Kit.test_every_word_job_is_judged_also_one_inside_the_id"]),
     ("a separator required between the word job and the id",
-     'rb"(?i)job(?=[^A-Za-z0-9\\n]*(',
-     'rb"(?i)job(?=[^A-Za-z0-9\\n]+(',
+     "        head = ID_HEAD.match(line, k.start()).group(0)\n",
+     "        head = ID_HEAD.match(line, k.start()).group(0) if k.start() > w.end() else sid\n",
      ["Kit.test_an_id_glued_to_the_word_job_is_seen"]),
     ("the end line's job not compared with the start line's",
      "    if end.group(1) != start.group(1):\n", "    if False:\n",
@@ -97,6 +96,27 @@ CONTROLS = [
     ("made-up job, company and customer left out of the limits",
      "    \"that any of it is real: the job, the company and the customer are made up; there is no real customer\",\n",
      "", ["Kit.test_report_names_its_limits"]),
+    # The caps. A cap left out, or run after the job rules, lets a rule answer instead: the exact reason differs.
+    ("the line cap left out",
+     "        if too_long:\n", "        if False:\n",
+     ["Kit.test_a_line_one_byte_over_the_cap_is_refused",
+      "Kit.test_a_long_line_after_the_start_line_is_refused_for_the_cap"]),
+    ("the line cap moved behind the job rules",
+     [("        if too_long:\n", "        if False:\n"),
+      ('        return ["handover: document.txt does not name this job.log and its signed chunks"]\n    return []\n',
+       '        return ["handover: document.txt does not name this job.log and its signed chunks"]\n'
+       '    if long_line(log):\n        return [long_line(log)]\n    return []\n')], None,
+     ["Kit.test_a_line_one_byte_over_the_cap_is_refused",
+      "Kit.test_a_long_line_after_the_start_line_is_refused_for_the_cap"]),
+    ("the line cap one byte short (a line of exactly the cap refused)",
+     "        if len(line) > MAX_LINE:\n", "        if len(line) >= MAX_LINE:\n",
+     ["Kit.test_a_line_of_exactly_the_cap_is_valid"]),
+    ("the record cap left out",
+     "        if too_many:  # before any record is verified\n", "        if False:\n",
+     ["Kit.test_a_log_with_more_records_than_the_cap_is_refused"]),
+    ("the caps left out of the limits",
+     'is refused before it is read further, also when it is honest",\n', 'is read",\n',
+     ["Kit.test_report_names_its_limits"]),
     ("an anchor claim accepted",
      "    if a != NOT_ANCHORED:\n", "    if False:\n",
      ["Kit.test_an_anchor_claim_is_refused_not_trusted"]),
@@ -135,12 +155,17 @@ def main():
         with open(path) as f:
             clean = f.read()
         for name, old, new, tests in CONTROLS:
-            if clean.count(old) != 1:
-                print(f"CONTROL BROKEN  {name}: the text to change is found {clean.count(old)} times, not once")
+            edits = old if isinstance(old, list) else [(old, new)]  # a list: several edits, all made together
+            broken = next(((o, clean.count(o)) for o, _ in edits if clean.count(o) != 1), None)
+            if broken:
+                print(f"CONTROL BROKEN  {name}: the text to change is found {broken[1]} times, not once")
                 bad += 1
                 continue
+            changed = clean
+            for o, n in edits:
+                changed = changed.replace(o, n)
             with open(path, "w") as f:
-                f.write(clean.replace(old, new))
+                f.write(changed)
             # every listed test on its own: one of them failing does not count for the others
             still = []
             for x in tests:

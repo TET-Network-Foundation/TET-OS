@@ -71,13 +71,15 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | the first line that mentions a job is not its start line in the exact form (a space before the colon, text before it) | `... from its start to its end: line N, the first line that mentions a job, is not a start line ...` |
 | the last such line is not its end line in the exact form (a trailing space, tab or CR, text after `end`) | `... from its start to its end: line N, the last line that mentions a job, is not an end line ...` |
 | any line where the word `job` is followed by another id than the start and end lines' (`0 job J-0412` on its own line, `start: switched to job J-0413 start`, `now doing job J-0413`) | `... from its start to its end: line N names job J-0413, another job than the one its start line 1 and end line M name` |
+| a line of `job.log` is longer than 1024 bytes (`MAX_LINE`), also an honest one; checked before any job rule reads the log | `job.log: line N is L bytes, over the cap of 1024 bytes for one line; a longer line is refused, also an honest one` |
+| a side's log holds more than 600 records (`MAX_RECORDS`), also an honest one; counted before any record is verified | `robot-log: more than 600 records, over the cap the check verifies in one log; ...` (or `customer-log:`) |
 | `anchor.json` claims a block | `anchor: this version reads no chain proof, so an anchor claim is refused` |
 
 A log of a job that never happened, signed the same way, checks `VALID`. That is a test too: the
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (21 of 21 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (26 of 26 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -130,5 +132,15 @@ that line names another job than the hand-over does):
   `5 switched to J-0413`, or a lone CR that starts a new log line inside one line;
 - `begin` or `finish` instead of `start` and `end` where no `job <id>` is written: `0 J-0412 begin` /
   `16700 J-0412 finish` (written as `job J-0412 begin`, the id rule refuses it).
+
+Two caps bound what the check reads, and both fail closed. A line of `job.log` over 1024 bytes is refused,
+never cut or skipped, before any job rule runs, also when it is honest; the made-up job's longest line is 59
+bytes, and a longer event should be split into lines. A side's log of more than 600 records (a ten-minute
+job at one chunk a second) is refused before any record is verified, because each record costs one
+`tet-cli agent verify`. `job.log` itself is at most 1 MiB. On the machine this was built on, the longest
+check the caps still allow, a 1 MiB `job.log` whose lines are all exactly 1024 bytes, took at most 1.5 s
+(three hostile shapes, three runs each, every signature valid); the job rules read each line once. The record
+cap is the slow one: a robot log of exactly 600 records checked VALID in 156 s, nearly all of it one
+`tet-cli agent verify` per record.
 
 The keys are test keys, and this is a sketch, not a format.

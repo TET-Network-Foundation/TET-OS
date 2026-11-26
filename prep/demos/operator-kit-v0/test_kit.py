@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -110,6 +111,9 @@ class Kit(unittest.TestCase):
                      "the job, the company and the customer are made up; there is no real customer"):
             self.assertIn(must, not_shows)
         self.assertNotIn("physically", shows)
+        self.assertIn(f"a line of job.log over {kit.MAX_LINE} bytes, or a side's log holding more than "
+                      f"{kit.MAX_RECORDS} records, is refused before it is read further, also when it is honest",
+                      not_shows)
 
     def test_readme_says_it_is_made_up_and_one_person_held_both_keys(self):
         """The README says before anything else that no real customer is behind this and that one person
@@ -394,6 +398,59 @@ class Kit(unittest.TestCase):
                          (None, "line 2 mentions a job start or end between the job's start line and its end line"))
         self.assertEqual(kit.job_and_reason(b"0 job A start: x\n1 job B end\n"),
                          (None, "line 2 ends a different job than line 1 starts"))
+
+    # ── the caps: a line of job.log, the records of each side's log ──
+    # Each input is signed by the real notebook and tet-cli and handed over by both sides, so every signature is
+    # valid; each over-long line also holds what a job rule refuses, so a cap that ran after the job rules, or not
+    # at all, would be answered by that rule instead and the exact assertion would fail.
+
+    @staticmethod
+    def too_long(no, n):
+        return [f"job.log: line {no} is {n} bytes, over the cap of {kit.MAX_LINE} bytes for one line; "
+                "a longer line is refused, also an honest one"], None
+
+    def test_a_line_one_byte_over_the_cap_is_refused(self):
+        """Line 1 is a near-miss start line (a space before the colon) padded to one byte over the cap."""
+        head = b"0 job J-0412 start : "
+        bad = head + b"x" * (kit.MAX_LINE + 1 - len(head))
+        pkg = self.make_with_log("cap-over-by-one", lambda log: log.replace(START, bad, 1))
+        self.assertEqual(len(kit.read(pkg, "job.log").split(b"\n")[0]), kit.MAX_LINE + 1)
+        self.assertEqual(kit.check(pkg), self.too_long(1, kit.MAX_LINE + 1))
+
+    def test_a_line_of_exactly_the_cap_is_valid(self):
+        """The boundary: an otherwise honest log with one line of exactly MAX_LINE bytes checks VALID."""
+        line = b"5 note: " + b"x" * (kit.MAX_LINE - 8)
+        pkg = self.make_with_log("cap-exact", lambda log: log.replace(START, START + b"\n" + line, 1))
+        self.assertEqual(max(map(len, kit.read(pkg, "job.log").split(b"\n"))), kit.MAX_LINE)
+        problems, chain = kit.check(pkg)
+        self.assertEqual(problems, [])
+        self.assertTrue(chain.startswith("CHAIN: not anchored."), chain)
+
+    def test_a_long_line_after_the_start_line_is_refused_for_the_cap(self):
+        """The cap is not skipped once the job's id is known: line 2, after an honest start line, names
+        another job and is twice the cap long."""
+        head = b"5 now doing job J-0413 "
+        bad = head + b"x" * (2 * kit.MAX_LINE - len(head))
+        pkg = self.make_with_log("cap-after-start", lambda log: log.replace(START, START + b"\n" + bad, 1))
+        self.assertEqual(kit.check(pkg), self.too_long(2, 2 * kit.MAX_LINE))
+
+    def test_a_log_with_more_records_than_the_cap_is_refused(self):
+        """Copies of a signed record, numbered past the cap, in one side's log at a time: refused by their
+        count before any is verified (verified, they would be refused as copies, a different reason)."""
+        for side in ("robot-log", "customer-log"):
+            with self.subTest(side=side):
+                pkg = os.path.join(self.t, f"records-{side}")
+                shutil.copytree(self.made, pkg)
+                d = os.path.join(pkg, side, "records")
+                def records():  # N.json, as the notebook names them; N.json.sig.json is not a record
+                    return len([x for x in os.listdir(d) if re.fullmatch(r"[0-9]+\.json", x)])
+                n = records()
+                for i in range(1000, 1000 + kit.MAX_RECORDS + 1 - n):
+                    shutil.copy(os.path.join(d, "1.json"), os.path.join(d, f"{i}.json"))
+                self.assertEqual(records(), kit.MAX_RECORDS + 1)
+                self.assertEqual(kit.check(pkg), ([f"{side}: more than {kit.MAX_RECORDS} records, over the cap the "
+                                                   "check verifies in one log; a longer log is refused, also an "
+                                                   "honest one"], None))
 
     def test_an_anchor_claim_is_refused_not_trusted(self):
         """No chain proof is read in this version, so a package claiming a block must not check VALID."""

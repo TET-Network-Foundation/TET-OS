@@ -55,6 +55,14 @@ JOB = "J-0412"
 SUMMARY = "inspection job J-0412 handed over"
 NOT_ANCHORED = {"status": "not-anchored"}
 MAX_LOG = 1 << 20
+# The longest line of job.log the check reads. The made-up job's longest line is 59 bytes; 1024 leaves room for
+# a longer event line and keeps the job scans below cheap (their cost grows with MAX_LOG times this cap). A line
+# over it is refused before any pattern reads job.log, never cut or skipped, also when the line is honest.
+MAX_LINE = 1024
+# The most records the check verifies in one side's log, counted before any is verified: each costs one tet-cli
+# verify, about a tenth of a second here. The made-up job's robot log holds 18 (17 chunks and the hand-over);
+# 600 is a ten-minute job at one chunk a second. A log holding more is refused, also an honest one.
+MAX_RECORDS = 600
 
 
 class Fail(Exception):
@@ -257,6 +265,31 @@ def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
     return []
 
 
+def long_line(log):
+    """The refusal for the first line of job.log longer than MAX_LINE bytes (the newline not counted), or None."""
+    for no, line in enumerate(log.split(b"\n"), 1):
+        if len(line) > MAX_LINE:
+            return (f"job.log: line {no} is {len(line)} bytes, over the cap of {MAX_LINE} bytes for one line; "
+                    f"a longer line is refused, also an honest one")
+    return None
+
+
+def too_many_records(pkg, side):
+    """The refusal for a side's log holding more than MAX_RECORDS records, or None. Counting stops at one past
+    the cap; a missing folder is left to the log check, which names it."""
+    try:
+        with os.scandir(os.path.join(pkg, side, "records")) as it:
+            n = 0
+            for e in it:
+                n += bool(re.fullmatch(r"[0-9]+\.json", e.name))
+                if n > MAX_RECORDS:
+                    return (f"{side}: more than {MAX_RECORDS} records, over the cap the check verifies in one log; "
+                            f"a longer log is refused, also an honest one")
+    except OSError:
+        pass
+    return None
+
+
 def job_of(document):
     m = re.search(rb"\njob=([A-Za-z0-9-]{1,32})\n", document)
     return m.group(1).decode() if m else ""
@@ -264,14 +297,37 @@ def job_of(document):
 
 # A line "mentions a job" if it holds the word job and the word start or end anywhere, in any case and
 # any spacing: deliberately loose, so a line that is almost a start or end line is seen and refused.
-JOB_MENTION = re.compile(rb"(?i)(?=.*job)(?=.*(?:start|end))")
+# Plain substring tests, so the cost is linear in the line (a lookahead pattern here was quadratic).
+def mentions_a_job(line):
+    low = line.lower()
+    return b"job" in low and (b"start" in low or b"end" in low)
+
+
 # The exact forms, matched against the whole line (no space, tab or CR before the newline).
 JOB_START = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) start(?:: [\x20-\x7e]*[\x21-\x7e])?")
 JOB_END = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) end")
 # The word job (any case, also inside a longer word) followed, on the same line, by any bytes that are not
 # a letter or digit (or none: 'jobJ-0413') and then an id-shaped token. Every such token in job.log must be
-# the start line's id. The lookahead does not consume, so every 'job' is judged, also one inside a token.
-JOB_ID = re.compile(rb"(?i)job(?=[^A-Za-z0-9\n]*([A-Za-z0-9][A-Za-z0-9-]*))")
+# the start line's id. The next word job is looked for right after the last one, not after its token, so
+# every 'job' is judged, also one inside a token.
+JOB_WORD = re.compile(rb"(?i)job")
+ID_FIRST = re.compile(rb"[A-Za-z0-9]")
+ID_HEAD = re.compile(rb"[A-Za-z0-9][A-Za-z0-9-]{0,32}")  # one byte longer than any start id
+ID_TOKEN = re.compile(rb"[A-Za-z0-9][A-Za-z0-9-]*")
+
+
+def other_job(line, sid):
+    """The first id-shaped token after a word job in `line` that is not `sid`, or None. Linear in the line:
+    each word job reads at most 33 bytes of its token (a token that long is not a start id), the bytes
+    between a word job and its token hold no letter, so no later word job starts inside them, and the
+    whole token is read only once, for the refusal."""
+    pos = 0
+    while (w := JOB_WORD.search(line, pos)) and (k := ID_FIRST.search(line, w.end())):
+        head = ID_HEAD.match(line, k.start()).group(0)
+        if head != sid:
+            return ID_TOKEN.match(line, k.start()).group(0)
+        pos = w.end()
+    return None
 
 
 def whole_line(rx, line):
@@ -287,7 +343,7 @@ def job_and_reason(log):
     another job is refused, even in an honest log (this fails closed). The hand-over
     document's job= must equal this id, so a document naming a different job than its job.log is refused
     (the id is not taken from the document itself, which proves nothing)."""
-    mentions = [(i + 1, line) for i, line in enumerate(log.split(b"\n")) if JOB_MENTION.search(line)]
+    mentions = [(i + 1, line) for i, line in enumerate(log.split(b"\n")) if mentions_a_job(line)]
     if not mentions:
         return None, "no line names a job start"
     (first_no, first), (last_no, last) = mentions[0], mentions[-1]
@@ -305,7 +361,7 @@ def job_and_reason(log):
         return None, (f"line {mentions[1][0]} mentions a job start or end between the job's start line and "
                       f"its end line")
     for no, line in enumerate(log.split(b"\n"), 1):
-        other = next((m.group(1) for m in JOB_ID.finditer(line) if m.group(1) != start.group(1)), None)
+        other = other_job(line, start.group(1))
         if other is not None:
             return None, (f"line {no} names job {other.decode()}, another job than the one its start line "
                           f"{first_no} and end line {last_no} name")
@@ -335,6 +391,12 @@ def check(pkg):
     try:
         robot_pin, customer_pin = read_pin(pkg, "robot.pin"), read_pin(pkg, "customer.pin")
         log = read(pkg, "job.log")
+        too_long = long_line(log)  # before any pattern reads a line of job.log
+        if too_long:
+            return [too_long], None
+        too_many = too_many_records(pkg, "robot-log") or too_many_records(pkg, "customer-log")
+        if too_many:  # before any record is verified
+            return [too_many], None
         cenv = nb.chain_env(os.path.join(pkg, "robot-log"))
         if nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:
             return ["package: the two logs are signed for different chains"], None
@@ -383,6 +445,8 @@ DOES_NOT_SHOW = [
     "'job <id>' is written ('J-0412 begin') is not seen, so neither job rule judges it",
     "that every honest log checks VALID: wherever the word job is followed by an id, it must "
     "be the start line's id, so an honest log that names a second job, the job site, or 'jobs', is refused too",
+    f"that every honest log checks VALID, also a long one: a line of job.log over {MAX_LINE} bytes, or a side's log "
+    f"holding more than {MAX_RECORDS} records, is refused before it is read further, also when it is honest",
     "anything about the pins' source: here they come inside the package; a real checker takes them from each side",
     "these are test keys, made fresh by kit make and thrown away",
     "that this is a format: it is a sketch",
