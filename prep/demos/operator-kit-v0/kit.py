@@ -327,6 +327,9 @@ DOES_NOT_SHOW = [
     "It will need a running local TET node and a signed TxV1::FileFee carrying the hand-over record's "
     "stamp, posted to POST /tx/submit and mined; no tet-cli command signs one yet. It will be a local "
     "test chain, never a public one: no public TET node runs today",
+    "that two parties took part: here one person made and held both sides' keys, the robot's and the "
+    "customer's, on one machine",
+    "that any of it is real: the job, the company and the customer are made up; there is no real customer",
     "who holds either key, or that the 'customer' is a different organisation from the robot's operator",
     "that the robot's operator did not sign a second, different log with the same key",
     "anything about the pins' source: here they come inside the package; a real checker takes them from each side",

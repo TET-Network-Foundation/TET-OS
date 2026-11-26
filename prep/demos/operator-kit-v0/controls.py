@@ -41,6 +41,13 @@ CONTROLS = [
     ("document's job not compared with the log's",
      "    if job_of(document) != log_job:\n", "    if False:\n",
      ["Kit.test_handover_naming_another_job_than_the_log_is_refused"]),
+    ("one person holding both keys left out of the limits",
+     "    \"that two parties took part: here one person made and held both sides' keys, the robot's and the \"\n"
+     "    \"customer's, on one machine\",\n", "",
+     ["Kit.test_report_names_its_limits"]),
+    ("made-up job, company and customer left out of the limits",
+     "    \"that any of it is real: the job, the company and the customer are made up; there is no real customer\",\n",
+     "", ["Kit.test_report_names_its_limits"]),
     ("an anchor claim accepted",
      "    if a != NOT_ANCHORED:\n", "    if False:\n",
      ["Kit.test_an_anchor_claim_is_refused_not_trusted"]),

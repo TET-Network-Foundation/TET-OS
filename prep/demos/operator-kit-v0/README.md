@@ -2,7 +2,9 @@
 
 **Before you run it.**
 
-- The job is made up. No robot moved, and no company is named or meant.
+- The job is made up. No robot moved, and no company is named or meant. There is no real customer.
+- One person made and held both sides' keys here, the robot's and the customer's, on one machine.
+  The check cannot tell that two parties took part.
 - **Nothing is anchored on a chain in this version.** The chain step ("existed before block N") is
   PLANNED (設計中), not built: no `tet-cli` command signs the stamp transaction a node would mine
   (see "The chain step" below). The package says so, and the checker refuses a package that claims
@@ -63,13 +65,14 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | a hand-over field changed | both signatures refused, and both logs show a different record |
 | `document.txt` changed | `handover: the agreed hash does not open to document.txt with random.hex` |
 | both sides sign a hand-over naming another log root | `handover: document.txt does not name this job.log and its signed chunks` |
+| both sides sign a hand-over whose document names another job than `job.log` | `handover: document.txt names job J-9999, but job.log is job J-0412` |
 | `anchor.json` claims a block | `anchor: this version reads no chain proof, so an anchor claim is refused` |
 
 A log of a job that never happened, signed the same way, checks `VALID`. That is a test too: the
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (7 of 7 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (10 of 10 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here.
 
 ## The chain step: PLANNED (設計中), not built

@@ -98,9 +98,19 @@ class Kit(unittest.TestCase):
         shows, not_shows = out.split("What this does NOT show:")
         for must in ("that the job physically happened", "only that these bytes were signed",
                      "NOTHING is anchored in this version", "a local test chain, never a public one",
-                     "no public TET node runs today", "test keys", "it is a sketch"):
+                     "no public TET node runs today", "test keys", "it is a sketch",
+                     "one person made and held both sides' keys",
+                     "the job, the company and the customer are made up; there is no real customer"):
             self.assertIn(must, not_shows)
         self.assertNotIn("physically", shows)
+
+    def test_readme_says_it_is_made_up_and_one_person_held_both_keys(self):
+        """The README says before anything else that no real customer is behind this and that one person
+        made both sides' keys, as the checker's own list does."""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md"), encoding="utf-8") as f:
+            before = f.read().split("## ", 1)[0]
+        self.assertIn("There is no real customer.", before)
+        self.assertIn("One person made and held both sides' keys here", before)
 
     def test_a_false_story_signed_the_same_way_checks_valid(self):
         """The checker judges bytes and keys, never the world: a log of a job that never ran, signed the
