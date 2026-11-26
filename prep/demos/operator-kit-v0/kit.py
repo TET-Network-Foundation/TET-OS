@@ -245,9 +245,9 @@ def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
         opens = False
     if not opens:
         return ["handover: the agreed hash does not open to document.txt with random.hex"]
-    log_job = job_in_log(log)
+    log_job, why = job_and_reason(log)
     if log_job is None:
-        return ["handover: job.log does not name one job from its start to its end"]
+        return [f"handover: job.log does not name one job from its start to its end: {why}"]
     if job_of(document) != log_job:
         return [f"handover: document.txt names job {job_of(document) or '(none)'}, "
                 f"but job.log is job {log_job}"]
@@ -262,23 +262,48 @@ def job_of(document):
     return m.group(1).decode() if m else ""
 
 
+# A line "mentions a job" if it holds the word job and the word start or end anywhere, in any case and
+# any spacing: deliberately loose, so a line that is almost a start or end line is seen and refused.
+JOB_MENTION = re.compile(rb"(?i)(?=.*job)(?=.*(?:start|end))")
+# The exact forms, matched against the whole line (no space, tab or CR before the newline).
+JOB_START = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) start(?:: [\x20-\x7e]*[\x21-\x7e])?")
+JOB_END = re.compile(rb"[0-9]+ job ([A-Za-z0-9-]{1,32}) end")
+
+
+def whole_line(rx, line):
+    return rx.fullmatch(line)
+
+
+def job_and_reason(log):
+    """(job id, None) if job.log names exactly one job, else (None, the reason, naming the line).
+
+    The first line that mentions a job must be its start line in the exact form, the last such line its
+    end line in the exact form with the same id, and no other line may mention a job at all. The hand-over
+    document's job= must equal this id, so a document naming a different job than its job.log is refused
+    (the id is not taken from the document itself, which proves nothing)."""
+    mentions = [(i + 1, line) for i, line in enumerate(log.split(b"\n")) if JOB_MENTION.search(line)]
+    if not mentions:
+        return None, "no line names a job start"
+    (first_no, first), (last_no, last) = mentions[0], mentions[-1]
+    start = whole_line(JOB_START, first)
+    if not start:
+        return None, (f"line {first_no}, the first line that mentions a job, is not a start line in the "
+                      f"exact form '<ms> job <id> start: <text>'")
+    end = whole_line(JOB_END, last) if last_no != first_no else None
+    if not end:
+        return None, (f"line {last_no}, the last line that mentions a job, is not an end line in the "
+                      f"exact form '<ms> job <id> end'")
+    if end.group(1) != start.group(1):
+        return None, f"line {last_no} ends a different job than line {first_no} starts"
+    if len(mentions) > 2:
+        return None, (f"line {mentions[1][0]} mentions a job start or end between the job's start line and "
+                      f"its end line")
+    return start.group(1).decode(), None
+
+
 def job_in_log(log):
-    """The job id job.log names from its start to its end, or None unless 'job <id> start' and
-    'job <id> end' both appear and name the same id. The hand-over document's job= must equal this,
-    so a document handed over naming a different job than its job.log is refused (not taken from the
-    document itself, which proves nothing)."""
-    # Whole lines only ('<ms> job <id> start...' and '<ms> job <id> end'): a mention inside another line
-    # does not count. Exactly one start and one end, the start before the end, the same id.
-    starts = [(i, m.group(1)) for i, line in enumerate(log.split(b"\n"))
-              for m in [re.match(rb"\d+ job ([A-Za-z0-9-]{1,32}) start(?::|$)", line)] if m]
-    ends = [(i, m.group(1)) for i, line in enumerate(log.split(b"\n"))
-            for m in [re.match(rb"\d+ job ([A-Za-z0-9-]{1,32}) end$", line)] if m]
-    if len(starts) != 1 or len(ends) != 1:
-        return None
-    (si, sid), (ei, eid) = starts[0], ends[0]
-    if si < ei and sid == eid:
-        return sid.decode()
-    return None
+    """The job id job.log names from its start to its end, or None (job_and_reason gives the reason)."""
+    return job_and_reason(log)[0]
 
 
 def anchor_line(pkg):
@@ -339,6 +364,9 @@ DOES_NOT_SHOW = [
     "that any of it is real: the job, the company and the customer are made up; there is no real customer",
     "who holds either key, or that the 'customer' is a different organisation from the robot's operator",
     "that the robot's operator did not sign a second, different log with the same key",
+    "anything about a line that names a job without the words job and start or end (in any case and spacing): "
+    "a word split by another character, a look-alike letter from another alphabet, or begin or finish is not "
+    "seen as a job line, so the one-job rule does not judge it",
     "anything about the pins' source: here they come inside the package; a real checker takes them from each side",
     "these are test keys, made fresh by kit make and thrown away",
     "that this is a format: it is a sketch",

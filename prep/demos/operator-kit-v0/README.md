@@ -24,7 +24,8 @@ An inspection robot writes a job log. The kit does three things with it:
 2. **Makes a hand-over record.** The robot's side and the customer's side both sign one record
    (the two-party sketch in `../two-party-v0`). Its agreed hash opens to a short document naming the
    job, the log's SHA-256 and the log root: a hash over every signed chunk line.
-3. **Writes one folder** that anyone can check with no key, no account and no server.
+3. **Writes one folder** that anyone can check offline with `tet-cli` built: no key, no account and
+   no server, but the check runs `tet-cli agent verify`, so it needs `tet-cli`.
 
 ## Five minutes
 
@@ -66,14 +67,16 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | `document.txt` changed | `handover: the agreed hash does not open to document.txt with random.hex` |
 | both sides sign a hand-over naming another log root | `handover: document.txt does not name this job.log and its signed chunks` |
 | both sides sign a hand-over whose document names another job than `job.log` | `handover: document.txt names job J-9999, but job.log is job J-0412` |
-| `job.log` starts a second job before the first ends (signed by the robot) | `handover: job.log does not name one job from its start to its end` |
+| `job.log` starts a second job before the first ends (signed by the robot) | `handover: job.log does not name one job from its start to its end: line N mentions a job start or end between ...` |
+| the first line that mentions a job is not its start line in the exact form (a space before the colon, text before it) | `... from its start to its end: line N, the first line that mentions a job, is not a start line ...` |
+| the last such line is not its end line in the exact form (a trailing space, tab or CR, text after `end`) | `... from its start to its end: line N, the last line that mentions a job, is not an end line ...` |
 | `anchor.json` claims a block | `anchor: this version reads no chain proof, so an anchor claim is refused` |
 
 A log of a job that never happened, signed the same way, checks `VALID`. That is a test too: the
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (12 of 12 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (16 of 16 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here.
 
 ## The chain step: PLANNED (設計中), not built
@@ -104,5 +107,8 @@ the checker refuses any package that claims an anchor.
 The check prints its full list. In short: that the job happened; when anything happened (a log
 time is what the robot wrote); anything about a chain (nothing is anchored); who holds either key,
 or that the two sides are different organisations; that the robot's side did not sign a second,
-different log with the same key; where the pins came from. The keys are test keys, and this is a
+different log with the same key; where the pins came from. A line "mentions a job" when it holds the
+words `job` and `start` or `end` in any case and spacing; a line that spells them otherwise (a letter
+split by another character, a look-alike letter from another alphabet, `begin` or `finish`) is not seen
+as a job line, so the one-job rule does not judge it. The keys are test keys, and this is a
 sketch, not a format.

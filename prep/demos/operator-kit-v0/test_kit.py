@@ -20,6 +20,13 @@ import kit  # noqa: E402
 
 tp = kit.tp
 
+START = b"0 job J-0412 start: tank inspection, site T-3, route R2"
+END = b"16700 job J-0412 end"
+NOT_ONE_JOB = "handover: job.log does not name one job from its start to its end: "
+FIRST_NOT_START = ("line {}, the first line that mentions a job, is not a start line in the exact form "
+                   "'<ms> job <id> start: <text>'")
+LAST_NOT_END = "line {}, the last line that mentions a job, is not an end line in the exact form '<ms> job <id> end'"
+
 
 def run_check(pkg):
     out = io.StringIO()
@@ -242,7 +249,83 @@ class Kit(unittest.TestCase):
         finally:
             kit.job_log = real
         self.assertIn(b"job J-0413 start", kit.read(pkg, "job.log"))
-        self.assertEqual(kit.check(pkg), (["handover: job.log does not name one job from its start to its end"], None))
+        n = self.line_no(pkg, b"1950 job J-0413 start: other tank")
+        self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + f"line {n} mentions a job start or end between the "
+                                           "job's start line and its end line"], None))
+
+    # ── job.log names one job: the first job line is its exact start, the last its exact end ──
+
+    def make_with_log(self, name, change, job=None):
+        """Make a package whose job.log is the honest one changed by `change`, signed by the robot and
+        handed over by both sides naming `job` (default J-0412): every signature is valid and the document
+        names this job.log, so only the one-job rule can refuse it."""
+        real, real_job, real_summary = kit.job_log, kit.JOB, kit.SUMMARY
+        kit.job_log = lambda: change(real())
+        if job:
+            kit.JOB, kit.SUMMARY = job, f"inspection job {job} handed over"
+        try:
+            pkg = os.path.join(self.t, name)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg]), 0)
+        finally:
+            kit.job_log, kit.JOB, kit.SUMMARY = real, real_job, real_summary
+        return pkg
+
+    @staticmethod
+    def line_no(pkg, line):
+        return kit.read(pkg, "job.log").split(b"\n").index(line) + 1
+
+    def test_near_miss_job_lines_around_another_job_are_refused(self):
+        """The log's own start and end lines are near misses (a space before the colon, a space after
+        'end'); exact lines for J-0413 sit inside; both sides hand over J-0413. The first line that
+        mentions a job is not an exact start, so the check refuses it and names line 1."""
+        def nested(log):
+            log = log.replace(START, b"0 job J-0412 start : tank inspection, site T-3, route R2\n5 job J-0413 start: x", 1)
+            return log.replace(b"\n" + END + b"\n", b"\n6 job J-0413 end\n" + END + b" \n", 1)
+        pkg = self.make_with_log("near-miss-nested", nested, job="J-0413")
+        self.assertIn(b"\n5 job J-0413 start: x\n", kit.read(pkg, "job.log"))
+        self.assertIn(b"job=J-0413", kit.read(pkg, "handover", "document.txt"))
+        self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + FIRST_NOT_START.format(1)], None))
+
+    def test_a_near_miss_start_inside_the_job_is_refused(self):
+        """A second job's start with a space before the colon, inside the job, is a mention, not ignored."""
+        bad = b"1950 job J-0413 start : other tank"
+        pkg = self.make_with_log("near-miss-start", lambda log: log.replace(b"\n2000 ", b"\n" + bad + b"\n2000 ", 1))
+        n = self.line_no(pkg, bad)
+        self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + f"line {n} mentions a job start or end between the "
+                                           "job's start line and its end line"], None))
+
+    def test_near_miss_end_lines_are_refused(self):
+        """The end line with a trailing space, a tab, a CR, or text after 'end' is not the exact end line."""
+        for tail in (b" ", b"\t", b"\r", b" ok"):
+            with self.subTest(tail=tail):
+                pkg = self.make_with_log(f"near-miss-end-{tail.hex()}",
+                                         lambda log, tail=tail: log.replace(END + b"\n", END + tail + b"\n", 1))
+                n = self.line_no(pkg, END + tail)
+                self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + LAST_NOT_END.format(n)], None))
+
+    def test_a_near_miss_end_after_the_end_line_is_refused(self):
+        """An exact end line followed by a near-miss end line: the LAST job line is what must be exact, so
+        the near miss is refused for itself, not passed over for the exact line before it."""
+        bad = END + b" "
+        pkg = self.make_with_log("end-after-end", lambda log: log.replace(END + b"\n", END + b"\n" + bad + b"\n", 1))
+        n = self.line_no(pkg, bad)
+        self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + LAST_NOT_END.format(n)], None))
+
+    def test_a_numbered_job_mention_in_the_middle_of_a_line_is_refused(self):
+        """'<ms> job <id> start' written inside a waypoint line, inside the job, is a mention too."""
+        bad = b"2000 waypoint 2: reached, 1950 job J-0413 start: other tank"
+        pkg = self.make_with_log("midline", lambda log: log.replace(b"\n2000 waypoint 2: reached, wall 2.02 m\n",
+                                                                     b"\n" + bad + b"\n", 1))
+        n = self.line_no(pkg, bad)
+        self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + f"line {n} mentions a job start or end between the "
+                                           "job's start line and its end line"], None))
+
+    def test_the_start_line_is_matched_as_a_whole_line(self):
+        """A first line that only CONTAINS an exact start line ('0 note 0 job J-0412 start: ...') is refused:
+        the start form must match the whole line, from its first byte to its last."""
+        pkg = self.make_with_log("whole-start", lambda log: log.replace(START, b"0 note " + START, 1))
+        self.assertEqual(kit.check(pkg), ([NOT_ONE_JOB + FIRST_NOT_START.format(1)], None))
 
     def test_job_in_log_takes_one_whole_line_start_and_end(self):
         ok = b"0 job A start: x\n5 job A end\n"
