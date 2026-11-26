@@ -260,6 +260,15 @@ class RecordCheckedAtBuild(unittest.TestCase):
         self.assertEqual(sorted(rc["seals"]), ["D", "R"])
         self.assertEqual(rc["cited"], 1)
 
+    def test_with_a_refused_signature_the_permit_is_not_counted_from_the_export(self):
+        # the exports are all there and intact; only the signature check refuses, so only build.py's
+        # "not problems" guard can keep the count off the page
+        rc = run_copy(self.tmp, other_record_half("R", 1))
+        self.assertEqual(rc["verdict"][0], "SIGNATURES: invalid")
+        self.assertTrue(all(os.path.isdir(os.path.join(FIXTURE, "record", "export-" + n)) for n in ("D", "R")))
+        self.assertNotIn("cited", rc)
+        self.assertNotIn("d_seq", rc)
+
     def test_ed25519_half_of_r2_over_another_record_is_refused(self):
         rc = run_copy(self.tmp, other_record_half("R", 0))
         self.assertEqual(rc["verdict"], ["SIGNATURES: invalid", "LOGS: not checked"])
@@ -423,6 +432,24 @@ class Page(unittest.TestCase):
         self.assertEqual(re.findall(r"\bP\.|\bdata\.|\.names\b|\.request\b|R-2|door controller|\.pin\b", body), [])
         self.assertEqual(re.findall(r'table\("permit",[^)]*\)', src), ['table("permit", box.rows)'])
         self.assertEqual(src.count("recordBox("), 2)  # its definition and the one call in show()
+
+    def test_the_judged_list_and_readme_name_only_the_permit_count_the_check_makes(self):
+        # build.py counts the entries of the holder's export, as given, that cite the permit; it never
+        # sees a second use or the refused request, so neither may be named as judged
+        src = self.html
+        fn = src[src.index("function judged(RC) {"):]
+        fn = fn[:fn.index("\nfunction ", 1)]
+        ul = re.search(r'<ul id="judged">(.*?)</ul>', src, re.S).group(1)
+        rd = self.readme[self.readme.index("## What the check judges"):self.readme.index("## What it does not judge")]
+        for where, text in (("judged()", fn), ('<ul id="judged">', ul), ("README", rd)):
+            for words in ("second use", "second request", "2回目", "used once", "used only once"):
+                self.assertNotIn(words, text, where)
+        self.assertIn("cite the permit (${RC.cited})", fn)
+        self.assertIn("as given, cite the permit", rd.replace("\n  ", " "))
+        nj = re.search(r'<ul id="not-judged">(.*?)</ul>', src, re.S).group(1)
+        li = re.search(r'<li id="second-use-not-seen">(.*?)</li>', nj, re.S)
+        self.assertIsNotNone(li)
+        self.assertIn("a second use would not be seen", li.group(1))
 
     def test_page_says_the_pins_are_supplied_with_the_demo(self):
         m = re.search(r'<ul id="not-judged">(.*?)</ul>', self.html, re.S)
@@ -602,7 +629,23 @@ class PageInBrowserRecordRefused(unittest.TestCase):
         self.assertEqual(t.get("permit cited in its holder's export"), "not checked here")
         self.assertTrue((seen["judged_record_text"] or "").startswith("Both signatures on the record"), seen["judged_record_text"])
         self.assertNotIn("second use", seen["judged_record_text"])
-        self.assertIn("second use", self.seen["honest"]["judged_record_text"])
+        self.assertNotIn("cite the permit", seen["judged_record_text"])
+        honest = self.seen["honest"]["judged_record_text"]
+        self.assertIn(", and how many entries of the holder's export, as given with the record, cite the permit (1)", honest)
+        self.assertNotIn("second use", honest)
+
+    def test_an_invalid_record_is_not_called_signed_in_the_box(self):
+        box, t = self.seen["half"]["record_box"], dict(self.seen["half"]["permit_table"])
+        self.assertEqual(t.get("check of the record, made when this page was built"), "SIGNATURES: invalid; LOGS: not checked")
+        self.assertNotIn("signed bytes", box["scope"] + box["text"] + "".join(t))
+        self.assertIn("summary, from the record bytes, whose signatures the check refused", t)
+        self.assertIn("signed bytes", self.seen["honest"]["record_box"]["scope"])
+
+    def test_an_invalid_record_is_not_called_signed_in_the_judged_item(self):
+        text = self.seen["half"]["judged_record_text"] or ""
+        self.assertTrue(text.startswith("Both signatures on the record whose bytes give the summary"), text)
+        self.assertNotIn("signed summary", text)
+        self.assertIn("(the check refused these signatures)", text)
 
     def test_labels_the_run_made_up_stay_outside_the_box_and_change_nothing_in_it(self):
         honest, edited = self.seen["honest"], self.seen["labels"]

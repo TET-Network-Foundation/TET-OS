@@ -10,7 +10,9 @@
 # the run (SIGNATURES: valid, LOGS: as promised, cited 1) instead of the check run by build.py.
 # The label controls put back, one at a time, what 02eb1e60 showed inside the record check's box
 # without the check covering it (a run label, a file-name role), and take out the pins line and the
-# verdicts' scope. The PageInBrowser controls need a playwright-core (PLAYWRIGHT_CORE, as for the tests); without one
+# verdicts' scope. The judged-list controls put back the "second use" wording the check never computed,
+# take out the guard that counts the permit only under valid signatures, and call an invalid record's
+# summary signed. The PageInBrowser controls need a playwright-core (PLAYWRIGHT_CORE, as for the tests); without one
 # they are reported "not run" and the script exits 3.
 # Exit 0 only if every control ran, made its test fail that way, and every replaced line was found
 # once; 1 if one did not; 2 if tet-cli is missing; 3 if every control that ran failed as it must but
@@ -60,6 +62,12 @@ controls=(
   'summary-not-from-record|prep/demos/sim-worlds/build.py|    return {"record_sha256": tp.sha(record), "summary": rec["summary"],|    return {"record_sha256": tp.sha(record), "summary": "open door 3 once",|RecordBoxIsTheSignedRecord.test_editing_the_signed_summary_flips_the_verdict'
   'holder-by-file-name|prep/demos/sim-worlds/build.py|    holder = next((i for i, n in enumerate(ORDER) if rec and party[n] and party[n] == rec["permit.party"]), None)|    holder = 0  # the door'\''s pin file, by name|RecordBoxIsTheSignedRecord.test_swapped_pin_file_names_leave_the_box_and_the_permit_count_as_they_were'
   'judged-use-without-export|prep/demos/sim-worlds/page.html|  const use = RC.cited !== undefined;|  const use = true;|PageInBrowserRecordRefused.test_without_exports_the_permits_use_is_neither_shown_nor_named_as_judged'
+  'judged-second-use|prep/demos/sim-worlds/page.html|    (use ? `, and how many entries of the holder'\''s export, as given with the record, cite the permit (${RC.cited})` : "") +|    (use ? ", and a second use of the permit inside the log of the party the record names as its holder" : "") +|Page.test_the_judged_list_and_readme_name_only_the_permit_count_the_check_makes'
+  'judged-second-use-browser|prep/demos/sim-worlds/page.html|    (use ? `, and how many entries of the holder'\''s export, as given with the record, cite the permit (${RC.cited})` : "") +|    (use ? ", and a second use of the permit inside the log of the party the record names as its holder" : "") +|PageInBrowserRecordRefused.test_without_exports_the_permits_use_is_neither_shown_nor_named_as_judged'
+  'readme-second-use|prep/demos/sim-worlds/README.md|  export, as given, cite the permit: checked again by `build.py` each time the page is built, on|  export, a second use of the permit: checked again by `build.py` each time the page is built, on|Page.test_the_judged_list_and_readme_name_only_the_permit_count_the_check_makes'
+  'count-without-valid-signatures|prep/demos/sim-worlds/build.py|    if not problems and holder in exports:|    if holder in exports:|RecordCheckedAtBuild.test_with_a_refused_signature_the_permit_is_not_counted_from_the_export'
+  'box-signed-when-refused|prep/demos/sim-worlds/page.html|  const signed = RC.verdict[0] === "SIGNATURES: valid";  // control:box-signed|  const signed = true;|PageInBrowserRecordRefused.test_an_invalid_record_is_not_called_signed_in_the_box'
+  'judged-signed-when-refused|prep/demos/sim-worlds/page.html|  const signed = RC.verdict[0] === "SIGNATURES: valid";  // control:judged-signed|  const signed = true;|PageInBrowserRecordRefused.test_an_invalid_record_is_not_called_signed_in_the_judged_item'
 )
 
 bad=0

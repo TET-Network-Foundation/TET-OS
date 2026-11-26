@@ -108,6 +108,7 @@
       <li>Whether the log is complete at its end. <span class="ja">ログが最後まで揃っているか。</span></li>
       <li>Who holds a key: the check does not judge people or organisations. <span class="ja">誰が鍵を持っているか。人や組織は判定しません。</span></li>
       <li id="pins-self-supplied">Whose keys these are. The pins both checks use are supplied with this demo, next to what they check: the record's two pins sit beside its signatures, and the log's pin is made in the same build that signs the log. The page trusts the keys it was given. Anyone can make new keys, a new record and new pins, and this page would read "valid". It does not show who holds the keys. <span class="ja">これが誰の鍵か。両方の確認が使うピンは、確認する対象と一緒にこのデモが用意したものです。ページは与えられた鍵を信頼します。誰でも新しい鍵、新しい記録、新しいピンを作れば、このページは「有効」と表示します。誰が鍵を持っているかは示しません。</span></li>
+      <li id="second-use-not-seen">Whether the permit was used a second time. The count of the permit is read from the holder's export as the holder gave it; that export is the holder's own and could leave an entry out, so a second use would not be seen. The refused second request shown beside the record is the run's notebook's text, which no check on this page covers. <span class="ja">許可が2回使われたか。許可の数は持ち主が渡したエクスポートから数えます。エクスポートは持ち主自身のもので、記録を省くこともできるため、2回目の使用は見えません。2回目の依頼の拒否はこのページのどの確認の対象でもありません。</span></li>
       <li>This is not a safety function. It plays no part in stopping or moving anything. <span class="ja">これは安全機能ではありません。何かを止めたり動かしたりすることには関わりません。</span></li>
     </ul>
   </section>
@@ -224,14 +225,17 @@ function recordBox(RC) {
     ["what that check found", RC.problems.concat(RC.notes).join("\n") || "nothing"]];
   const C = RC.covered;
   if (!C) return { scope: "The record bytes did not decode, so no field of them is shown. / 記録のバイトを読めませんでした。", rows: head };
+  // "signed" only when the check found both signatures valid over these bytes (the signatures line of tp.verdict).
+  const signed = RC.verdict[0] === "SIGNATURES: valid";  // control:box-signed
+  const from = signed ? "from the signed bytes" : "from the record bytes, whose signatures the check refused";
   const seals = (p) => typeof C.parties[p].signature === "string" ? C.parties[p].signature
     : C.parties[p].signature.map((s) => `${s.keyid.split(":")[0]} ${s.sig} (${s.sig_len} chars)`).join("\n");
   return {
-    scope: `The record check covers exactly this: the two signatures given with the record, each over these record bytes (sha256 ${C.record_sha256}), each checked against the pin the record names for that party; and the fields below, read from those signed bytes. The last row is read from the holder's export, checked against the pin that matches the holder the record names. Nothing outside this box is covered by it. / この枠の中だけが確認の対象です。`,
+    scope: `The record check covers exactly this: the two signatures given with the record, each over these record bytes (sha256 ${C.record_sha256}), each checked against the pin the record names for that party; and the fields below, read from those ${signed ? "signed bytes" : "bytes (the check refused their signatures, so the fields are not covered)"}. The last row is read from the holder's export, checked against the pin that matches the holder the record names. Nothing outside this box is covered by it. / この枠の中だけが確認の対象です。`,
     rows: [
       ...head,
-      ["summary, from the signed bytes", C.summary],
-      ["permit, from the signed bytes", C.permit.id ? `${C.permit.id}, held by party ${C.permit.party}` : "none"],
+      [`summary, ${from}`, C.summary],
+      [`permit, ${from}`, C.permit.id ? `${C.permit.id}, held by party ${C.permit.party}` : "none"],
       ["party a's signature, two seals", seals("a")],
       ["party b's signature, two seals", seals("b")],
       ["permit cited in its holder's export", RC.cited === undefined ? "not checked here" : String(RC.cited)],
@@ -247,17 +251,23 @@ function outsideRows(P, RC) {
   ];
 }
 function judged(RC) {
-  // The record's signatures are named as judged only when the record check ran in this build; the
-  // summary quoted is the one read from the signed bytes.
+  // The record's signatures are named as judged only when the record check ran in this build. The
+  // summary is called signed only when the check found both signatures valid over those bytes.
   if (!RC.ran || !RC.covered) return;
+  const signed = RC.verdict[0] === "SIGNATURES: valid";  // control:judged-signed
   const li = document.createElement("li");
   li.id = "judged-record";
-  // The permit's use is named only when the holder's export was checked in this build (RC.cited set).
+  // What build.py counts when the signatures are valid and the holder's export was given (RC.cited set):
+  // how many entries of that export, as given, cite the permit. Nothing else about the permit's use.
   const use = RC.cited !== undefined;
-  li.textContent = `Both signatures on the record whose signed summary reads "${RC.covered.summary}", over its bytes` +
-    (use ? ", and a second use of the permit inside the log of the party the record names as its holder" : "") + ": checked when this page was built. ";
-  const ja = Object.assign(document.createElement("span"), { className: "ja", textContent: `署名された要約が「${RC.covered.summary}」の記録の両方の署名` +
-    (use ? "と、記録が許可の持ち主とする側のログでの許可の2回目の使用" : "") + ": このページを作ったときに確認。" });
+  const what = signed ? `the record whose signed summary reads "${RC.covered.summary}"`
+    : `the record whose bytes give the summary "${RC.covered.summary}" (the check refused these signatures)`;
+  const whatJa = signed ? `署名された要約が「${RC.covered.summary}」の記録` : `バイト上の要約が「${RC.covered.summary}」の記録 (確認は署名を拒否)`;
+  li.textContent = `Both signatures on ${what}, over its bytes` +
+    (use ? `, and how many entries of the holder's export, as given with the record, cite the permit (${RC.cited})` : "") +
+    ": checked when this page was built. ";
+  const ja = Object.assign(document.createElement("span"), { className: "ja", textContent: `${whatJa}の両方の署名` +
+    (use ? `と、記録に添えられた持ち主のエクスポートで許可を引く記録の数 (${RC.cited})` : "") + ": このページを作ったときに確認。" });
   li.append(ja);
   $("judged").append(li);
 }

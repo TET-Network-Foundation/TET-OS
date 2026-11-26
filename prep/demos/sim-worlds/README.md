@@ -126,10 +126,11 @@ material is new on every run.
 
 - Which key signed which chunk of the simulator's log, and whether each chunk's bytes are the signed
   ones, in the order of the log it is given.
-- Both signatures on the record, both halves of each, over its bytes, and, when that party's export is
-  given, a second use of the permit inside the log of the party the record names as the permit's
-  holder: checked again by `build.py`
-  each time the page is built, on `record/`. The summary the page quotes is the one in the signed bytes.
+- Both signatures on the record, both halves of each, over its bytes, and, when both are valid and the
+  export of the party the record names as the permit's holder is given, how many entries of that
+  export, as given, cite the permit: checked again by `build.py` each time the page is built, on
+  `record/`. The summary the page quotes is the one in the record's bytes; the page calls it signed only
+  when both signatures are valid.
 
 ## What it does not judge
 
@@ -143,4 +144,7 @@ material is new on every run.
   the record's two pins are in `record/` beside its signatures, and the log's pin is made by the same
   build that signs the log. The check trusts the keys it was given. Anyone can make new keys, a new
   record and new pins (`permit.py --out`) and the page would read "valid".
+- Whether the permit was used a second time. The count is read from the holder's export as the holder
+  gave it; that export is the holder's own and could leave an entry out, so a second use would not be
+  seen. The refused second request is the run's notebook's text; no check here covers it.
 - This is not a safety function. It plays no part in stopping or moving anything.
