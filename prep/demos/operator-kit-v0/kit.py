@@ -5,8 +5,15 @@ A made-up job log from an inspection robot is signed in about one-second chunks,
 that the robot's side and the customer's side both sign names the job and the log's root hash, and
 the whole thing is written as one folder that a stranger checks with no key and no server:
 
-    python3 kit.py make  <package>     make a fresh demo package (new test keys every time)
-    python3 kit.py check <package>     check it; prints VALID or INVALID, then what it shows and does not
+    python3 kit.py make  <package> --robot-dir <folder> --customer-key <file>
+    python3 kit.py check <package> --robot-pin <file> --customer-pin <file>
+
+make signs the job with the keys in their files: the robot's device folder (as `notebook.py init`
+makes it, holding no records yet) and the customer's key file (a 12- or 24-word phrase, mode 0600,
+such as the device.key `notebook.py init` writes). Both key files are checked before they are read,
+with the rules and refusal texts of the sign-in prototype's key file. No copy of either phrase is
+written anywhere. check takes each side's pin by path from OUTSIDE the package and prints VALID or
+INVALID, then what it shows and does not; it never reads the pins inside the package.
 
 It adds no cryptography. Every signature is `tet-cli agent sign` (Ed25519 and ML-DSA-44) through the
 machine notebook (tools/machine-notebook/notebook.py); the hand-over record is the two-party sketch
@@ -21,7 +28,8 @@ Package layout:
     job.log                       the robot's job log, exactly as written
     robot-log/                    the robot's notebook export: one signed record per chunk, then the hand-over
     customer-log/                 the customer side's notebook export: the hand-over
-    pins/robot.pin, customer.pin  the two pins (both key ids of each side)
+    pins/robot.pin, customer.pin  the two pins as make found them (both key ids of each side); check
+                                  never reads them: it takes each side's pin from outside the package
     handover/record.bin           the two-party record both sides signed
     handover/sig.a.json, sig.b.json  each side's signature over it
     handover/document.txt         what the record's agreed hash opens to: job id, log hash, log root
@@ -35,6 +43,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -143,17 +152,102 @@ def notebook(argv, stdin=None):
     return r.stdout
 
 
-def make(pkg):
+KEY_FILE_MAX = 1024  # a 24-word phrase is under 250 bytes
+PHRASE = re.compile(r"[a-z]+(?: [a-z]+){11}|[a-z]+(?: [a-z]+){23}")
+
+
+def check_key_file(path):
+    """Refuse `path` unless it is a key file: refused, before the file is opened, if it is a symbolic
+    link, not a regular file, has any mode bit outside 0600 (setuid, setgid, sticky included) or is not
+    the caller's own; refused after if the open file is not the one looked at or its bytes are not a
+    12- or 24-word phrase. The rules and texts of the sign-in prototype's read_key_file; no refusal text
+    holds the file's contents, and the phrase read here is dropped, never returned or written."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        raise Fail(f"key file {path}: not found") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise Fail(f"key file {path}: is a symbolic link; give the file itself")
+    if not stat.S_ISREG(st.st_mode):
+        raise Fail(f"key file {path}: not a regular file")
+    if st.st_mode & 0o7177:  # anything but owner read/write, setuid/setgid/sticky included
+        raise Fail(f"key file {path}: mode {stat.S_IMODE(st.st_mode):04o} is wider than 0600; chmod 600 it")
+    if st.st_uid != os.getuid():
+        raise Fail(f"key file {path}: owned by another user")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise Fail(f"key file {path}: changed while being opened; not read") from None
+    try:
+        now = os.fstat(fd)
+        if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino) or not stat.S_ISREG(now.st_mode) or now.st_mode & 0o7177:
+            raise Fail(f"key file {path}: changed while being opened; not read")
+        data = os.read(fd, KEY_FILE_MAX + 1)
+    finally:
+        os.close(fd)
+    if len(data) > KEY_FILE_MAX:
+        raise Fail(f"key file {path}: larger than {KEY_FILE_MAX} bytes; not a key file")
+    try:
+        ok = PHRASE.fullmatch(data.decode("ascii").strip()) is not None
+    except UnicodeDecodeError:
+        ok = False
+    del data
+    if not ok:
+        raise Fail(f"key file {path}: not a 12- or 24-word phrase")
+
+
+def robot_folder(d):
+    """Refuse `d` unless it is a robot device folder make can write a job into: its device.key passes the
+    key file rules, its device.pin names that key, it has a chain.json, and it holds no record yet."""
+    if not os.path.isdir(d):
+        raise Fail(f"robot folder {d}: not a folder; make one with notebook.py init --dir {d}")
+    check_key_file(os.path.join(d, "device.key"))
+    try:
+        with open(os.path.join(d, "device.pin")) as f:
+            m = nb.PIN_RE.fullmatch(f.read())
+    except (OSError, UnicodeDecodeError):
+        m = None
+    if not m:
+        raise Fail(f"robot folder {d}: no device.pin with both key ids; make the folder with notebook.py init")
+    nb.chain_env(d)
+    seq, _ = nb.read_head(d)
+    records = os.listdir(os.path.join(d, "records")) if os.path.isdir(os.path.join(d, "records")) else []
+    if seq != 0 or any(re.fullmatch(r"[0-9]+\.json", x) for x in records):
+        raise Fail(f"robot folder {d}: already holds records; make writes one job into a robot folder that "
+                   f"holds none yet (notebook.py init makes one)")
+    if nb.derive_pin(tetcli_path.tet_cli(), d) != (m.group(1), m.group(2)):
+        raise Fail(f"robot folder {d}: device.pin does not name the key in device.key")
+
+
+def customer_folder(work, key, chain_dir):
+    """A notebook folder in make's private scratch folder for the customer's side of the hand-over. Its
+    device.key is a symbolic link to the customer's key file, so the phrase is never copied; the folder
+    is signed for the same chain as `chain_dir`, the robot's folder. It goes when make ends."""
+    d = os.path.join(work, "customer")
+    os.makedirs(os.path.join(d, "records"), mode=0o700)
+    os.symlink(os.path.abspath(key), os.path.join(d, "device.key"))
+    shutil.copy(os.path.join(chain_dir, "chain.json"), os.path.join(d, "chain.json"))
+    nb.write_head(d, 0, nb.ZERO)
+    pin = nb.derive_pin(tetcli_path.tet_cli(), d)
+    for n, text in (("device.keyid", f"{pin[0]}\n"), ("device.pin", f"{pin[0]}\n{pin[1]}\n")):
+        with open(os.path.join(d, n), "w") as f:
+            f.write(text)
+    return d
+
+
+def make(pkg, robot, customer_key):
     if os.path.lexists(pkg):
         raise Fail(f"{pkg} exists; make writes a new folder")
-    os.environ.update(CHAIN)
     os.environ["TET_CLI"] = tetcli_path.tet_cli()
+    check_key_file(customer_key)  # both key files are judged before anything is read or signed
+    robot_folder(robot)
     work = tempfile.mkdtemp(prefix="operator-kit-make-")
     try:
-        robot, customer, scratch = (os.path.join(work, n) for n in ("robot", "customer", "scratch"))
+        scratch = os.path.join(work, "scratch")
         os.makedirs(scratch)
-        notebook(["init", "--dir", robot])
-        notebook(["init", "--dir", customer])
+        customer = customer_folder(work, customer_key, robot)
+        if tp.pin_of(customer) == tp.pin_of(robot):
+            raise Fail("the customer's key file holds the robot's key; each side signs with its own key")
         log = job_log()
         lines = []
         for i, (off, n, t0, t1) in enumerate(chunks(log)):
@@ -188,7 +282,7 @@ def make(pkg):
             json.dump(NOT_ANCHORED, f)
             f.write("\n")
     finally:
-        shutil.rmtree(work)  # the two test keys go with it
+        shutil.rmtree(work)  # the scratch folder: the customer's link to its key file, record copies, no phrase
     return len(lines)
 
 
@@ -208,11 +302,28 @@ def read(pkg, *path, cap=MAX_LOG):
         raise Fail(f"package: {'/'.join(path)}: {e.strerror}")
 
 
-def read_pin(pkg, name):
-    m = nb.PIN_RE.fullmatch(read(pkg, "pins", name).decode("utf-8", "replace"))
-    if not m:
-        raise Fail(f"package: pins/{name} is not a pin")
-    return m.group(1), m.group(2)
+PIN_FLAGS = ("--robot-pin", "--customer-pin")
+
+
+def outside_pins(pkg, robot_pin, customer_pin):
+    """Both sides' pins, each read from the path given for it, which must lie outside the package. The
+    pins inside the package (pins/) are never read: whoever made the package chose them."""
+    missing = [flag for flag, p in zip(PIN_FLAGS, (robot_pin, customer_pin)) if not p]
+    if missing:
+        raise Fail(f"pins: no {' and no '.join(missing)} given; the check takes each side's pin from a file "
+                   f"kept outside the package, never from the package itself")
+    pins = []
+    for flag, p in zip(PIN_FLAGS, (robot_pin, customer_pin)):
+        if nb.pin_is_inside(p, pkg):
+            raise Fail(f"pins: {flag} {p} is inside the package being checked; give a copy kept outside it")
+        try:
+            m = nb.PIN_RE.fullmatch(nb.read_file(p, 4096).decode("ascii"))
+        except (OSError, nb.Unreadable, UnicodeDecodeError):
+            m = None
+        if not m:
+            raise Fail(f"pins: {flag} {p} is not a pin file: two lines, tet-ed25519:<64 hex> and tet-mldsa44:<64 hex>")
+        pins.append((m.group(1), m.group(2)))
+    return pins
 
 
 def chunk_problems(log, bodies):
@@ -429,15 +540,16 @@ def anchor_line(pkg):
             "no tet-cli command signs one yet (prep/design/CHAIN-ANCHOR-OPTIONS.md)"), None
 
 
-def check(pkg):
-    """(problems, chain line). Problems are in order: pins, job.log, record caps, robot log, chunks,
+def check(pkg, robot_pin=None, customer_pin=None):
+    """(problems, chain line). `robot_pin` and `customer_pin` are paths to pin files outside the package;
+    without both the check refuses. Problems are in order: pins, job.log, record caps, robot log, chunks,
     hand-over, anchor. Any exception raised while a handed-over file is read or checked ends in a refusal
     that names the file, never a traceback (unreadable)."""
     os.environ["TET_CLI"] = tetcli_path.tet_cli()  # twoparty.py reads it
     step = "pins"
     try:
         with each_log_verified_once():
-            robot_pin, customer_pin = read_pin(pkg, "robot.pin"), read_pin(pkg, "customer.pin")
+            robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)
             step = "job.log"
             log = read(pkg, "job.log")
             too_long = long_line(log)  # before any pattern reads a line of job.log
@@ -506,8 +618,11 @@ DOES_NOT_SHOW = [
     f"is refused before it is read further, also when it is honest",
     f"how long a check takes on another machine: with both record caps full and every reading citing a permit, "
     f"the slowest whole check measured took {WORST_CASE_S} s on the machine this was built on (README, Limits)",
-    "anything about the pins' source: here they come inside the package; a real checker takes them from each side",
-    "these are test keys, made fresh by kit make and thrown away",
+    "that the pins handed to the check are the right ones: it takes each side's pin from the file it is given, "
+    "outside the package, and trusts that file; here one person made both pin files and handed them over",
+    "who can read the key files: these are test keys, each in its own file of mode 0600 on one machine; "
+    "make checks each file before reading it and writes no copy of either phrase, but anyone who can read a "
+    "key file can sign as that side",
     "that this is a format: it is a sketch",
 ]
 
@@ -526,20 +641,40 @@ def report(problems, chain):
         print("  - " + s)
 
 
+OPTIONS = {"make": ("--robot-dir", "--customer-key"), "check": PIN_FLAGS}
+
+
+def parse(argv):
+    """(command, package, {option: value}) or None. Each option at most once, each with a value."""
+    if len(argv) < 2 or argv[0] not in OPTIONS or argv[1].startswith("--"):
+        return None
+    opts, rest = {}, argv[2:]
+    while rest:
+        if len(rest) < 2 or rest[0] not in OPTIONS[argv[0]] or rest[0] in opts:
+            return None
+        opts[rest[0]], rest = rest[1], rest[2:]
+    return argv[0], argv[1], opts
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 2 or argv[0] not in ("make", "check"):
+    parsed = parse(argv)
+    if parsed is None:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
+    cmd, pkg, opts = parsed
     try:
-        if argv[0] == "make":
-            n = make(argv[1])
-            print(f"made {argv[1]}: {n} chunks signed, hand-over signed by both sides, not anchored")
+        if cmd == "make":
+            missing = [o for o in OPTIONS["make"] if o not in opts]
+            if missing:
+                raise Fail(f"no {' and no '.join(missing)} given; make signs with the keys in their files")
+            n = make(pkg, opts["--robot-dir"], opts["--customer-key"])
+            print(f"made {pkg}: {n} chunks signed, hand-over signed by both sides, not anchored")
             return 0
     except (Fail, nb.Fail, tp.Refused) as e:
         print(f"make: {e}", file=sys.stderr)
         return 1
-    problems, chain = check(argv[1])
+    problems, chain = check(pkg, opts.get("--robot-pin"), opts.get("--customer-pin"))
     report(problems, chain)
     return 1 if problems else 0
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Negative controls: break ONE check of kit.py at a time in a scratch copy and require its tests to FAIL.
 
-    TET_CLI=/path/to/tet-cli python3 prep/demos/operator-kit-v0/controls.py
+    TET_CLI=/path/to/tet-cli python3 prep/demos/operator-kit-v0/controls.py [--part K/N]
+
+With --part K/N only every N-th control from the K-th (1-based) runs, so N processes can share the list.
 
 Exit 0 only if every control made each of its tests fail (and the unbroken copy passes them).
 """
@@ -160,6 +162,55 @@ CONTROLS = [
      '    f"how long a check takes on another machine: with both record caps full and every reading citing a permit, "\n'
      '    f"the slowest whole check measured took {WORST_CASE_S} s on the machine this was built on (README, Limits)",\n',
      "", ["Kit.test_report_names_its_limits"]),
+    # Keys in their files, pins from outside the package. Each side's pin is broken on its own.
+    ("check reads the robot's pin from inside the package",
+     "            robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)",
+     "            robot_pin, customer_pin = (nb.PIN_RE.fullmatch(read(pkg, \"pins\", \"robot.pin\").decode()).groups(), outside_pins(pkg, robot_pin, customer_pin)[1])",
+     ["Kit.test_a_package_resigned_with_another_robot_key_is_refused_against_the_outside_pin"]),
+    ("check reads the customer's pin from inside the package",
+     "            robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)",
+     "            robot_pin, customer_pin = (outside_pins(pkg, robot_pin, customer_pin)[0], nb.PIN_RE.fullmatch(read(pkg, \"pins\", \"customer.pin\").decode()).groups())",
+     ["Kit.test_a_package_resigned_with_another_customer_key_is_refused_against_the_outside_pin"]),
+    ("a missing outside pin taken from inside the package",
+     [("    missing = [flag for flag, p in zip(PIN_FLAGS, (robot_pin, customer_pin)) if not p]\n",
+       "    robot_pin = robot_pin or os.path.join(pkg, 'pins', 'robot.pin')\n"
+       "    customer_pin = customer_pin or os.path.join(pkg, 'pins', 'customer.pin')\n"
+       "    missing = []\n"),
+      ("        if nb.pin_is_inside(p, pkg):\n", "        if False:\n")], None,
+     ["Kit.test_check_without_outside_pins_refuses_and_names_what_is_missing",
+      "Kit.test_check_from_the_command_line_without_pins_refuses"]),
+    ("a pin inside the package accepted",
+     "        if nb.pin_is_inside(p, pkg):\n", "        if False:\n",
+     ["Kit.test_a_pin_inside_the_package_is_refused"]),
+    ("the key file's mode not checked before it is opened",
+     "    if st.st_mode & 0o7177:  # anything but owner read/write, setuid/setgid/sticky included\n", "    if False:\n",
+     ["Kit.test_a_customer_key_file_with_a_wider_mode_is_refused_before_it_is_opened",
+      "Kit.test_a_robot_key_file_with_a_wider_mode_is_refused_before_it_is_opened"]),
+    ("a key file that is a symbolic link not refused as one",
+     "    if stat.S_ISLNK(st.st_mode):\n", "    if False:\n",
+     ["Kit.test_a_customer_key_file_that_is_a_symbolic_link_is_refused_before_it_is_opened",
+      "Kit.test_a_robot_key_file_that_is_a_symbolic_link_is_refused_before_it_is_opened"]),
+    ("the robot's key file not checked",
+     "    check_key_file(os.path.join(d, \"device.key\"))\n", "",
+     ["Kit.test_a_robot_key_file_with_a_wider_mode_is_refused_before_it_is_opened",
+      "Kit.test_a_robot_key_file_that_is_a_symbolic_link_is_refused_before_it_is_opened"]),
+    ("the customer's key file not checked",
+     "    check_key_file(customer_key)  # both key files are judged before anything is read or signed\n", "",
+     ["Kit.test_a_customer_key_file_with_a_wider_mode_is_refused_before_it_is_opened",
+      "Kit.test_a_customer_key_file_that_is_a_symbolic_link_is_refused_before_it_is_opened"]),
+    ("the customer's phrase copied into make's scratch folder, not linked",
+     "    os.symlink(os.path.abspath(key), os.path.join(d, \"device.key\"))\n",
+     "    shutil.copy(key, os.path.join(d, \"device.key\"))\n",
+     ["Kit.test_no_phrase_appears_in_any_output_log_or_temp_file_of_make_or_check"]),
+    ("make prints the customer's phrase",
+     "    return len(lines)\n", "    print(open(customer_key).read())\n    return len(lines)\n",
+     ["Kit.test_no_phrase_appears_in_any_output_log_or_temp_file_of_make_or_check"]),
+    ("a robot folder that already holds records accepted",
+     "    if seq != 0 or any(", "    if False and any(",
+     ["Kit.test_a_robot_folder_that_already_holds_records_is_refused"]),
+    ("the robot's key accepted as the customer's",
+     "        if tp.pin_of(customer) == tp.pin_of(robot):\n", "        if False:\n",
+     ["Kit.test_the_robot_key_as_the_customer_key_is_refused"]),
     ("an anchor claim accepted",
      "    if a != NOT_ANCHORED:\n", "    if False:\n",
      ["Kit.test_an_anchor_claim_is_refused_not_trusted"]),
@@ -185,11 +236,18 @@ def scratch_copy(t):
     return root
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    controls = CONTROLS
+    if argv:
+        if len(argv) != 2 or argv[0] != "--part":
+            print(__doc__.split("\n\n")[1]); return 2
+        k, n = (int(x) for x in argv[1].split("/"))
+        controls = CONTROLS[k - 1::n]
     bad = 0
     with tempfile.TemporaryDirectory(prefix="operator-kit-controls-") as t:
         root = scratch_copy(t)
-        all_tests = sorted({x for c in CONTROLS for x in c[3]})
+        all_tests = sorted({x for c in controls for x in c[3]})
         rc, err = run_tests(root, all_tests)
         if rc != 0:
             print("unbroken copy does not pass the controlled tests:\n" + err[-2000:])
@@ -197,7 +255,7 @@ def main():
         path = os.path.join(root, "prep", "demos", "operator-kit-v0", "kit.py")
         with open(path) as f:
             clean = f.read()
-        for name, old, new, tests in CONTROLS:
+        for name, old, new, tests in controls:
             edits = old if isinstance(old, list) else [(old, new)]  # a list: several edits, all made together
             broken = next(((o, clean.count(o)) for o, _ in edits if clean.count(o) != 1), None)
             if broken:
@@ -220,7 +278,7 @@ def main():
             bad += 1 if still else 0
         with open(path, "w") as f:
             f.write(clean)
-    print(f"{len(CONTROLS) - bad} of {len(CONTROLS)} controls fail as they must")
+    print(f"{len(controls) - bad} of {len(controls)} controls fail as they must")
     return 1 if bad else 0
 
 

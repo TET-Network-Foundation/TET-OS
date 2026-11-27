@@ -9,7 +9,8 @@
   PLANNED (設計中), not built: no `tet-cli` command signs the stamp transaction a node would mine
   (see "The chain step" below). The package says so, and the checker refuses a package that claims
   an anchor.
-- Test keys only. `kit make` creates two fresh keys and throws them away when it finishes.
+- Test keys only. Each key lives in a file of its own on this machine: the robot's in its device
+  folder, the customer's in a key file. `kit make` reads them from there and writes no copy of either.
 - The check shows that these bytes were signed by these keys. It does not show that the job
   happened, or that any line of the log is true.
 - A sketch, not a format. Nothing here is final.
@@ -29,14 +30,55 @@ An inspection robot writes a job log. The kit does three things with it:
 
 ## Five minutes
 
-From the repository root, with `tet-cli` built (`target/release/tet-cli`, or set `TET_CLI`):
+From the repository root, with `tet-cli` built (`target/release/tet-cli`, or set `TET_CLI`).
 
-    python3 prep/demos/operator-kit-v0/kit.py make /tmp/kit-pkg
-    python3 prep/demos/operator-kit-v0/kit.py check /tmp/kit-pkg
+1. Make the two keys. Each `init` makes a new key, keeps it in a file only you can read (mode 0600),
+   and prints only its key id. The chain name and hash below are for the demo; any will do.
+
+       export TET_CHAIN_ID=kit-demo TET_GENESIS_HASH=$(printf '%064d' 0)
+       python3 tools/machine-notebook/notebook.py init --dir /tmp/kit/robot
+       python3 tools/machine-notebook/notebook.py init --dir /tmp/kit/customer-keys
+
+   `/tmp/kit/robot` is the robot's device folder. The customer's key file is
+   `/tmp/kit/customer-keys/device.key`.
+
+2. Hand over the pins. A pin is a key's two public ids, not the key. Each side gives the checker
+   its own pin, kept apart from any package:
+
+       mkdir /tmp/kit/pins
+       cp /tmp/kit/robot/device.pin /tmp/kit/pins/robot.pin
+       cp /tmp/kit/customer-keys/device.pin /tmp/kit/pins/customer.pin
+
+3. Make the package and check it:
+
+       python3 prep/demos/operator-kit-v0/kit.py make /tmp/kit/pkg \
+           --robot-dir /tmp/kit/robot --customer-key /tmp/kit/customer-keys/device.key
+       python3 prep/demos/operator-kit-v0/kit.py check /tmp/kit/pkg \
+           --robot-pin /tmp/kit/pins/robot.pin --customer-pin /tmp/kit/pins/customer.pin
 
 `check` prints `VALID` or `INVALID`, a line per problem, a `CHAIN:` line, and then two lists:
-what this shows and what it does not show. Try changing one byte of `/tmp/kit-pkg/job.log` and run
-`check` again: it names the chunk.
+what this shows and what it does not show. Try changing one byte of `/tmp/kit/pkg/job.log` and run
+`check` again: it names the chunk. Run `check` with no pins and it refuses and says which are missing.
+
+A robot folder takes one job: `make` writes the job's records into it, and refuses a folder that
+already holds records. For a second job, `init` a new robot folder.
+
+## Where each key lives, and who can read it
+
+| Key | Where it lives after `make` | Who can read it |
+|---|---|---|
+| the robot's key | `device.key` in the robot's folder, where `init` wrote it | the user who made it (mode 0600), and anyone who can read that user's files (an administrator, a backup) |
+| the customer's key | the customer's key file, where it was | the same |
+| copies of either | none: `make` writes no copy. For the hand-over, its scratch folder holds a link to the customer's key file, not the key, and the folder is removed when `make` ends | |
+| the pins | the files each side handed over, and `pins/` inside the package | anyone: a pin is public. `check` never reads the copy inside the package |
+
+Before reading a key file, `make` refuses it if it is a symbolic link, not a plain file, not yours, or
+readable or writable by anyone but you (any mode bit outside 0600). These are the sign-in prototype's
+key file rules, with its refusal texts. Only the file itself is checked: a folder above it that is a link
+or shared with others is not.
+
+The phrase reaches `tet-cli agent sign` through that child process's environment, as in the machine
+notebook. Whoever can read a key file can sign as that side; the check cannot tell.
 
 ## What is in the package
 
@@ -45,13 +87,14 @@ what this shows and what it does not show. Try changing one byte of `/tmp/kit-pk
 | `job.log` | the robot's log, exactly as written |
 | `robot-log/` | the robot's notebook export: one signed record per chunk, then the hand-over |
 | `customer-log/` | the customer side's notebook export: the hand-over |
-| `pins/robot.pin`, `pins/customer.pin` | each side's two key ids |
+| `pins/robot.pin`, `pins/customer.pin` | each side's two key ids, as `make` found them; `check` does not read them |
 | `handover/record.bin`, `sig.a.json`, `sig.b.json` | the two-party record and both signatures |
 | `handover/document.txt`, `random.hex` | what the record's agreed hash opens to |
 | `anchor/anchor.json` | `{"status": "not-anchored"}` in this version |
 
-The pins travel inside the package here, for the demo. A real checker would get each pin from its
-side, not from the package.
+`check` takes each side's pin from the file it is given with `--robot-pin` and `--customer-pin`, which
+must lie outside the package. Whoever made a package chose the pins in it, so a package signed with other
+keys carries pins that agree with it; only pins from outside can refuse it.
 
 ## What the check refuses, each for its own reason
 
@@ -75,13 +118,21 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | the robot's log holds more than 54 records (`MAX_ROBOT_RECORDS`), or the customer's more than 4 (`MAX_CUSTOMER_RECORDS`), also an honest one; counted before any record is verified | `robot-log: 55 records, over its cap of 54 records the check verifies in that log; a longer log is refused before any record is verified, also an honest one` (or `customer-log:`, with its count and cap) |
 | a handed-over file makes a reading tool raise (a record of 500,000 nested brackets makes the JSON reader raise `RecursionError`) | `robot-log/records/3.json: could not be read: the check raised RecursionError while reading it, so it is refused`: `INVALID`, the same exit code as any other refusal, and no traceback |
 | a reason quotes bytes from the package that cannot be printed (an Ed25519 key id holding a lone surrogate) | the reason printed with those bytes escaped (`tet-ed25519:\ud800`), `INVALID`, no traceback |
+| the whole package made and signed with another robot key, its `pins/` naming that key | against the robot's pin from outside, every robot record: `robot log: record N: key: signed by <other key>, not this device's <pinned key>` |
+| the same with another customer key | against the customer's pin from outside: `handover: record: does not name the pinned party <pinned key>` |
+| `check` given no pin, or one | `pins: no --robot-pin and no --customer-pin given; ...` (or the one missing) |
+| a pin given from inside the package | `pins: --robot-pin <path> is inside the package being checked; give a copy kept outside it` |
+| a key file with any mode bit outside 0600 (0644, 0640, 0604, 0700, 0601, 4600, 2600, 1600), the robot's or the customer's | `make`: `key file <path>: mode 0644 is wider than 0600; chmod 600 it`, before the file is opened, and nothing is signed |
+| a key file that is a symbolic link | `make`: `key file <path>: is a symbolic link; give the file itself`, before it is opened |
+| a robot folder that already holds records | `make`: `robot folder <path>: already holds records; ...` |
+| the robot's key given as the customer's | `make`: `the customer's key file holds the robot's key; each side signs with its own key` |
 | `anchor.json` claims a block | `anchor: this version reads no chain proof, so an anchor claim is refused` |
 
 A log of a job that never happened, signed the same way, checks `VALID`. That is a test too: the
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (36 of 36 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (48 of 48 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -114,7 +165,12 @@ the checker refuses any package that claims an anchor.
 The check prints its full list. In short: that the job happened; when anything happened (a log
 time is what the robot wrote); anything about a chain (nothing is anchored); who holds either key,
 or that the two sides are different organisations; that the robot's side did not sign a second,
-different log with the same key; where the pins came from.
+different log with the same key; that the pins handed to it are the right ones (it trusts the pin
+files it is given; here one person made both).
+
+No phrase and no key appears in what `make` or `check` print, in the package, in the robot's records,
+or in any temporary file: a test runs both and searches all of these, and `make`'s scratch folder just
+before it is removed, for either phrase and for any three of its words in a row.
 
 Two job rules judge `job.log`. A line "mentions a job" when it holds the words `job` and `start` or
 `end` in any case and spacing; the first such line must be the exact start line, the last the exact
