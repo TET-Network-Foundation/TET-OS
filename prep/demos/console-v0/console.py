@@ -67,7 +67,8 @@ MAX_LIST = 200
 TOOL_S = 300
 NAME = re.compile(r"[^/\\\x00]{1,128}")
 KEYID = re.compile(r"tet-ed25519:([0-9a-f]{64})")
-PRACTICE_TMP = re.compile(r"(device|flight)-[A-Za-z0-9_]{8}")
+TEMP_DIR = ".console-temp"  # the console's own folder for practice steps; nothing else is ever removed
+PRACTICE_TMP = re.compile(r"(device|flight)-[a-z0-9_]{8}")
 # A practice chain for the practice folders only (the notebook signs for a chain id; this one is made up).
 PRACTICE_CHAIN = {"TET_CHAIN_ID": "tet-console-practice",
                   "TET_GENESIS_HASH": hashlib.sha256(b"tet console practice chain").hexdigest()}
@@ -102,11 +103,21 @@ class Console:
         self.lock = threading.Lock()
         os.makedirs(self.work, mode=0o700, exist_ok=True)
         os.makedirs(self.records, mode=0o700, exist_ok=True)
-        # a practice step that was killed half-way can leave its temp folder (and its throwaway key)
-        for n in os.listdir(self.work):
-            q = os.path.join(self.work, n)
-            if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):
-                shutil.rmtree(q, ignore_errors=True)
+        # A practice step that was killed half-way can leave its temp folder (and its throwaway key)
+        # in <work>/.console-temp, which only the console makes. Only folders there that are named as
+        # mkdtemp names them are removed; nothing else in <work> or the records folder is touched.
+        self.temp = os.path.join(self.work, TEMP_DIR)
+        if os.path.isdir(self.temp) and not os.path.islink(self.temp):
+            for n in os.listdir(self.temp):
+                q = os.path.join(self.temp, n)
+                if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):
+                    shutil.rmtree(q, ignore_errors=True)
+
+    def temp_dir(self, prefix):
+        if os.path.islink(self.temp):
+            raise Refused(409, "tool", f"{TEMP_DIR} in the console folder is a link; remove it")
+        os.makedirs(self.temp, mode=0o700, exist_ok=True)
+        return tempfile.mkdtemp(prefix=prefix, dir=self.temp)
 
     # ── running the tools ──────────────────────────────────────────────────────────────────
 
@@ -217,6 +228,10 @@ class Console:
         for n in names:
             if not isinstance(n, str) or not NAME.fullmatch(n) or n in (".", "..") or n.startswith("."):
                 raise Refused(400, "path", "not a folder name")
+            try:
+                n.encode("utf-8")
+            except UnicodeEncodeError:
+                raise Refused(400, "path", "not a folder name") from None
             p = os.path.join(p, n)
             if os.path.islink(p):
                 raise Refused(400, "path", "a symbolic link")
@@ -279,7 +294,7 @@ class Console:
     def practice_record(self):
         with self.lock:
             name = self.free_name("practice-machine")
-            dev = tempfile.mkdtemp(prefix="device-", dir=self.work)
+            dev = self.temp_dir("device-")
             try:
                 d = os.path.join(dev, "device")
                 steps = [([NOTEBOOK, "--tet-cli", self.tet_cli, "init", "--dir", d], None)]
@@ -299,7 +314,7 @@ class Console:
     def practice_handover(self):
         with self.lock:
             name = self.free_name("practice-handover")
-            tmp = tempfile.mkdtemp(prefix="flight-", dir=self.work)
+            tmp = self.temp_dir("flight-")
             try:
                 rc, _, err = self.run([ENCOUNTER, "run", "--work", tmp], {"TET_CLI": self.tet_cli})
                 if rc != 0:

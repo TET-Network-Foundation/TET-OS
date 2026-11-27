@@ -77,7 +77,9 @@ not-connected|prep/demos/console-v0/console.py|                return self.send_
 unreadable|prep/demos/console-v0/console.py|                return self.send_json(409, {"error": "unreadable", "detail": e.strerror or "cannot read that folder"})|                raise|Requests.test_an_unreadable_folder_is_refused_with_an_answer
 list-cut|prep/demos/console-v0/console.py|        for n in sorted(os.listdir(p)):|        for n in sorted(os.listdir(p))[:MAX_LIST]:|Requests.test_the_folder_list_is_cut_after_filtering_and_says_so
 length|prep/demos/console-v0/console.py|            if len(length) != 1 or not re.fullmatch(r"[0-9]{1,12}", length[0]) or self.headers.get("Transfer-Encoding"):|            if False:|Requests.test_an_oversized_or_malformed_body_is_refused_for_its_size_or_body
-leftovers|prep/demos/console-v0/console.py|            if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):|            if False:|Start.test_a_start_removes_what_a_killed_practice_step_left
+leftovers|prep/demos/console-v0/console.py|                if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):|                if False:|Start.test_a_start_removes_only_what_a_killed_practice_step_left
+leftovers-only|prep/demos/console-v0/console.py|        self.temp = os.path.join(self.work, TEMP_DIR)|        self.temp = self.work|Start.test_a_start_removes_only_what_a_killed_practice_step_left
+surrogate|prep/demos/console-v0/console.py|                n.encode("utf-8")|                pass|Requests.test_a_folder_outside_the_records_folder_is_refused_for_its_path
 EOF
 echo "controls: $n"
 exit $bad

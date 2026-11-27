@@ -16,9 +16,10 @@ test's temp folder; no assertion message prints a response that could hold a phr
     words in a row, over a full run of every route (the browser check repeats this on the page);
   - a tampered record reads INVALID with the first reason notebook.py verify itself gives;
   - the buttons of the steps that are not connected change nothing in the console folder;
-  - an unreadable folder gets an answer (409 "unreadable"), not a dropped request; the folder list is
-    cut after it is filtered, and says how many there were; a start removes the temp folder a killed
-    practice step left (and only that kind of folder).
+  - an unreadable folder gets an answer (409 "unreadable"), not a dropped request (skipped when run
+    as a user who can read a mode-000 folder, such as root); the folder list is cut after it is
+    filtered, and says how many there were; a start removes the temp folders a killed practice step
+    left in <work>/.console-temp, and no folder of the user's, whatever its name.
 
 Not judged here: the tools' own checks (their tests judge them); what a program running as this user
 can read (the key file is readable by it); the page's look (browser_check.mjs, run by hand).
@@ -207,7 +208,7 @@ class Requests(Base):
         self.assertEqual(self.c.post("/api/folders", {"path": ["real"]})[0], 200)
         name, link, many = "not a folder name", "a symbolic link", "a folder is a list of at most 8 names"
         cases = [([".."], name), (["..", ".."], name), (["real", "..", ".."], name), (["real/../.."], name), ([outside], name),
-                 (["/etc"], name), ([".hidden"], name), (["."], name), ([""], name), (["a\x00b"], name), ([1], name),
+                 (["/etc"], name), ([".hidden"], name), (["\ud800"], name), (["a\udfffb"], name), (["."], name), ([""], name), (["a\x00b"], name), ([1], name),
                  (["link"], link), (["link", "secret"], link), (["real", "inner", "out"], link),
                  ("real", many), (["x"] * 9, many)]
         for route in ("/api/folders", "/api/record/check", "/api/handover/check"):
@@ -281,19 +282,24 @@ def leaks(blob, words):
 
 
 class Start(unittest.TestCase):
-    def test_a_start_removes_what_a_killed_practice_step_left(self):
+    def test_a_start_removes_only_what_a_killed_practice_step_left(self):
         tmp = tempfile.mkdtemp(prefix="console-v0-test-")
         try:
             work = os.path.join(tmp, "work")
-            left = os.path.join(work, "device-ab12cd_3")
+            left = os.path.join(work, ".console-temp", "device-ab12cd_3")
             os.makedirs(left)
             with open(os.path.join(left, "device.key"), "w") as f:
                 f.write("left over\n")
-            keep = os.path.join(work, "device-mine")
-            os.makedirs(keep)
+            mine = [os.path.join(work, n) for n in ("device-ab12cd_3", "flight-20251103", "device-BACKUP01", "device-mine")]
+            mine += [os.path.join(work, "records", "device-rec00001"), os.path.join(work, ".console-temp", "device-mine")]
+            for d in mine:
+                os.makedirs(d)
+                with open(os.path.join(d, "keep.txt"), "w") as f:
+                    f.write("the user's\n")
             c = Console(work)
             c.stop()
-            self.assertEqual((os.path.exists(left), os.path.exists(keep)), (False, True))
+            self.assertFalse(os.path.exists(left), "the leftover practice folder is still there")
+            self.assertEqual([d for d in mine if not os.path.exists(os.path.join(d, "keep.txt"))], [], "a folder that is not the console's was removed")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

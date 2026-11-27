@@ -69,6 +69,8 @@ copies the file can sign as you.
 - It never says a record is true. A check shows which key signed each part, and that each part is
   what that key signed. Whoever holds the key could have signed a different version. The check does
   not show who held the key, or when anything happened.
+- It never removes anything of yours. It makes one folder of its own, `<work>/.console-temp`, for
+  practice steps; when it starts, it removes only the temp folders a stopped practice step left there.
 - It never tightens a folder you already had: if you give `--work` an existing folder, its own
   permissions stay; the key file in it is still readable only by you.
 
