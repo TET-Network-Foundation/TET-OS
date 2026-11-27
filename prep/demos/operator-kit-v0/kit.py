@@ -303,6 +303,25 @@ def read(pkg, *path, cap=MAX_LOG):
 
 
 PIN_FLAGS = ("--robot-pin", "--customer-pin")
+# The most files and folders a package may hold, counted before anything else is read. The made-up job's package
+# holds 60; one with both record caps full about 200. The pin check (nb.pin_is_inside) looks at every entry of
+# the package, so this bounds it, and a folder the count cannot list is refused, never skipped.
+MAX_ENTRIES = 512
+
+
+def package_entries(pkg):
+    """Refuse a package holding more than MAX_ENTRIES files and folders, or a folder the check cannot list."""
+    n = 0
+
+    def unlistable(e):
+        where = "the package folder" if os.path.abspath(e.filename) == os.path.abspath(pkg) else os.path.relpath(e.filename, pkg)
+        raise Fail(f"package: {where} cannot be listed, so the check cannot tell what it holds; refused")
+
+    for _, dirs, files in os.walk(pkg, onerror=unlistable):
+        n += len(dirs) + len(files)
+        if n > MAX_ENTRIES:
+            raise Fail(f"package: more than {MAX_ENTRIES} files and folders, over the cap the check reads; refused "
+                       f"before anything in it is read, also an honest one")
 
 
 def outside_pins(pkg, robot_pin, customer_pin):
@@ -316,6 +335,9 @@ def outside_pins(pkg, robot_pin, customer_pin):
     for flag, p in zip(PIN_FLAGS, (robot_pin, customer_pin)):
         if nb.pin_is_inside(p, pkg):
             raise Fail(f"pins: {flag} {p} is inside the package being checked; give a copy kept outside it")
+        with contextlib.suppress(OSError):
+            if os.lstat(p).st_nlink != 1:  # a second name could lie in the package, where it was not seen
+                raise Fail(f"pins: {flag} {p} has another name (a hard link); give a copy of the pin")
         try:
             m = nb.PIN_RE.fullmatch(nb.read_file(p, 4096).decode("ascii"))
         except (OSError, nb.Unreadable, UnicodeDecodeError):
@@ -549,6 +571,7 @@ def check(pkg, robot_pin=None, customer_pin=None):
     step = "pins"
     try:
         with each_log_verified_once():
+            package_entries(pkg)
             robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)
             step = "job.log"
             log = read(pkg, "job.log")
@@ -618,6 +641,8 @@ DOES_NOT_SHOW = [
     f"is refused before it is read further, also when it is honest",
     f"how long a check takes on another machine: with both record caps full and every reading citing a permit, "
     f"the slowest whole check measured took {WORST_CASE_S} s on the machine this was built on (README, Limits)",
+    f"anything about a package of more than {MAX_ENTRIES} files and folders, or one holding a folder the check "
+    f"cannot list: it is refused before anything in it is read, also when it is honest",
     "that the pins handed to the check are the right ones: it takes each side's pin from the file it is given, "
     "outside the package, and trusts that file; here one person made both pin files and handed them over",
     "who can read the key files: these are test keys, each in its own file of mode 0600 on one machine; "

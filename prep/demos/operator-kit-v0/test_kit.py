@@ -657,6 +657,44 @@ class Kit(unittest.TestCase):
         self.assertEqual(kit.check(self.pkg, robot, inside), ([
             f"pins: --customer-pin {inside} is inside the package being checked; give a copy kept outside it"], None))
 
+    def test_a_folder_in_the_package_the_check_cannot_list_is_refused(self):
+        """A pin's second name could sit in a folder the check cannot list (a hard link there is not seen), so
+        such a folder is refused, with the honest pins, before any pin is read."""
+        d = self.path("x")
+        os.makedirs(d)
+        os.chmod(d, 0)
+        try:
+            self.assertEqual(check(self.pkg), (["package: x cannot be listed, so the check cannot tell what it "
+                                                "holds; refused"], None))
+        finally:
+            os.chmod(d, 0o700)
+
+    def test_a_pin_with_a_second_name_is_refused(self):
+        """A pin file with another name (a hard link) is refused, wherever that name is: inside a folder of the
+        package the check cannot list, it would not be seen. The second name here lies outside the package."""
+        robot, customer = PINS["template"]
+        p = os.path.join(self.t, "linked-pins", "robot.pin")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        shutil.copy(robot, p)
+        os.link(p, p + ".other-name")
+        self.assertEqual(kit.check(self.pkg, p, customer), ([
+            f"pins: --robot-pin {p} has another name (a hard link); give a copy of the pin"], None))
+
+    def test_a_package_over_the_entry_cap_is_refused(self):
+        """Extra files are not judged, but they are counted: one over the cap and the package is refused before
+        anything in it is read; at the cap it is VALID."""
+        n = sum(len(d) + len(f) for _, d, f in os.walk(self.pkg))
+        extra = self.path("extra")
+        os.makedirs(extra)
+        for i in range(kit.MAX_ENTRIES - n - 1):
+            open(os.path.join(extra, str(i)), "w").close()
+        self.assertEqual(sum(len(d) + len(f) for _, d, f in os.walk(self.pkg)), kit.MAX_ENTRIES)
+        self.assertEqual(check(self.pkg)[0], [])
+        open(os.path.join(extra, "one-more"), "w").close()
+        self.assertEqual(check(self.pkg), ([f"package: more than {kit.MAX_ENTRIES} files and folders, over the cap "
+                                            "the check reads; refused before anything in it is read, also an honest "
+                                            "one"], None))
+
     def opened_during(self, fn):
         """(the exception fn raised or None, every path os.open was called with meanwhile)."""
         real, opened = os.open, []

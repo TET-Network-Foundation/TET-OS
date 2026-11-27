@@ -33,7 +33,7 @@ An inspection robot writes a job log. The kit does three things with it:
 From the repository root, with `tet-cli` built (`target/release/tet-cli`, or set `TET_CLI`).
 
 1. Make the two keys. Each `init` makes a new key, keeps it in a file only you can read (mode 0600),
-   and prints only its key id. The chain name and hash below are for the demo; any will do.
+   and prints only its key id. `init` needs a chain name and hash; the ones below are for the demo, and any will do.
 
        export TET_CHAIN_ID=kit-demo TET_GENESIS_HASH=$(printf '%064d' 0)
        python3 tools/machine-notebook/notebook.py init --dir /tmp/kit/robot
@@ -74,8 +74,11 @@ already holds records. For a second job, `init` a new robot folder.
 
 Before reading a key file, `make` refuses it if it is a symbolic link, not a plain file, not yours, or
 readable or writable by anyone but you (any mode bit outside 0600). These are the sign-in prototype's
-key file rules, with its refusal texts. Only the file itself is checked: a folder above it that is a link
-or shared with others is not.
+key file rules, with its refusal texts. Only the file itself is checked, and only when `make` starts:
+a folder above it that is a link, or that others can write to, is not checked, and the machine notebook
+opens the robot's key file again, by its path, for every record it signs. A file swapped in between
+would not be seen. A key file you cannot read at all (mode 0000) is refused with the text "changed
+while being opened", which names the wrong cause.
 
 The phrase reaches `tet-cli agent sign` through that child process's environment, as in the machine
 notebook. Whoever can read a key file can sign as that side; the check cannot tell.
@@ -121,6 +124,9 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | the whole package made and signed with another robot key, its `pins/` naming that key | against the robot's pin from outside, every robot record: `robot log: record N: key: signed by <other key>, not this device's <pinned key>` |
 | the same with another customer key | against the customer's pin from outside: `handover: record: does not name the pinned party <pinned key>` |
 | `check` given no pin, or one | `pins: no --robot-pin and no --customer-pin given; ...` (or the one missing) |
+| a pin file with a second name (a hard link), wherever that name is | `pins: --robot-pin <path> has another name (a hard link); give a copy of the pin` |
+| a folder in the package the check cannot list (`chmod 000`) | `package: x cannot be listed, so the check cannot tell what it holds; refused` |
+| more than 512 files and folders in the package (`MAX_ENTRIES`), also an honest one; counted before anything else is read | `package: more than 512 files and folders, over the cap the check reads; refused before anything in it is read, also an honest one` |
 | a pin given from inside the package | `pins: --robot-pin <path> is inside the package being checked; give a copy kept outside it` |
 | a key file with any mode bit outside 0600 (0644, 0640, 0604, 0700, 0601, 4600, 2600, 1600), the robot's or the customer's | `make`: `key file <path>: mode 0644 is wider than 0600; chmod 600 it`, before the file is opened, and nothing is signed |
 | a key file that is a symbolic link | `make`: `key file <path>: is a symbolic link; give the file itself`, before it is opened |
@@ -132,7 +138,7 @@ A log of a job that never happened, signed the same way, checks `VALID`. That is
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (48 of 48 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (52 of 52 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -169,8 +175,9 @@ different log with the same key; that the pins handed to it are the right ones (
 files it is given; here one person made both).
 
 No phrase and no key appears in what `make` or `check` print, in the package, in the robot's records,
-or in any temporary file: a test runs both and searches all of these, and `make`'s scratch folder just
-before it is removed, for either phrase and for any three of its words in a row.
+or in the temp folder they were given: a test runs both with a temp folder of its own and searches all
+of these, and `make`'s scratch folder just before it is removed, for either phrase and for any three of
+its words in a row. Temp files elsewhere, and what `tet-cli` keeps in memory, are not searched.
 
 Two job rules judge `job.log`. A line "mentions a job" when it holds the words `job` and `start` or
 `end` in any case and spacing; the first such line must be the exact start line, the last the exact
