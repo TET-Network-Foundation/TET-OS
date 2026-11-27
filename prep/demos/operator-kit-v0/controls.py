@@ -21,6 +21,8 @@ import tetcli_path  # noqa: E402
 HANDOVER = '    problems = [f"handover: {x}" for x in problems] + [f"handover: {x}" for x in notes]\n'
 
 # (name, old text, new text, tests that must fail); old may be a list of (old, new) edits, new then None
+# Controls whose tests must FAIL by their own assertion; an ERROR (the test dying with the process) does not count.
+STRICT_FAIL = {"the catch of a crash in a reading tool taken out"}
 CONTROLS = [
     ("chunk hash not compared",
      "elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):", "elif False:",
@@ -111,12 +113,49 @@ CONTROLS = [
     ("the line cap one byte short (a line of exactly the cap refused)",
      "        if len(line) > MAX_LINE:\n", "        if len(line) >= MAX_LINE:\n",
      ["Kit.test_a_line_of_exactly_the_cap_is_valid"]),
-    ("the record cap left out",
-     "        if too_many:  # before any record is verified\n", "        if False:\n",
-     ["Kit.test_a_log_with_more_records_than_the_cap_is_refused"]),
+    ("the record caps left out",
+     "            if too_many:  # before any record is verified\n", "            if False:\n",
+     ["Kit.test_a_log_with_more_records_than_the_cap_is_refused",
+      "Kit.test_a_robot_log_one_record_over_its_cap_is_refused",
+      "Kit.test_a_customer_log_one_record_over_its_cap_is_refused"]),
+    ("the robot's record cap left out (the customer's still counted)",
+     'too_many = too_many_records(pkg, "robot-log") or too_many_records(pkg, "customer-log")',
+     'too_many = too_many_records(pkg, "customer-log")',
+     ["Kit.test_a_robot_log_one_record_over_its_cap_is_refused"]),
+    ("the customer's record cap left out (the robot's still counted)",
+     'too_many = too_many_records(pkg, "robot-log") or too_many_records(pkg, "customer-log")',
+     'too_many = too_many_records(pkg, "robot-log")',
+     ["Kit.test_a_customer_log_one_record_over_its_cap_is_refused"]),
+    ("one cap for both sides (the robot's number for the customer too)",
+     '"customer-log": MAX_CUSTOMER_RECORDS}', '"customer-log": MAX_ROBOT_RECORDS}',
+     ["Kit.test_a_customer_log_one_record_over_its_cap_is_refused"]),
+    ("the record caps one short (a log of exactly its cap refused)",
+     "    if n > cap:\n", "    if n >= cap:\n",
+     ["Kit.test_each_side_at_exactly_its_cap_is_valid"]),
+    ("each log verified twice (the robot's log for its chunks and again for the hand-over)",
+     "        with each_log_verified_once():\n", "        with contextlib.nullcontext():\n",
+     ["Kit.test_each_log_is_verified_once"]),
+    # The catch. Taken out, the reader's process ends with a traceback; the tests run kit.py in its own
+    # process and assert on the report line, so they FAIL by their own assertion (STRICT_FAIL), not by error.
+    ("the catch of a crash in a reading tool taken out",
+     "    except Exception as e:  # noqa: BLE001 - fail closed on any crash in a reading tool, with a report\n"
+     "        return [unreadable(pkg, step, e)], None\n", "",
+     ["Kit.test_a_robot_record_of_nested_brackets_is_refused_with_a_report",
+      "Kit.test_a_customer_record_of_nested_brackets_is_refused_with_a_report"]),
+    ("the crashed file not named (only the part being checked)",
+     '        p = frame.f_locals.get("path")\n', "        p = None\n",
+     ["Kit.test_a_robot_record_of_nested_brackets_is_refused_with_a_report",
+      "Kit.test_a_customer_record_of_nested_brackets_is_refused_with_a_report"]),
+    ("the part being checked not named when no file is held",
+     '            step = "handover"\n', "",
+     ["Kit.test_a_crash_where_no_file_is_held_names_the_part_being_checked"]),
     ("the caps left out of the limits",
      'is refused before it is read further, also when it is honest",\n', 'is read",\n',
      ["Kit.test_report_names_its_limits"]),
+    ("the measured worst case left out of the limits",
+     '    f"how long a check takes on another machine: with both record caps full and every reading citing a permit, "\n'
+     '    f"the slowest whole check measured took {WORST_CASE_S} s on the machine this was built on (README, Limits)",\n',
+     "", ["Kit.test_report_names_its_limits"]),
     ("an anchor claim accepted",
      "    if a != NOT_ANCHORED:\n", "    if False:\n",
      ["Kit.test_an_anchor_claim_is_refused_not_trusted"]),
@@ -170,7 +209,8 @@ def main():
             still = []
             for x in tests:
                 rc, err = run_tests(root, [x])
-                if not (rc != 0 and ("FAIL:" in err or "ERROR:" in err)):
+                ok = ("FAIL:" in err and "ERROR:" not in err) if name in STRICT_FAIL else ("FAIL:" in err or "ERROR:" in err)
+                if not (rc != 0 and ok):
                     still.append(x)
             print(f"{'fails as it must' if not still else 'STILL PASSES ' + ', '.join(still)}  {name}  ({', '.join(tests)})")
             bad += 1 if still else 0

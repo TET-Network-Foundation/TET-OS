@@ -72,14 +72,15 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | the last such line is not its end line in the exact form (a trailing space, tab or CR, text after `end`) | `... from its start to its end: line N, the last line that mentions a job, is not an end line ...` |
 | any line where the word `job` is followed by another id than the start and end lines' (`0 job J-0412` on its own line, `start: switched to job J-0413 start`, `now doing job J-0413`) | `... from its start to its end: line N names job J-0413, another job than the one its start line 1 and end line M name` |
 | a line of `job.log` is longer than 1024 bytes (`MAX_LINE`), also an honest one; checked before any job rule reads the log | `job.log: line N is L bytes, over the cap of 1024 bytes for one line; a longer line is refused, also an honest one` |
-| a side's log holds more than 600 records (`MAX_RECORDS`), also an honest one; counted before any record is verified | `robot-log: more than 600 records, over the cap the check verifies in one log; ...` (or `customer-log:`) |
+| the robot's log holds more than 54 records (`MAX_ROBOT_RECORDS`), or the customer's more than 4 (`MAX_CUSTOMER_RECORDS`), also an honest one; counted before any record is verified | `robot-log: 55 records, over its cap of 54 records the check verifies in that log; a longer log is refused before any record is verified, also an honest one` (or `customer-log:`, with its count and cap) |
+| a handed-over file makes a reading tool raise (a record of 500,000 nested brackets makes the JSON reader raise `RecursionError`) | `robot-log/records/3.json: could not be read: the check raised RecursionError while reading it, so it is refused`: `INVALID`, the same exit code as any other refusal, and no traceback |
 | `anchor.json` claims a block | `anchor: this version reads no chain proof, so an anchor claim is refused` |
 
 A log of a job that never happened, signed the same way, checks `VALID`. That is a test too: the
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (26 of 26 do). Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (35 of 35 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -133,17 +134,35 @@ that line names another job than the hand-over does):
 - `begin` or `finish` instead of `start` and `end` where no `job <id>` is written: `0 J-0412 begin` /
   `16700 J-0412 finish` (written as `job J-0412 begin`, the id rule refuses it).
 
-Two caps bound what the check reads, and both fail closed. A line of `job.log` over 1024 bytes is refused,
+An id that holds the word job, such as `J-job-1`, is refused, also in an honest log: the word job
+inside the id is followed by `1`, which is not the start line's id, so the reason reads
+`line 1 names job 1, another job than the one its start line 1 and end line 2 name`. That is the id rule
+judging every word job, as it must; a separate refusal of every id that holds the word job would answer
+before the other job rules and leave their tests nothing to check.
+
+### Limits
+
+Three caps bound what the check reads, and all fail closed. A line of `job.log` over 1024 bytes is refused,
 never cut or skipped, before any job rule runs, also when it is honest; the made-up job's longest line is 58
-bytes (59 with its newline), and a longer event should be split into lines. A side's log of more than 600 records (a ten-minute
-job at one chunk a second) is refused before any record is verified, because each record costs one
-`tet-cli agent verify`. `job.log` itself is at most 1 MiB. On the machine this was built on, the longest
-check the caps still allow, a 1 MiB `job.log` whose lines are all exactly 1024 bytes, took at most 1.5 s
-(three hostile shapes, three runs each, every signature valid); the job rules read each line once. The record
-cap is the slow one: a robot log of exactly 600 records checked VALID in 156 s, nearly all of it one
-`tet-cli agent verify` per record. That is not the worst the caps allow: the cap is per side, so the
-customer's log may hold 600 records too, the robot's log is verified twice (once for its chunks, once for
-the hand-over), and a record that cites a permit costs a second verify. The slowest package the caps
-allow was not measured; from these parts it is several times 156 s.
+bytes (59 with its newline), and a longer event should be split into lines. `job.log` itself is at most
+1 MiB; on the machine this was built on, the slowest `job.log` the caps allow (all lines exactly 1024 bytes)
+took at most 1.5 s, and the job rules read each line once.
+
+The record caps are per side, because the two logs honestly hold very different numbers: the robot's log of
+the made-up job holds 18 records (17 chunks and the hand-over), and its cap of 54 is a job three times as
+long; the customer's log holds one record, the hand-over, and its cap of 4 leaves room for a few more
+hand-overs. A log over its cap is refused before any record is verified, also an honest one, and the reason
+names the side, the count and the cap. Each record costs one `tet-cli agent verify`, two if it cites a
+permit. Each log is verified once: the robot's log is read for its chunks and again by the two-party check
+for the hand-over's place in it, and the second read reuses the result of the one before, since both judge the same
+signatures, key, chain and permits.
+
+**Measured worst case: 16.3 s** for the whole check, on the machine this was built on (the slowest of
+three runs of each shape below). Every shape fills both caps: the robot's log at 54 records, every reading
+citing its own valid permit, so the robot's log passes and the check goes on to the customer's; the
+customer's log at 4 records, its readings citing permits too. With readings of 700 kB: 16.0, 16.3, 14.4 s.
+With short readings: 14.6, 16.2, 15.3 s. With 700 kB readings and a 16 MiB `chain.txt` on the customer's
+side: 13.8, 13.8, 13.7 s. Both caps full without permits took 7.5 s at most, the honest sample 2.4 s.
+Another machine, or a busy one, takes longer; the bound is in records, not seconds.
 
 The keys are test keys, and this is a sketch, not a format.

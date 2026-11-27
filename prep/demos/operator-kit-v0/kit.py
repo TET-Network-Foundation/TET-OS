@@ -29,6 +29,7 @@ Package layout:
     anchor/anchor.json            {"status": "not-anchored"} in this version
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -37,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "two-party-v0"))
@@ -59,11 +61,17 @@ MAX_LOG = 1 << 20
 # a longer event line and keeps the job scans below cheap (their cost grows with MAX_LOG times this cap). A line
 # over it is refused before any pattern reads job.log, never cut or skipped, also when the line is honest.
 MAX_LINE = 1024
-# The most records the check verifies in one side's log, counted before any is verified: each costs one tet-cli
-# verify, about a tenth of a second here. The made-up job's robot log holds 18 (17 chunks and the hand-over);
-# 600 is a ten-minute job at one chunk a second. A log holding more is refused, also an honest one.
-MAX_RECORDS = 600
-
+# The most records the check verifies in each side's log, counted before any record is verified. A record costs
+# one tet-cli verify, two if it cites a permit, so these two numbers bound the whole check (README, "Limits").
+# The robot's log of the made-up job holds 18 records (17 chunks and the hand-over); 54 is a job three times
+# as long. The customer's log honestly holds one record, the hand-over; 4 leaves room for a customer notebook
+# that has signed a few hand-overs, no more. A log holding more is refused, also an honest one.
+MAX_ROBOT_RECORDS = 54
+MAX_CUSTOMER_RECORDS = 4
+MAX_RECORDS = {"robot-log": MAX_ROBOT_RECORDS, "customer-log": MAX_CUSTOMER_RECORDS}
+# The longest the whole check took on the machine it was built on with both record caps full and every reading
+# citing a permit (README, "Limits"): the slowest of three runs of each shape measured.
+WORST_CASE_S = 16.3
 
 class Fail(Exception):
     pass
@@ -275,19 +283,55 @@ def long_line(log):
 
 
 def too_many_records(pkg, side):
-    """The refusal for a side's log holding more than MAX_RECORDS records, or None. Counting stops at one past
-    the cap; a missing folder is left to the log check, which names it."""
+    """The refusal for a side's log holding more records than its cap (MAX_RECORDS[side]), or None. Every
+    N.json in records/ is counted, as check_chain counts them, so the reason gives the real count; nothing
+    is read or verified. A missing folder is left to the log check, which names it."""
+    cap = MAX_RECORDS[side]
     try:
         with os.scandir(os.path.join(pkg, side, "records")) as it:
-            n = 0
-            for e in it:
-                n += bool(re.fullmatch(r"[0-9]+\.json", e.name))
-                if n > MAX_RECORDS:
-                    return (f"{side}: more than {MAX_RECORDS} records, over the cap the check verifies in one log; "
-                            f"a longer log is refused, also an honest one")
+            n = sum(1 for e in it if re.fullmatch(r"[0-9]+\.json", e.name))
     except OSError:
-        pass
+        return None
+    if n > cap:
+        return (f"{side}: {n} records, over its cap of {cap} records the check verifies in that log; "
+                f"a longer log is refused before any record is verified, also an honest one")
     return None
+
+
+@contextlib.contextmanager
+def each_log_verified_once():
+    """While the check runs, a log handed to nb.check_chain a second time with the same signer is not
+    verified again: the earlier result is reused. The kit checks the robot's log for its chunks, and the
+    two-party check (tp.check) checks the same log, with the same pin, for the hand-over's place in it;
+    both calls judge the same thing (every record's signatures, pin, chain and permits), so one verify
+    serves both. The customer's log is checked only by tp.check, once."""
+    real, seen = nb.check_chain, {}
+
+    def once(d, cli, pin):
+        key = (os.path.realpath(d), cli, tuple(pin))
+        if key not in seen:
+            seen[key] = real(d, cli, pin)
+        return seen[key]
+
+    nb.check_chain = once
+    try:
+        yield
+    finally:
+        nb.check_chain = real
+
+
+def unreadable(pkg, step, e):
+    """The refusal for an exception raised while a handed-over file was read or checked (a crash in a
+    reading tool, e.g. RecursionError on deeply nested JSON). It names the innermost file the reading
+    tools held when it was raised, else the part of the package being checked, and the class of the error."""
+    where, top = step, os.path.realpath(pkg)
+    for frame, _ in reversed(list(traceback.walk_tb(e.__traceback__))):
+        p = frame.f_locals.get("path")
+        if isinstance(p, str) and os.path.realpath(p).startswith(top + os.sep):
+            where = os.path.relpath(os.path.realpath(p), top)
+            break
+    return (f"{where}: could not be read: the check raised {type(e).__name__} while reading it, "
+            f"so it is refused")
 
 
 def job_of(document):
@@ -386,33 +430,45 @@ def anchor_line(pkg):
 
 
 def check(pkg):
-    """(problems, chain line). Problems are in order: pins, robot log, chunks, hand-over, anchor."""
+    """(problems, chain line). Problems are in order: pins, job.log, record caps, robot log, chunks,
+    hand-over, anchor. Any exception raised while a handed-over file is read or checked ends in a refusal
+    that names the file, never a traceback (unreadable)."""
     os.environ["TET_CLI"] = tetcli_path.tet_cli()  # twoparty.py reads it
+    step = "pins"
     try:
-        robot_pin, customer_pin = read_pin(pkg, "robot.pin"), read_pin(pkg, "customer.pin")
-        log = read(pkg, "job.log")
-        too_long = long_line(log)  # before any pattern reads a line of job.log
-        if too_long:
-            return [too_long], None
-        too_many = too_many_records(pkg, "robot-log") or too_many_records(pkg, "customer-log")
-        if too_many:  # before any record is verified
-            return [too_many], None
-        cenv = nb.chain_env(os.path.join(pkg, "robot-log"))
-        if nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:
-            return ["package: the two logs are signed for different chains"], None
-        lp, _, _, bodies = nb.check_chain(os.path.join(pkg, "robot-log"), tetcli_path.tet_cli(), robot_pin)
-        if lp:
-            return [f"robot log: {'record ' + str(s) if s is not None else 'log'}: {why}" for s, why in lp], None
-        problems, lines = chunk_problems(log, bodies)
-        if problems:
-            return problems, None
-        problems = handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv)
-        if problems:
-            return problems, None
-        chain, why = anchor_line(pkg)
-        return ([why] if why else []), chain
+        with each_log_verified_once():
+            robot_pin, customer_pin = read_pin(pkg, "robot.pin"), read_pin(pkg, "customer.pin")
+            step = "job.log"
+            log = read(pkg, "job.log")
+            too_long = long_line(log)  # before any pattern reads a line of job.log
+            if too_long:
+                return [too_long], None
+            too_many = too_many_records(pkg, "robot-log") or too_many_records(pkg, "customer-log")
+            if too_many:  # before any record is verified
+                return [too_many], None
+            step = "robot-log"
+            cenv = nb.chain_env(os.path.join(pkg, "robot-log"))
+            step = "customer-log"
+            if nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:
+                return ["package: the two logs are signed for different chains"], None
+            step = "robot-log"
+            lp, _, _, bodies = nb.check_chain(os.path.join(pkg, "robot-log"), tetcli_path.tet_cli(), robot_pin)
+            if lp:
+                return [f"robot log: {'record ' + str(s) if s is not None else 'log'}: {why}" for s, why in lp], None
+            problems, lines = chunk_problems(log, bodies)
+            if problems:
+                return problems, None
+            step = "handover"
+            problems = handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv)
+            if problems:
+                return problems, None
+            step = "anchor/anchor.json"
+            chain, why = anchor_line(pkg)
+            return ([why] if why else []), chain
     except (Fail, nb.Fail, tp.Refused) as e:
         return [str(e)], None
+    except Exception as e:  # noqa: BLE001 - fail closed on any crash in a reading tool, with a report
+        return [unreadable(pkg, step, e)], None
 
 
 SHOWS = [
@@ -445,8 +501,11 @@ DOES_NOT_SHOW = [
     "'job <id>' is written ('J-0412 begin') is not seen, so neither job rule judges it",
     "that every honest log checks VALID: wherever the word job is followed by an id, it must "
     "be the start line's id, so an honest log that names a second job, the job site, or 'jobs', is refused too",
-    f"that every honest log checks VALID, also a long one: a line of job.log over {MAX_LINE} bytes, or a side's log "
-    f"holding more than {MAX_RECORDS} records, is refused before it is read further, also when it is honest",
+    f"that every honest log checks VALID, also a long one: a line of job.log over {MAX_LINE} bytes, a robot log "
+    f"holding more than {MAX_ROBOT_RECORDS} records, or a customer log holding more than {MAX_CUSTOMER_RECORDS}, "
+    f"is refused before it is read further, also when it is honest",
+    f"how long a check takes on another machine: with both record caps full and every reading citing a permit, "
+    f"the slowest whole check measured took {WORST_CASE_S} s on the machine this was built on (README, Limits)",
     "anything about the pins' source: here they come inside the package; a real checker takes them from each side",
     "these are test keys, made fresh by kit make and thrown away",
     "that this is a format: it is a sketch",

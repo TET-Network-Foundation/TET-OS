@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -111,8 +112,10 @@ class Kit(unittest.TestCase):
                      "the job, the company and the customer are made up; there is no real customer"):
             self.assertIn(must, not_shows)
         self.assertNotIn("physically", shows)
-        self.assertIn(f"a line of job.log over {kit.MAX_LINE} bytes, or a side's log holding more than "
-                      f"{kit.MAX_RECORDS} records, is refused before it is read further, also when it is honest",
+        self.assertIn(f"a line of job.log over {kit.MAX_LINE} bytes, a robot log holding more than "
+                      f"{kit.MAX_ROBOT_RECORDS} records, or a customer log holding more than {kit.MAX_CUSTOMER_RECORDS}, "
+                      f"is refused before it is read further, also when it is honest", not_shows)
+        self.assertIn(f"the slowest whole check measured took {kit.WORST_CASE_S} s on the machine this was built on",
                       not_shows)
 
     def test_readme_says_it_is_made_up_and_one_person_held_both_keys(self):
@@ -434,23 +437,149 @@ class Kit(unittest.TestCase):
         pkg = self.make_with_log("cap-after-start", lambda log: log.replace(START, START + b"\n" + bad, 1))
         self.assertEqual(kit.check(pkg), self.too_long(2, 2 * kit.MAX_LINE))
 
+    @staticmethod
+    def records(pkg, side):
+        """The N.json files in a side's records/, as the notebook names them; N.json.sig.json is not a record."""
+        return len([x for x in os.listdir(os.path.join(pkg, side, "records")) if re.fullmatch(r"[0-9]+\.json", x)])
+
+    def over_the_cap(self, side, cap):
+        """Copies of a signed record, numbered past the side's cap, in that side's log only; every earlier check
+        passes (pins, job.log). Refused by their count before any is verified (verified, they would be refused
+        as copies, a different reason). `cap` is the side's named constant."""
+        pkg = tempfile.mkdtemp(prefix=f"records-{side}-", dir=self.t)
+        os.rmdir(pkg)
+        shutil.copytree(self.made, pkg)
+        d = os.path.join(pkg, side, "records")
+        for i in range(1000, 1000 + cap + 1 - self.records(pkg, side)):
+            shutil.copy(os.path.join(d, "1.json"), os.path.join(d, f"{i}.json"))
+        self.assertEqual(self.records(pkg, side), cap + 1)
+        self.assertEqual(kit.check(pkg), ([f"{side}: {cap + 1} records, over its cap of {cap} records the check "
+                                           "verifies in that log; a longer log is refused before any record is "
+                                           "verified, also an honest one"], None))
+
     def test_a_log_with_more_records_than_the_cap_is_refused(self):
-        """Copies of a signed record, numbered past the cap, in one side's log at a time: refused by their
-        count before any is verified (verified, they would be refused as copies, a different reason)."""
         for side in ("robot-log", "customer-log"):
             with self.subTest(side=side):
-                pkg = os.path.join(self.t, f"records-{side}")
-                shutil.copytree(self.made, pkg)
-                d = os.path.join(pkg, side, "records")
-                def records():  # N.json, as the notebook names them; N.json.sig.json is not a record
-                    return len([x for x in os.listdir(d) if re.fullmatch(r"[0-9]+\.json", x)])
-                n = records()
-                for i in range(1000, 1000 + kit.MAX_RECORDS + 1 - n):
-                    shutil.copy(os.path.join(d, "1.json"), os.path.join(d, f"{i}.json"))
-                self.assertEqual(records(), kit.MAX_RECORDS + 1)
-                self.assertEqual(kit.check(pkg), ([f"{side}: more than {kit.MAX_RECORDS} records, over the cap the "
-                                                   "check verifies in one log; a longer log is refused, also an "
-                                                   "honest one"], None))
+                self.over_the_cap(side, {"robot-log": kit.MAX_ROBOT_RECORDS,
+                                         "customer-log": kit.MAX_CUSTOMER_RECORDS}[side])
+
+    def test_a_robot_log_one_record_over_its_cap_is_refused(self):
+        self.over_the_cap("robot-log", kit.MAX_ROBOT_RECORDS)
+
+    def test_a_customer_log_one_record_over_its_cap_is_refused(self):
+        self.over_the_cap("customer-log", kit.MAX_CUSTOMER_RECORDS)
+
+    def test_the_two_caps_are_for_their_own_sides(self):
+        """The honest sample's two logs, and a cap per side that fits it: the robot's log holds more than the
+        customer's cap, so one number for both sides would refuse the sample or let the customer hold the
+        robot's number."""
+        self.assertEqual((self.records(self.pkg, "robot-log"), self.records(self.pkg, "customer-log")), (18, 1))
+        self.assertGreater(kit.MAX_ROBOT_RECORDS, 18)
+        self.assertLess(kit.MAX_CUSTOMER_RECORDS, 18)
+
+    def make_at_the_caps(self, name, robot, customer):
+        """An honest package whose robot log holds `robot` records (a job.log of robot - 1 one-second chunks,
+        and the hand-over) and whose customer log holds `customer` (readings the customer's notebook signed
+        before the hand-over, and the hand-over). Every signature is real."""
+        real_nb = kit.notebook
+
+        def nb(argv, stdin=None):
+            out = real_nb(argv, stdin)
+            if argv[0] == "init" and argv[2].endswith("customer"):
+                for i in range(customer - 1):
+                    real_nb(["record", "--dir", argv[2], "--source", "stdin-json"],
+                            json.dumps({"value": f"earlier hand-over {i}", "unit": "note"}))
+            return out
+
+        def log(_):
+            lines = [START] + [f"{i * 1000} waypoint {i}: reached".encode() for i in range(1, robot - 2)]
+            return b"\n".join(lines + [f"{(robot - 2) * 1000} job J-0412 end".encode()]) + b"\n"
+
+        kit.notebook = nb
+        try:
+            pkg = self.make_with_log(name, log)
+        finally:
+            kit.notebook = real_nb
+        return pkg
+
+    def test_each_side_at_exactly_its_cap_is_valid(self):
+        """The boundary: both logs at exactly their caps, in an otherwise honest set, check VALID."""
+        pkg = self.make_at_the_caps("at-the-caps", kit.MAX_ROBOT_RECORDS, kit.MAX_CUSTOMER_RECORDS)
+        self.assertEqual((self.records(pkg, "robot-log"), self.records(pkg, "customer-log")),
+                         (kit.MAX_ROBOT_RECORDS, kit.MAX_CUSTOMER_RECORDS))
+        problems, chain = kit.check(pkg)
+        self.assertEqual(problems, [])
+        self.assertTrue(chain.startswith("CHAIN: not anchored."))
+
+    def test_each_log_is_verified_once(self):
+        """The robot's log is read for its chunks and again by the two-party check: the notebook's chain check
+        runs once per log, two in all, so the worst case measured for the caps is the one that runs."""
+        real, calls = kit.nb.check_chain, []
+
+        def counted(d, cli, pin):
+            calls.append(os.path.basename(d))
+            return real(d, cli, pin)
+
+        kit.nb.check_chain = counted
+        try:
+            problems, _ = kit.check(self.pkg)
+        finally:
+            kit.nb.check_chain = real
+        self.assertEqual(problems, [])
+        self.assertEqual(sorted(calls), ["customer-log", "robot-log"])
+        self.assertIs(kit.nb.check_chain, real)
+
+    # ── a crash in a reading tool is a refusal with a report, never a traceback ──
+
+    def run_kit(self, pkg):
+        """kit.py check in its own process, as a reader runs it: (exit code, stdout and stderr)."""
+        r = subprocess.run([sys.executable, os.path.join(HERE, "kit.py"), "check", pkg], capture_output=True,
+                           text=True, env=kit.tetcli_path.tool_env())
+        return r.returncode, r.stdout + r.stderr
+
+    def assert_unreadable(self, where, *path, content):
+        """`path` replaced by `content`, which makes the JSON reader raise RecursionError; every earlier check
+        passes (the record count is unchanged). INVALID with the same exit code as another refusal, the
+        reason names the file and the error's class, and no traceback."""
+        with open(self.path(*path), "wb") as f:
+            f.write(content)
+        rc, out = self.run_kit(self.pkg)
+        self.assertEqual(out.splitlines()[:2], ["INVALID", f"  {where}: could not be read: the check raised "
+                                                           "RecursionError while reading it, so it is refused"])
+        self.assertNotIn("Traceback", out)
+        other = os.path.join(self.t, f"other-{where.replace('/', '-')}")
+        shutil.copytree(self.made, other)
+        with open(os.path.join(other, "job.log"), "ab") as f:
+            f.write(b"x")
+        other_rc, other_out = self.run_kit(other)
+        self.assertEqual(other_out.splitlines()[0], "INVALID")
+        self.assertEqual(rc, other_rc)
+        self.assertEqual(rc, 1)
+
+    NESTED = b"[" * 500000 + b"]" * 500000  # the reproduction: 1 MB, under the notebook's 1 MiB file cap
+
+    def test_a_robot_record_of_nested_brackets_is_refused_with_a_report(self):
+        self.assert_unreadable("robot-log/records/3.json", "robot-log", "records", "3.json", content=self.NESTED)
+
+    def test_a_customer_record_of_nested_brackets_is_refused_with_a_report(self):
+        self.assert_unreadable("customer-log/records/1.json", "customer-log", "records", "1.json",
+                               content=self.NESTED)
+
+    def test_a_crash_where_no_file_is_held_names_the_part_being_checked(self):
+        """No handed-over file found to crash a reading tool outside the two logs (the anchor file's 4096-byte
+        cap is too short to nest deep enough), so the two-party check is made to raise here: the refusal then
+        names the part of the package being checked, and the error's class."""
+        real = tp.check
+
+        def raises(*_):
+            raise MemoryError("made to raise by the test")
+
+        tp.check = raises
+        try:
+            self.assertEqual(kit.check(self.pkg), (["handover: could not be read: the check raised MemoryError "
+                                                    "while reading it, so it is refused"], None))
+        finally:
+            tp.check = real
 
     def test_an_anchor_claim_is_refused_not_trusted(self):
         """No chain proof is read in this version, so a package claiming a block must not check VALID."""
