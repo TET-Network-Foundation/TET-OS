@@ -1,7 +1,7 @@
 # The console, v0 (prototype, test keys only)
 
 One page on your own computer. It makes your key, checks a machine's record, and checks a hand-over
-folder. It does this by running the existing tools in this repository. It adds no cryptography of its own.
+folder. A second page, the receiver's page, is for a customer who was given a hand-over folder. It does this by running the existing tools in this repository. It adds no cryptography of its own.
 
 ## Start it (one command)
 
@@ -26,25 +26,54 @@ Options: `--work FOLDER` (default `~/TET-console`), `--records FOLDER` (default 
   (`signin.py login --key-file`, against the tool's own test server on 127.0.0.1, started for that
   one sign-in). It shows the key id that sign-in accepted, as two groups of 4 (`35d9 da3d`), with a
   small drawn mark. The mark is drawn from the same id. It helps your eye. It is not a check.
+- **The next day.** A second start opens on the key that is there, never on "Make my key". The page
+  signs in once with it (`signin.py login --key-file`, as above) and names the last check made here,
+  with **Open it again**. That note is `<work>/last.json`: the folder's names and the verdict, nothing
+  else. If the key file was moved, the page says where it should be and that a new key would have a
+  different id; if it is a link or other users can read it, the page says so and the sign-in tool
+  refuses it. The console changes none of these.
+- **A reload** returns to the step and the folder the tab was on (kept in the tab's own storage).
 - **Step 4, see the record.** Pick a machine's record folder. The console runs
   `tools/machine-notebook/notebook.py verify` on it, with the pin file kept next to the folder
   (`<folder>.pin`). You see VALID or INVALID, the tool's reason, and the tool's own lists of what the
   check shows and what it does not show.
-- **Step 5, hand it over.** Pick a hand-over folder: two logs (`aircraft-A`, `aircraft-B`) and
-  `registry/` with a pin for each. The console runs `prep/demos/robot-sim/encounter/encounter.py check` on
+- **Step 5, hand it over.** Pick a hand-over folder: the logs of two robots that worked one job (the
+  tool names them `aircraft-A` and `aircraft-B`) and `registry/` with a pin for each. The console runs `prep/demos/robot-sim/encounter/encounter.py check` on
   both logs. You see VALID or INVALID, the reason, and the tool's own Shows / Does not show line.
 - **Practice folders.** If the records folder is empty, step 4 offers **Make a practice record**. A
   simulated machine makes a throwaway key and writes three readings with `notebook.py`. The console
   keeps an export without the machine's key, plus its pin. Step 5 offers **Make a practice hand-over**:
-  two simulated drones meet (`encounter.py run`; no flight happened). The console copies their two
-  logs and the pins, without the drones' keys.
+  two simulated machines meet on one job (`encounter.py run`; no real job happened). The console copies their two
+  logs and the pins, without the machines' keys.
+
+## The receiver's page
+
+    TET_CLI=path/to/tet-cli python3 prep/demos/console-v0/console.py --receive path/to/the-folder
+
+For the customer who was given a hand-over folder. The page has one control, **Check this folder**. It
+runs `encounter.py check` on that folder and shows VALID or INVALID with the tool's reason. Shows / Does
+not show are one tap down. Under the result, always: the folder does not yet show who made it, because
+the keys it is checked against travel inside it.
+
+VALID covers only the signed records in the folder. Any other file in it is not checked, and VALID does
+not show that the job was done. The page says so under the result.
+
+In this mode the console makes no folder and writes no file of its own. The check tool reads each log
+from a private copy in the system's temp folder and removes it afterwards; so that copy stays small, a
+folder of more than 20000 entries or 64 MiB, or with anything in `registry/` but small plain files, is
+refused before the tool runs. The console answers only its state and that one check; every other request
+gets 404 "receive-only". The folder itself may not be a link, and every path rule below applies inside it.
+A check the tool did not finish (no closing AGREE or MISMATCH line) is reported as "the check could not
+run", never as INVALID.
 
 ## What is not connected yet
 
-- **Step 2, add a machine**, and **step 3, give a job.** Their buttons say "Not connected yet: this
-  step is being built." They send nothing, sign nothing and save nothing. Pairing by code and jobs
+- **Step 2, add a machine**, and **step 3, give a job.** Before any press they say "Practice: ... is
+  planned, not connected yet", and their buttons are labelled "(planned)". They send nothing, sign nothing and save nothing. Pairing by code and jobs
   signed by both sides are being built separately. They will be connected when they are finished.
-- **Save a backup**, Check my backup, Retire a key: planned. The button says it is not connected yet.
+- **A guided backup**, Check my backup, Retire a key: planned. The button says "planned, not connected
+  yet" before it is pressed. Today the key screen says what is true: this file is the key, and a copy you
+  keep somewhere safe is the only way back.
 - **Making the hand-over folder from your own record**: planned. Today step 5 checks a folder.
 - The short id uses the Ed25519 half of your key only. The tool also makes an ML-DSA-44 half; its id
   is not shown here yet.
@@ -71,6 +100,13 @@ copies the file can sign as you.
   not show who held the key, or when anything happened.
 - It never removes anything of yours. It makes one folder of its own, `<work>/.console-temp`, for
   practice steps; when it starts, it removes only the temp folders a stopped practice step left there.
+  The only other files it writes are `my.keyid` and `last.json` in `<work>`, and the practice folders.
+- It never starts with a records folder that is, holds or sits inside `<work>/.console-temp`, and it
+  says so in one line. A port that is taken is named in one line too.
+- It never runs two clean-ups at once: one console per folder holds `<work>/.console-temp/.lock`, and a
+  second console on the same folder does not clean up.
+- It never shows an id as your key before a sign-in with the key file worked in this start, or after
+  the file was swapped. A key file with a second name (a hard link) is named as a link.
 - It never tightens a folder you already had: if you give `--work` an existing folder, its own
   permissions stay; the key file in it is still readable only by you.
 

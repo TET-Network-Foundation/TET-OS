@@ -16,6 +16,19 @@ test's temp folder; no assertion message prints a response that could hold a phr
     words in a row, over a full run of every route (the browser check repeats this on the page);
   - a tampered record reads INVALID with the first reason notebook.py verify itself gives;
   - the buttons of the steps that are not connected change nothing in the console folder;
+  - a second start opens on the key that is there ("existing") and never makes one over it; a key file
+    that was moved, made a link or made readable by others is reported for that, and nothing changes it;
+  - the receiver's page (--receive FOLDER) reads INVALID, with the tool's own reason, for a changed
+    record, for each signature half swapped for a valid one over other bytes, and for a log of another
+    job; it answers only its state and its one check, makes no folder and writes no file;
+  - a start refuses a records folder that is, holds or sits inside <work>/.console-temp, and names a
+    port that is taken in one line; a second console on the same folder leaves the first one's practice
+    step alone; an id is shown as the key only after a sign-in with the file worked in this start; a
+    new key never writes through an old id file; an id file that is not text gets an answer; a tool
+    that stops without a verdict is reported as a tool failure, not as INVALID;
+  - a hand-over check the tool did not finish is a tool failure; a hand-over folder over 20000 entries or
+    64 MiB, or with anything in registry/ but small plain files, is refused before the tool copies it;
+    a hard-linked key file is named; a key file swapped after the sign-in is no longer shown;
   - an unreadable folder gets an answer (409 "unreadable"), not a dropped request (skipped when run
     as a user who can read a mode-000 folder, such as root); the folder list is cut after it is
     filtered, and says how many there were; a start removes the temp folders a killed practice step
@@ -46,17 +59,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 CONSOLE = os.path.join(HERE, "console.py")
 NOTEBOOK = os.path.join(ROOT, "tools", "machine-notebook", "notebook.py")
+SIGNIN = os.path.join(ROOT, "tools", "sign-in", "signin.py")
+ENCOUNTER = os.path.join(ROOT, "prep", "demos", "robot-sim", "encounter", "encounter.py")
 TET_CLI = os.path.abspath(os.environ.get("TET_CLI") or os.path.join(ROOT, "target", "release", "tet-cli"))
 
 
 class Console:
     """console.py started as a user starts it; .out collects every line it prints."""
 
-    def __init__(self, work):
+    def __init__(self, work, extra=()):
         self.work = work
         env = {k: v for k, v in os.environ.items() if k != "TET_MNEMONIC"}
         env.update(TET_CLI=TET_CLI, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
-        self.p = subprocess.Popen([sys.executable, CONSOLE, "--work", work, "--port", "0"], stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([sys.executable, CONSOLE, "--work", work, "--port", "0", *extra], stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, env=env)
         self.out, end = b"", time.time() + 60
         self.port = self.token = None
@@ -329,11 +344,12 @@ class Key(Base):
         self.c.stop()
         self.c = Console(self.work)
         st, j2, _ = self.c.post("/api/state")
-        self.assertEqual(j2["key"]["id"], j["key"]["id"])
+        self.assertEqual((j2["key"], j2["known"], j2["start"]), (None, True, "existing"))
         self.assertEqual(self.error_of(self.c.post("/api/key/new")), (409, "exists"))
         self.assertEqual(snapshot(self.work)["my.key"], first)
         st, j3, _ = self.c.post("/api/key/use")
         self.assertEqual((st, j3["key"]["id"]), (200, j["key"]["id"]))
+        self.assertEqual(self.c.post("/api/state")[1]["key"]["id"], j["key"]["id"])
 
     def test_two_requests_at_once_make_one_key(self):
         with concurrent.futures.ThreadPoolExecutor(3) as ex:
@@ -411,6 +427,345 @@ class Record(Base):
         st, bad, _ = self.c.post("/api/handover/check", {"path": [name]})
         self.assertEqual((st, bad["verdict"]), (200, "INVALID"))
         self.assertTrue(bad["problems"], "INVALID with no reason")
+
+
+class DayTwo(Base):
+    def test_a_second_start_opens_on_the_existing_key_and_never_remakes_it(self):
+        st, j, _ = self.c.post("/api/key/new")
+        self.assertEqual(st, 200)
+        key = os.path.join(self.work, "my.key")
+        first = snapshot(self.work)["my.key"]
+        st, s1, _ = self.c.post("/api/state")
+        self.assertEqual((s1["start"], s1["last"]), ("existing", None))
+        st, p, _ = self.c.post("/api/practice/record")
+        st, r, _ = self.c.post("/api/record/check", {"path": p["path"]})
+        self.assertEqual(r["verdict"], "VALID")
+        self.c.stop()
+        self.c = Console(self.work)
+        st, s2, _ = self.c.post("/api/state")
+        self.assertEqual((st, s2["start"], s2["known"], s2["key_problem"]), (200, "existing", True, None),
+                         "a second start did not open on the key that is there")
+        self.assertEqual(s2["last"], {"what": "record", "path": p["path"], "verdict": "VALID"})
+        st, u, _ = self.c.post("/api/key/use")
+        self.assertEqual((st, u["key"]["id"]), (200, j["key"]["id"]))
+        self.assertEqual(self.c.post("/api/state")[1]["key"]["id"], j["key"]["id"])
+        self.assertEqual(self.error_of(self.c.post("/api/key/new")), (409, "exists"))
+        self.assertEqual(snapshot(self.work)["my.key"], first, "the key file changed")
+        self.assertEqual(os.stat(key).st_mode & 0o7777, 0o600)
+
+    def test_a_moved_linked_or_wider_key_file_is_reported_and_left_as_it_is(self):
+        st, j, _ = self.c.post("/api/key/new")
+        self.assertEqual(st, 200)
+        key = os.path.join(self.work, "my.key")
+        kept = os.path.join(self.tmp, "kept.key")
+        os.rename(key, kept)
+        self.c.stop()
+        self.c = Console(self.work)
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((s["start"], s["key"], s["lost"]), ("lost", None, key), "a moved key file was not reported as lost")
+        os.symlink(kept, key)
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((s["start"], s["key_problem"]), ("existing", "link"))
+        st, u, _ = self.c.post("/api/key/use")
+        self.assertEqual((st, u["error"]), (409, "signin"))
+        self.assertIn("symbolic link", u["detail"])
+        self.assertTrue(os.path.islink(key))
+        os.unlink(key)
+        os.rename(kept, key)
+        os.link(key, kept)  # a second name for the key file
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((s["start"], s["key_problem"]), ("existing", "link"), "a hard-linked key file was not named")
+        os.unlink(kept)
+        os.chmod(key, 0o640)
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((s["start"], s["key_problem"]), ("existing", "mode"))
+        st, u, _ = self.c.post("/api/key/use")
+        self.assertEqual((st, u["error"]), (409, "signin"))
+        self.assertIn("wider than 0600", u["detail"])
+        self.assertEqual(os.stat(key).st_mode & 0o7777, 0o640, "the console changed the key file's mode")
+        self.assertEqual(self.error_of(self.c.post("/api/key/new")), (409, "exists"))
+
+
+def tool_lines(d):
+    """encounter.py check run directly on hand-over folder d: (exit code, its stripped output lines)."""
+    r = subprocess.run([sys.executable, ENCOUNTER, "check", "--dir", os.path.join(d, "aircraft-A"), "--pin",
+                        os.path.join(d, "registry", "A.pin"), "--registry", os.path.join(d, "registry"),
+                        "--other", os.path.join(d, "aircraft-B"), "--other-pin", os.path.join(d, "registry", "B.pin")],
+                       capture_output=True, text=True, env={**os.environ, "TET_CLI": TET_CLI})
+    return r.returncode, [ln.strip() for ln in r.stdout.splitlines()]
+
+
+class Receive(Base):
+    """The receiver's page, on copies of two practice hand-overs made by the console."""
+
+    def setUp(self):
+        super().setUp()
+        made = []
+        for _ in range(2):
+            st, j, _ = self.c.post("/api/practice/handover")
+            self.assertEqual(st, 200, (j or {}).get("detail"))
+            made.append(os.path.join(self.work, "records", j["path"][0]))
+        self.good, self.other = made
+        self.given = os.path.join(self.tmp, "given", "harbour-bay3")
+        shutil.copytree(self.good, self.given, symlinks=True)
+
+    def start(self):
+        self.c.stop()
+        self.rwork = os.path.join(self.tmp, "receiver-work")
+        self.c = Console(self.rwork, ("--receive", self.given))
+
+    def restore(self):
+        shutil.rmtree(self.given)
+        shutil.copytree(self.good, self.given, symlinks=True)
+
+    def test_the_receivers_page_reads_invalid_with_the_tools_own_reason(self):
+        self.start()
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((st, s), (200, {"mode": "receive", "folder": "harbour-bay3"}))
+        st, good, _ = self.c.post("/api/receive/check")
+        self.assertEqual((st, good["verdict"], good["problems"]), (200, "VALID", []))
+
+        def changed(d):
+            enc = os.path.join(d, "aircraft-A", "encounters")
+            target = os.path.join(enc, sorted(os.listdir(enc))[0], "seen.0.json")
+            with open(target) as f:
+                body = f.read()
+            m = re.search(r'"alt_m"\s*:\s*(-?[0-9.]+)', body)
+            with open(target, "w") as f:
+                f.write(body[:m.start(1)] + "999" + body[m.end(1):])
+
+        def swap_half(i):
+            # one half of a counter-signature is swapped for the SAME key's valid half over other bytes
+            # (its seen message), so exactly that half is wrong and only a check of that half refuses it
+            def f(d):
+                enc = os.path.join(d, "aircraft-A", "encounters")
+                e = os.path.join(enc, sorted(os.listdir(enc))[0])
+                with open(os.path.join(e, "sig.0.json")) as g:
+                    sig = json.load(g)
+                with open(os.path.join(e, "seen.0.json.sig.json")) as g:
+                    seen = json.load(g)
+                self.assertEqual(sig["signatures"][i]["keyid"], seen["signatures"][i]["keyid"])
+                self.assertNotEqual(sig["signatures"][i]["sig"], seen["signatures"][i]["sig"])
+                sig["signatures"][i] = seen["signatures"][i]
+                with open(os.path.join(e, "sig.0.json"), "w") as g:
+                    json.dump(sig, g)
+            return f
+
+        def other_job(d):
+            # B's log and pin come from another job (another practice hand-over)
+            shutil.rmtree(os.path.join(d, "aircraft-B"))
+            shutil.copytree(os.path.join(self.other, "aircraft-B"), os.path.join(d, "aircraft-B"), symlinks=True)
+            shutil.copyfile(os.path.join(self.other, "registry", "B.pin"), os.path.join(d, "registry", "B.pin"))
+
+        cases = [("changed record", changed, "differs from the message the encounter record names"),
+                 ("ed25519 half swapped", swap_half(0), "ed25519 signature verification failed"),
+                 ("ml-dsa-44 half swapped", swap_half(1), "ml-dsa-44 signature verification failed"),
+                 ("log of another job", other_job, "is not in the registry")]
+        for what, mutate, why in cases:
+            self.restore()
+            mutate(self.given)
+            rc, lines = tool_lines(self.given)
+            st, bad, _ = self.c.post("/api/receive/check")
+            self.assertEqual((st, bad["verdict"]), (200, "INVALID"), what)
+            self.assertEqual(rc, 1, what)
+            self.assertIn(bad["problems"][0], lines, f"{what}: the reason is not a line the tool wrote")
+            self.assertIn(why, bad["problems"][0], what)
+        self.restore()
+        st, again, _ = self.c.post("/api/receive/check")
+        self.assertEqual(again["verdict"], "VALID")
+
+    def test_the_receivers_page_answers_only_its_check_and_writes_nothing(self):
+        parent = os.path.dirname(self.given)
+        before = snapshot(parent)
+        self.start()
+        routes = ("/api/key/new", "/api/key/use", "/api/folders", "/api/record/check", "/api/handover/check",
+                  "/api/practice/record", "/api/practice/handover", "/api/machine/add", "/api/job/send", "/api/anything")
+        for path in routes:
+            self.assertEqual(self.error_of(self.c.post(path, {"path": ["harbour-bay3"]})), (404, "receive-only"), path)
+        self.assertEqual(self.c.post("/api/state")[0], 200)
+        self.assertEqual(self.c.post("/api/receive/check")[1]["verdict"], "VALID")
+        for p in (f"/?t={self.c.token}", f"/app.js?t={self.c.token}", f"/app.css?t={self.c.token}"):
+            self.assertEqual(self.c.request("GET", p, token=False)[0], 200, p)
+        self.assertEqual(snapshot(parent), before, "the receiver's page changed something next to the folder")
+        self.assertFalse(os.path.exists(self.rwork), "the receiver's page made a console folder")
+        self.c.stop()
+        self.assertEqual(self.c.out.count(b"\n"), 1, "the receiver's console printed more than its address line")
+
+
+def start_refused(args):
+    """console.py started with args, expected to refuse: (exit code or None if it kept running, output)."""
+    env = {k: v for k, v in os.environ.items() if k != "TET_MNEMONIC"}
+    env.update(TET_CLI=TET_CLI, PYTHONDONTWRITEBYTECODE="1")
+    p = subprocess.Popen([sys.executable, CONSOLE, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    try:
+        out, _ = p.communicate(timeout=30)
+        return p.returncode, out.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out, _ = p.communicate()
+        return None, out.decode("utf-8", "replace")
+
+
+class StartRefusals(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="console-v0-test-")
+        self.work = os.path.join(self.tmp, "work")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_a_records_folder_in_or_around_the_temp_folder_is_refused_and_kept(self):
+        temp = os.path.join(self.work, ".console-temp")
+        cases = [(os.path.join(temp, "flight-myrecord"), os.path.join(temp, "flight-myrecord", "chain.txt")),
+                 (temp, os.path.join(temp, "device-abcdefgh", "chain.txt")),
+                 (self.work, os.path.join(temp, "device-12345678", "chain.txt")),
+                 (os.path.join(self.work, ".Console-Temp", "flight-myrecor2"), os.path.join(temp, "flight-myrecor2", "chain.txt"))]
+        for records, keep in cases:
+            os.makedirs(os.path.dirname(keep), exist_ok=True)
+            with open(keep, "w") as f:
+                f.write("the user's record\n")
+            rc, out = start_refused(["--work", self.work, "--records", records, "--port", "0"])
+            self.assertIsNotNone(rc, f"{records}: the console started")
+            self.assertNotEqual(rc, 0, records)
+            self.assertIn("--records may not be", out, records)
+            self.assertTrue(os.path.exists(keep), f"{records}: a start removed the user's record")
+
+    def test_a_port_that_is_taken_is_named_in_one_line(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen(1)
+        try:
+            rc, out = start_refused(["--work", self.work, "--port", str(s.getsockname()[1])])
+        finally:
+            s.close()
+        self.assertIsNotNone(rc, "the console started on a port that was taken")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("Traceback", out)
+        self.assertEqual((out.count("\n"), "is taken" in out), (1, True), "not one line naming the port")
+
+
+class KeyFiles(Base):
+    def test_a_swapped_key_file_is_not_shown_as_your_key(self):
+        st, j, _ = self.c.post("/api/key/new")
+        self.assertEqual(st, 200)
+        other = os.path.join(self.tmp, "other.key")
+        r = subprocess.run([sys.executable, SIGNIN, "--tet-cli", TET_CLI, "key", "new", "--file", other], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        self.assertNotEqual(r.stdout.strip(), j["key"]["id"])
+        os.replace(other, os.path.join(self.work, "my.key"))
+        self.c.stop()
+        self.c = Console(self.work)
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((s["key"], s["known"]), (None, True), "an id nobody signed in with was shown as the key")
+        st, u, _ = self.c.post("/api/key/use")
+        self.assertEqual((st, u["error"]), (409, "signin"))
+        self.assertIn("not the key this console made", u["detail"])
+        self.assertIsNone(self.c.post("/api/state")[1]["key"])
+
+    def test_a_key_file_swapped_after_the_sign_in_is_no_longer_shown(self):
+        st, j, _ = self.c.post("/api/key/new")
+        self.assertEqual(st, 200)
+        self.assertEqual(self.c.post("/api/state")[1]["key"]["id"], j["key"]["id"])
+        other = os.path.join(self.tmp, "other.key")
+        r = subprocess.run([sys.executable, SIGNIN, "--tet-cli", TET_CLI, "key", "new", "--file", other], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        os.replace(other, os.path.join(self.work, "my.key"))
+        self.assertIsNone(self.c.post("/api/state")[1]["key"], "the id of a key file that was swapped out is still shown")
+
+    def test_a_new_key_never_writes_through_an_old_id_file(self):
+        idp = os.path.join(self.work, "my.keyid")
+        decoy = os.path.join(self.tmp, "decoy.txt")
+        with open(decoy, "w") as f:
+            f.write("tet-ed25519:" + "0" * 64 + "\n")
+        os.link(decoy, idp)
+        with open(decoy, "rb") as f:
+            before = f.read()
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual(s["start"], "lost")
+        st, j, _ = self.c.post("/api/key/new")
+        self.assertEqual(st, 200, (j or {}).get("detail"))
+        with open(decoy, "rb") as f:
+            self.assertEqual(f.read(), before, "a new key wrote through a linked id file")
+        with open(idp) as f:
+            self.assertEqual(f.read().strip(), j["key"]["id"])
+
+    def test_an_id_file_that_is_not_text_gets_an_answer(self):
+        with open(os.path.join(self.work, "my.keyid"), "wb") as f:
+            f.write(b"\xff\xfe")
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((st, (s or {}).get("known"), (s or {}).get("start")), (200, False, "new"))
+
+
+class ToolAnswers(Base):
+    def test_a_tool_that_stops_without_a_verdict_is_not_read_as_invalid(self):
+        st, j, _ = self.c.post("/api/practice/record")
+        self.assertEqual(st, 200)
+        recs = os.path.join(self.work, "records", j["path"][0], "records")
+        os.chmod(recs, 0)
+        try:
+            if os.access(recs, os.R_OK):
+                self.skipTest("this user can read a mode-000 folder")
+            self.assertEqual(self.error_of(self.c.post("/api/record/check", {"path": j["path"]})), (409, "tool"))
+        finally:
+            os.chmod(recs, 0o700)
+
+    def test_a_second_console_on_the_same_folder_does_not_clean_up_while_the_first_runs(self):
+        # the first console's practice step makes .console-temp and takes its lock for the console's life
+        st, j, _ = self.c.post("/api/practice/record")
+        self.assertEqual(st, 200, (j or {}).get("detail"))
+        running = os.path.join(self.work, ".console-temp", "flight-abcd1234")
+        os.makedirs(running)  # stands for a practice step of the first console that is still running
+        second = Console(self.work)
+        second.stop()
+        self.assertTrue(os.path.isdir(running), "a second console removed the first one's practice folder")
+        self.c.stop()
+        third = Console(self.work)  # once the first has stopped, a start cleans up as before
+        third.stop()
+        self.assertFalse(os.path.exists(running), "a start after the first stopped did not clean up")
+
+    def test_a_hand_over_check_that_does_not_finish_is_a_tool_failure(self):
+        # a correctly signed record in B's log names an encounter file the tool cannot read through:
+        # encounter.py check stops with a traceback after it printed A's line
+        run = os.path.join(self.tmp, "run")
+        env = {**os.environ, "TET_CLI": TET_CLI}
+        subprocess.run([sys.executable, ENCOUNTER, "run", "--work", run], check=True, capture_output=True, env=env)
+        ids = []
+        for n in ("A", "B"):
+            with open(os.path.join(run, f"aircraft-{n}", "device.keyid")) as f:
+                ids.append(f.read().strip())
+        enc = json.dumps({"kind": "tet_demo_encounter_v1", "parties": sorted(ids)}, sort_keys=True, separators=(",", ":")).encode()
+        h = hashlib.sha256(enc).hexdigest()
+        b = os.path.join(run, "aircraft-B")
+        r = subprocess.run([sys.executable, NOTEBOOK, "--tet-cli", TET_CLI, "record", "--dir", b, "--source", "stdin-json"],
+                           input=json.dumps({"value": f"encounter {h} peer={ids[0]}", "unit": "encounter"}), capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        e = os.path.join(b, "encounters", h)
+        os.makedirs(e)
+        for name, body in (("encounter.json", enc), ("seen.0.json", b"{}"), ("seen.1.json", b"{}")):
+            with open(os.path.join(e, name), "wb") as f:
+                f.write(body)
+        given = os.path.join(self.tmp, "given", "unfinished")
+        for n in ("aircraft-A", "aircraft-B", "registry"):
+            shutil.copytree(os.path.join(run, n), os.path.join(given, n), ignore=shutil.ignore_patterns("device.key"))
+        rc, lines = tool_lines(given)
+        self.assertEqual(rc, 1)
+        self.assertFalse(any(ln.startswith(("AGREE", "MISMATCH")) for ln in lines), "the tool finished; the case does not test a stop")
+        self.c.stop()
+        self.c = Console(os.path.join(self.tmp, "rwork"), ("--receive", given))
+        self.assertEqual(self.error_of(self.c.post("/api/receive/check")), (409, "tool"))
+
+    def test_a_hand_over_folder_too_big_or_with_odd_registry_entries_is_refused_before_the_tool(self):
+        st, j, _ = self.c.post("/api/practice/handover")
+        self.assertEqual(st, 200)
+        d = os.path.join(self.work, "records", j["path"][0])
+        pad = os.path.join(d, "aircraft-A", "pad.bin")
+        with open(pad, "wb") as f:
+            f.truncate(100 * 2**20)  # sparse: 100 MiB that the tool's copy would write out
+        self.assertEqual(self.error_of(self.c.post("/api/handover/check", {"path": j["path"]})), (409, "too-big"))
+        os.unlink(pad)
+        os.mkfifo(os.path.join(d, "registry", "zz.pin"))
+        self.assertEqual(self.error_of(self.c.post("/api/handover/check", {"path": j["path"]})), (409, "not-handover"))
+
 
 
 class NotConnected(Base):

@@ -25,15 +25,19 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_DIR);
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "console-v0-browser-"));
 const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1" };
 delete env.TET_MNEMONIC;
-const srv = spawn("python3", [path.join(here, "console.py"), "--work", work, "--port", "0"], { env, stdio: ["ignore", "pipe", "pipe"] });
 const printed = [];
-const url = await new Promise((ok, no) => {
-  const rl = readline.createInterface({ input: srv.stdout });
-  rl.on("line", l => { printed.push(l); const m = l.match(/^open (http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/); if (m) ok(m[1]); });
-  srv.on("exit", () => no(new Error("console exited")));
-  setTimeout(() => no(new Error("console did not start")), 60000);
-});
-srv.stderr.on("data", d => printed.push(String(d)));
+async function start(extra = []) {
+  const p = spawn("python3", [path.join(here, "console.py"), "--work", work, "--port", "0", ...extra], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const u = await new Promise((ok, no) => {
+    const rl = readline.createInterface({ input: p.stdout });
+    rl.on("line", l => { printed.push(l); const m = l.match(/^open (http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/); if (m) ok(m[1]); });
+    p.on("exit", () => no(new Error("console exited")));
+    setTimeout(() => no(new Error("console did not start")), 60000);
+  });
+  p.stderr.on("data", d => printed.push(String(d)));
+  return [p, u];
+}
+let [srv, url] = await start();
 
 let failures = 0;
 const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failures++; };
@@ -81,6 +85,7 @@ for (const { v, theme: th, lang } of runs) {
   await page.goto(url);
   await page.waitForSelector("#card h1");
   if (lang === "ja") { await page.click("#lang"); await page.waitForFunction(() => document.documentElement.lang === "ja"); }
+  if (!first) await page.waitForSelector("[data-keyid]", { timeout: 120000 });  // a key that is there is signed in with once
   if (first) {
     await page.click('[data-a="makekey"]');
     await page.waitForSelector("[data-keyid]", { timeout: 120000 });
@@ -97,7 +102,8 @@ for (const { v, theme: th, lang } of runs) {
     if (i === 0) check(await page.isVisible('[data-a="next"]'), `${v.name} ${theme} 1-key: a way forward once the key exists`);
     if (i === 3 || i === 4) check(await page.isVisible(".warn"), `${v.name} ${theme} ${screens[i]}: a practice result says it is practice`);
     if (i === 1 || i === 2) {
-      check(await page.isVisible(".notyet"), `${v.name} ${theme} ${screens[i]}: "not connected yet" shown before any press`);
+      const pre = await page.isVisible(".notyet") ? await page.textContent(".notyet") : "";
+      check(/planned, not connected yet|予定で、まだつながっていません/.test(pre), `${v.name} ${theme} ${screens[i]}: "planned, not connected yet" shown before any press`);
       await page.click('[data-a^="off:"]');
       await page.waitForSelector(".notyet");
     }
@@ -109,7 +115,8 @@ for (const { v, theme: th, lang } of runs) {
     // change one value in a checked record, check again: the page must read INVALID with the tool's reason
     await show(page, 3);
     const rec = path.join(work, "records", "practice-machine", "records", "2.json");
-    fs.writeFileSync(rec, fs.readFileSync(rec, "utf8").replace("22", "23"));
+    const original = fs.readFileSync(rec);  // put back byte for byte afterwards (a text replace can hit another "23")
+    fs.writeFileSync(rec, original.toString("utf8").replace("22", "23"));
     await page.click('[data-a="check"]');
     await page.waitForSelector(".fail .verdict", { timeout: 180000 });
     const txt = await page.textContent(".fail");
@@ -117,13 +124,65 @@ for (const { v, theme: th, lang } of runs) {
     await page.screenshot({ path: path.join(out, `${v.name}-${theme}-4-record-invalid.png`), fullPage: true });
     bodies.push(await page.content());
     await page.click('[data-a="again"]');
-    fs.writeFileSync(rec, fs.readFileSync(rec, "utf8").replace("23", "22"));
+    fs.writeFileSync(rec, original);
     first = false;
   }
   await ctx.close();
 }
-await browser.close();
 srv.kill("SIGTERM");
+
+// A second start on the same folder: it opens on the key that is there, never on "Make my key", with the
+// last check; a reload of the tab returns to the step and folder it was on.
+[srv, url] = await start();
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage();
+  page.on("response", async r => { try { bodies.push(await r.text()); } catch { /* unreadable body */ } });
+  await page.goto(url);
+  await page.waitForSelector("[data-keyid]", { timeout: 120000 });
+  check(await page.$('[data-a="makekey"]') === null, "second start: no Make my key button");
+  check((await page.textContent("#card h1")) === "Your key", "second start: the screen is Your key");
+  check(await page.isVisible("[data-last]"), "second start: the last check is named");
+  await page.screenshot({ path: path.join(out, "phone-light-day2-key.png"), fullPage: true });
+  await measure(page, "phone light day2");
+  await page.click('[data-a="openlast"]');
+  await page.waitForSelector('[data-a="check"]');
+  const chosen = await page.textContent('.pick [aria-pressed="true"] .mono'), title = await page.textContent("#card h1");
+  check(title !== "Your key", "Open it again goes to the step of the last check");
+  await page.reload();
+  await page.waitForSelector('.pick [aria-pressed="true"]', { timeout: 60000 });
+  check((await page.textContent("#card h1")) === title && (await page.textContent('.pick [aria-pressed="true"] .mono')) === chosen,
+        "a reload returns to the same step and folder");
+  bodies.push(await page.content());
+  await ctx.close();
+}
+srv.kill("SIGTERM");
+
+// The receiver's page: one folder, one control that runs the check, nothing that writes.
+[srv, url] = await start(["--receive", path.join(work, "records", "practice-handover")]);
+for (const { v, theme: th, lang } of runs) {
+  const theme = lang === "en" ? th : `${th}-ja`;
+  const ctx = await browser.newContext({ viewport: { width: v.w, height: v.h }, colorScheme: th });
+  const page = await ctx.newPage();
+  page.on("response", async r => { try { bodies.push(await r.text()); } catch { /* unreadable body */ } });
+  await page.goto(url);
+  await page.waitForSelector('[data-a="rcheck"]');
+  if (lang === "ja") { await page.click("#lang"); await page.waitForFunction(() => document.documentElement.lang === "ja"); }
+  check(await page.isVisible("[data-who]"), `${v.name} ${theme} receive: says it does not yet show who made the folder`);
+  check(await page.isVisible("[data-scope]"), `${v.name} ${theme} receive: says VALID covers only the signed records, not that the job was done`);
+  const controls = await page.$$eval("button, input, select, a", els => els.filter(e => e.getBoundingClientRect().width > 0).map(e => e.dataset.a || e.id));
+  check(JSON.stringify(controls.sort()) === JSON.stringify(["lang", "rcheck", "theme"]), `${v.name} ${theme} receive: only Check, language and light/dark (${controls})`);
+  await page.click('[data-a="rcheck"]');
+  await page.waitForSelector(".okbox, .fail", { timeout: 180000 });
+  check(await page.$(".okbox .verdict") !== null, `${v.name} ${theme} receive: VALID shown`);
+  check(!(await page.isVisible(".lists ul")), `${v.name} ${theme} receive: Shows / Does not show one tap down`);
+  await page.screenshot({ path: path.join(out, `${v.name}-${theme}-receive.png`), fullPage: true });
+  bodies.push(await page.content());
+  await measure(page, `${v.name} ${theme} receive`);
+  await ctx.close();
+}
+srv.kill("SIGTERM");
+await browser.close();
 
 const words = fs.readFileSync(path.join(work, "my.key"), "utf8").trim().split(/\s+/);
 const flat = s => s.replace(/\s+/g, " ");

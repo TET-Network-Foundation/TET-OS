@@ -15,6 +15,14 @@ cryptography of its own and never reads the key file):
   2. Add a machine, 3. Give a job: not connected yet. Their buttons change nothing.
   4. See the record: `tools/machine-notebook/notebook.py verify --dir <folder> --pin <folder>.pin`.
   5. Hand it over: `prep/demos/robot-sim/encounter/encounter.py check` over a folder with two logs.
+  A second start opens on the key that is there: the page signs in once with it (`signin.py login`) and
+  shows the last check made here (<work>/last.json: which folder, the verdict). It never makes a key
+  over it.
+
+  The receiver's page: `console.py --receive FOLDER` starts the console for someone who was handed a
+  hand-over folder. It has one control, "Check this folder", which runs `encounter.py check` on it. In
+  this mode the console makes no folder and writes no file, and every route but the state and the one
+  check answers 404 "receive-only".
   The "practice" buttons make a folder with the same tools (`notebook.py init/record/export`,
   `encounter.py run`), with throwaway keys made for that folder.
 
@@ -34,6 +42,8 @@ existing --work folder keeps its own mode; the key file in it is 0600.
 """
 
 import argparse
+import errno
+import fcntl
 import hashlib
 import hmac
 import json
@@ -48,6 +58,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,9 +75,15 @@ KEYID_NAME = "my.keyid"
 MAX_BODY = 4096
 MAX_DEPTH = 8
 MAX_LIST = 200
+MAX_ENTRIES = 20000  # a hand-over folder, counted before the check tool copies it
+MAX_BYTES = 64 * 2**20
+FINISHED = re.compile(r"^(AGREE|MISMATCH)  ", re.M)
 TOOL_S = 300
 NAME = re.compile(r"[^/\\\x00]{1,128}")
+ENC_HEADER = re.compile(r"record [0-9]+: encounter [0-9a-f?]+( checked)?")
 KEYID = re.compile(r"tet-ed25519:([0-9a-f]{64})")
+LAST_NAME = "last.json"
+LOCK_NOW = fcntl.LOCK_EX | fcntl.LOCK_NB  # one console per folder holds .console-temp/.lock
 TEMP_DIR = ".console-temp"  # the console's own folder for practice steps; nothing else is ever removed
 PRACTICE_TMP = re.compile(r"(device|flight)-[a-z0-9_]{8}")
 # A practice chain for the practice folders only (the notebook signs for a chain id; this one is made up).
@@ -78,6 +95,10 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 NOTICE = (b"<!doctype html><meta charset=utf-8><title>TET console</title>"
           b"<p>Open the address the console printed when it started (it ends in ?t=...).</p>")
+
+
+class StartRefused(Exception):
+    """A start that would put the user's files at risk; the console prints this one line and stops."""
 
 
 class Refused(Exception):
@@ -95,19 +116,40 @@ def tool_env(extra=None):
 
 
 class Console:
-    def __init__(self, work, records, tet_cli):
-        self.work = os.path.abspath(work)
-        self.records = os.path.abspath(records)
+    def __init__(self, work, records, tet_cli, receive=None):
         self.tet_cli = os.path.abspath(tet_cli)
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
+        self.receive = None
+        if receive is not None:
+            # The receiver's page: one folder, checked, nothing made or written. records is the folder's
+            # parent and the folder is named by its own name, so resolve() applies every path rule to it.
+            folder = os.path.abspath(receive)
+            self.records, self.receive, self.work = os.path.dirname(folder), [os.path.basename(folder)], None
+            return
+        self.work = os.path.abspath(work)
+        self.records = os.path.abspath(records)
+        self.temp = os.path.join(self.work, TEMP_DIR)
+        # The records folder may not be, sit inside or hold the console's own temp folder: the start-up
+        # clean-up below removes folders there, and a user's records must never be among them.
+        # compared folded (case and Unicode form), as a volume that ignores case would see them
+        fold = lambda q: unicodedata.normalize("NFD", os.path.realpath(q)).casefold()
+        rt, tt = fold(self.records), fold(self.temp)
+        if os.path.commonpath([rt, tt]) in (rt, tt):
+            raise StartRefused(f"--records may not be, hold or sit inside {self.temp}")
         os.makedirs(self.work, mode=0o700, exist_ok=True)
         os.makedirs(self.records, mode=0o700, exist_ok=True)
         # A practice step that was killed half-way can leave its temp folder (and its throwaway key)
         # in <work>/.console-temp, which only the console makes. Only folders there that are named as
         # mkdtemp names them are removed; nothing else in <work> or the records folder is touched.
-        self.temp = os.path.join(self.work, TEMP_DIR)
+        # One console per folder holds <work>/.console-temp/.lock for its whole life. A second console on
+        # the same folder does not get it and so does not clean up: the folders there may be the first
+        # one's practice steps, still running.
+        self.held = None
+        self.checked = None  # the key id a sign-in accepted in this start
         if os.path.isdir(self.temp) and not os.path.islink(self.temp):
+            self.take_lock()
+        if self.held is not None:
             for n in os.listdir(self.temp):
                 q = os.path.join(self.temp, n)
                 if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):
@@ -117,13 +159,28 @@ class Console:
         if os.path.islink(self.temp):
             raise Refused(409, "tool", f"{TEMP_DIR} in the console folder is a link; remove it")
         os.makedirs(self.temp, mode=0o700, exist_ok=True)
+        if self.held is None:  # the first practice step of a start that found no temp folder takes the lock
+            self.take_lock()
         return tempfile.mkdtemp(prefix=prefix, dir=self.temp)
+
+    def take_lock(self):
+        """Hold <work>/.console-temp/.lock until this console stops, if no other console holds it."""
+        try:
+            fd = os.open(os.path.join(self.temp, ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            return
+        try:
+            fcntl.flock(fd, LOCK_NOW)
+        except OSError:
+            os.close(fd)
+            return
+        self.held = fd
 
     # ── running the tools ──────────────────────────────────────────────────────────────────
 
     def run(self, argv, extra_env=None, stdin=None):
         r = subprocess.run([sys.executable] + argv, input=stdin, capture_output=True, text=True,
-                           env=tool_env(extra_env), timeout=TOOL_S, cwd=self.work)
+                           env=tool_env(extra_env), timeout=TOOL_S, cwd=self.work or self.records)
         return r.returncode, r.stdout, r.stderr
 
     @property
@@ -133,9 +190,16 @@ class Console:
     def known_keyid(self):
         p = os.path.join(self.work, KEYID_NAME)
         try:
-            with open(p) as f:
-                m = KEYID.fullmatch(f.read().strip())
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
+            return None
+        try:
+            raw = os.read(fd, 256) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+        finally:
+            os.close(fd)
+        try:
+            m = KEYID.fullmatch(raw.decode("ascii").strip())
+        except UnicodeDecodeError:
             return None
         return m.group(0) if m else None
 
@@ -181,10 +245,80 @@ class Console:
 
     # ── screen 1 ───────────────────────────────────────────────────────────────────────────
 
+    def key_identity(self):
+        """Which file the key path names now (device, inode, size, change time): a key file swapped
+        after a sign-in is not the one that signed in."""
+        try:
+            st = os.lstat(self.key_path)
+        except OSError:
+            return None
+        return (st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns)
+
+    def key_problem(self):
+        """What is wrong with the key file as it stands, before anything reads it: None, "missing",
+        "link", "not-file" or "mode" (any bit beyond 0600). The sign-in tool checks the same again."""
+        try:
+            st = os.lstat(self.key_path)
+        except FileNotFoundError:
+            return "missing"
+        if stat.S_ISLNK(st.st_mode):
+            return "link"
+        if not stat.S_ISREG(st.st_mode):
+            return "not-file"
+        if st.st_nlink != 1:
+            return "link"  # a second name for the same file (a hard link) is a copy nobody sees
+        return "mode" if st.st_mode & 0o7177 else None
+
+    def last(self):
+        """The last check made with this console (<work>/last.json), or None. Read, never trusted beyond
+        its shape: it only says where the page opens."""
+        try:
+            fd = os.open(os.path.join(self.work, LAST_NAME), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            return None
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            raw = os.read(fd, 4097)
+        finally:
+            os.close(fd)
+        try:
+            j = json.loads(raw.decode("utf-8")) if len(raw) <= 4096 else None
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if not (isinstance(j, dict) and j.get("what") in ("record", "handover") and j.get("verdict") in ("VALID", "INVALID")
+                and isinstance(j.get("path"), list) and 0 < len(j["path"]) <= MAX_DEPTH and all(isinstance(n, str) and NAME.fullmatch(n) for n in j["path"])):
+            return None
+        return {"what": j["what"], "path": j["path"], "verdict": j["verdict"]}
+
+    def save_last(self, what, names, verdict):
+        """Note the check just made, for the next start. A failure to write it costs only that note."""
+        tmp = os.path.join(self.work, f".{LAST_NAME}.{secrets.token_hex(4)}")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"what": what, "path": names, "verdict": verdict}, f)
+            os.replace(tmp, os.path.join(self.work, LAST_NAME))
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
     def state(self):
+        if self.receive is not None:
+            return {"mode": "receive", "folder": self.receive[-1]}
         k = self.known_keyid()
         has_file = os.path.lexists(self.key_path)
-        return {"key": self.key_view(k) if (k and has_file) else None, "key_file_present": has_file,
+        problem = self.key_problem()
+        # start: "new" only when there is no key file and no id of one; "existing" when a key is there;
+        # "lost" when this console made a key whose file is no longer in its place.
+        start = "existing" if has_file else ("lost" if k else "new")
+        # the id is shown as this user's key only after a sign-in with the file worked in this start
+        checked = k is not None and has_file and (k, self.key_identity()) == self.checked
+        return {"mode": "console", "key": self.key_view(k) if checked else None, "known": k is not None, "key_file_present": has_file,
+                "key_problem": None if problem == "missing" else problem, "start": start,
+                "lost": (self.key_path if start == "lost" else None), "last": self.last() if has_file else None,
                 "records": self.records, "connected": {"machine": False, "job": False}}
 
     def key_new(self):
@@ -199,9 +333,15 @@ class Console:
             accepted = self.sign_in()
             if accepted != made:
                 raise Refused(409, "signin", "the sign-in accepted a different key id than key new printed")
-            fd = os.open(os.path.join(self.work, KEYID_NAME), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            # an old id (of a key file that is gone) is unlinked, never written through: it may be a link
+            idp = os.path.join(self.work, KEYID_NAME)
+            if os.path.lexists(idp):
+                os.unlink(idp)
+            excl = os.O_EXCL
+            fd = os.open(idp, os.O_WRONLY | os.O_CREAT | excl | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w") as f:
                 f.write(made + "\n")
+            self.checked = (made, self.key_identity())
             return {"key": self.key_view(made), "signed_in": True}
 
     def key_use(self):
@@ -216,6 +356,7 @@ class Console:
                 fd = os.open(os.path.join(self.work, KEYID_NAME), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                 with os.fdopen(fd, "w") as f:
                     f.write(accepted + "\n")
+            self.checked = (accepted, self.key_identity())
             return {"key": self.key_view(accepted), "signed_in": True}
 
     # ── folders ────────────────────────────────────────────────────────────────────────────
@@ -265,9 +406,13 @@ class Console:
         if not os.path.isfile(pin) or os.path.islink(pin):
             raise Refused(409, "no-pin", os.path.basename(pin))
         rc, out, err = self.run([NOTEBOOK, "--tet-cli", self.tet_cli, "verify", "--dir", d, "--pin", pin])
-        if rc not in (0, 1):
+        if rc not in (0, 1) or not out.startswith(("VALID\n", "INVALID\n")):
             raise Refused(409, "tool", (err.strip().splitlines() or ["no answer"])[-1][:300])
-        return parse_verify(rc, out)
+        res = parse_verify(rc, out)
+        if res["verdict"] == "INVALID" and not res["problems"]:
+            raise Refused(409, "tool", (err.strip().splitlines() or ["no answer"])[-1][:300])
+        self.save_last("record", names, res["verdict"])
+        return res
 
     # ── screen 5 ───────────────────────────────────────────────────────────────────────────
 
@@ -283,11 +428,16 @@ class Console:
         pins = [os.path.join(reg, n[len("aircraft-"):] + ".pin") for n in logs]
         if not all(os.path.isfile(p) and not os.path.islink(p) for p in pins):
             raise Refused(409, "not-handover", "registry/ has no pin for each log")
+        self.bounded(d, reg)
         rc, out, err = self.run([ENCOUNTER, "check", "--dir", os.path.join(d, logs[0]), "--pin", pins[0], "--registry", reg,
                                  "--other", os.path.join(d, logs[1]), "--other-pin", pins[1]], {"TET_CLI": self.tet_cli})
-        if rc not in (0, 1):
+        # the tool's answer counts only when it finished: its last verdict line (AGREE or MISMATCH) is there
+        if rc not in (0, 1) or not out.startswith(("VALID  ", "INVALID  ")) or not FINISHED.search(out):
             raise Refused(409, "tool", (err.strip().splitlines() or ["no answer"])[-1][:300])
-        return parse_encounter(rc, out)
+        res = parse_encounter(rc, out)
+        if self.receive is None:
+            self.save_last("handover", names, res["verdict"])
+        return res
 
     # ── practice folders (the same tools, throwaway keys) ─────────────────────────────────
 
@@ -330,6 +480,27 @@ class Console:
                 shutil.rmtree(tmp, ignore_errors=True)
             return {"path": [name]}
 
+    def bounded(self, d, reg):
+        """Refuse a hand-over folder before the tool copies it (encounter.py check reads each log from a
+        private copy in the system's temp folder): at most MAX_ENTRIES entries and MAX_BYTES bytes in all,
+        counted without following any link, and registry/ holding only small plain files."""
+        entries, total, stack = 0, 0, [d]
+        while stack:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    entries += 1
+                    st = e.stat(follow_symlinks=False)
+                    total += st.st_size
+                    if entries > MAX_ENTRIES or total > MAX_BYTES:
+                        raise Refused(409, "too-big", f"more than {MAX_ENTRIES} entries or {MAX_BYTES // 2**20} MiB")
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(e.path)
+        with os.scandir(reg) as it:
+            for e in it:
+                st = e.stat(follow_symlinks=False)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
+                    raise Refused(409, "not-handover", "registry/ may hold only small plain files")
+
     def free_name(self, base):
         for i in range(1, 1000):
             n = base if i == 1 else f"{base}-{i}"
@@ -369,8 +540,10 @@ def parse_encounter(rc, out):
         else:
             rest.append(ln)
     verdict = "VALID" if rc == 0 and any(ln.startswith("AGREE") for ln in rest) else "INVALID"
+    # a reason is an indented line that is not a record's own header ("record 2: encounter <hash>", which
+    # the tool prints above that record's reasons) and not an agreeing row
     problems = [] if verdict == "VALID" else [
-        ln.strip() for ln in rest if ln.startswith("  ") and not ln.strip().endswith(" checked") and ": agree: " not in ln]
+        ln.strip() for ln in rest if ln.startswith("  ") and not ENC_HEADER.fullmatch(ln.strip()) and ": agree: " not in ln]
     if verdict == "INVALID" and not problems:
         problems = [ln.strip() for ln in rest if ln.startswith(("INVALID", "MISMATCH"))][:1]
     return {"verdict": verdict, "problems": problems, "shows": shows, "does_not_show": not_shows,
@@ -441,6 +614,13 @@ def make_handler(console):
                 return self.send_json(400, {"error": "body"})
             if not isinstance(body, dict):
                 return self.send_json(400, {"error": "body"})
+            if console.receive is not None:
+                # the receiver's page: the state and the one check, nothing that makes or writes anything
+                fn = {"/api/state": lambda: console.state(),
+                      "/api/receive/check": lambda: console.check_handover(console.receive)}.get(self.path)
+                if fn is None:
+                    return self.send_json(404, {"error": "receive-only"})
+                return self.answer(fn)
             routes = {
                 "/api/state": lambda: console.state(),
                 "/api/key/new": lambda: console.key_new(),
@@ -456,6 +636,9 @@ def make_handler(console):
             fn = routes.get(self.path)
             if fn is None:
                 return self.send_json(404, {"error": "not found"})
+            return self.answer(fn)
+
+        def answer(self, fn):
             try:
                 return self.send_json(200, fn())
             except Refused as e:
@@ -479,11 +662,23 @@ def main():
     ap.add_argument("--records", help="the folder the record picker shows (default <work>/records)")
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--tet-cli", default=default_tet_cli())
+    ap.add_argument("--receive", metavar="FOLDER",
+                    help="only check FOLDER, a hand-over folder you were given; makes and writes nothing")
     a = ap.parse_args()
     if not os.path.isfile(a.tet_cli):
         sys.exit("tet-cli not found: set TET_CLI or give --tet-cli")
-    console = Console(a.work, a.records or os.path.join(a.work, "records"), a.tet_cli)
-    local_server.serve(make_handler(console), a.port, "?t=" + console.token)
+    if a.receive is not None and (os.path.islink(a.receive.rstrip("/") or "/") or not os.path.isdir(a.receive)):
+        sys.exit("--receive: give a folder (not a link)")
+    try:
+        console = Console(a.work, a.records or os.path.join(a.work, "records"), a.tet_cli, a.receive)
+    except StartRefused as e:
+        sys.exit(str(e))
+    try:
+        local_server.serve(make_handler(console), a.port, "?t=" + console.token)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            raise
+        sys.exit(f"port {a.port} is taken; give another with --port (0 picks a free one)")
 
 
 if __name__ == "__main__":
