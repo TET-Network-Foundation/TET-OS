@@ -65,8 +65,10 @@ NOT_SERVERS = {
     "robot-sim/controls.sh": ("copies the shared rule into its scratch copy; serves nothing", False),
     "agent-console/controls.sh": ("copies the shared rule into its scratch copy; serves nothing", False),
     "sign-in-with-tet/controls.sh": ("copies the shared rule into its scratch copy; serves nothing", False),
+    "console-v0/controls.sh": ("copies the shared rule into its scratch copy; serves nothing", False),
     "robot-sim/test_robotsim.py": ("test harness: starts robotsim's own handler on 127.0.0.1", True),
     "agent-console/test_console.py": ("test harness: starts console's own handler on 127.0.0.1", True),
+    "console-v0/test_console_v0.py": ("test harness: starts console-v0's console.py and tries this computer's network address", True),
     "guards/test_demo_servers.py": ("this guard; it names the markers it looks for", True),
     "guards/controls_servers.sh": ("this guard's controls; it writes a server without the rule", True),
 }

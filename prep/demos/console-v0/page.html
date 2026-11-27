@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="console-token" content="__TOKEN__">
+<title>TET console</title>
+<link rel="stylesheet" href="/app.css?t=__TOKEN__">
+</head>
+<body>
+<header class="top">
+  <span class="brand">TET</span>
+  <button class="chip" id="keychip" hidden aria-label="Your key"><span id="chipmark"></span><span id="chipid"></span></button>
+  <button class="tbtn" id="lang" aria-label="Language">日本語</button>
+  <button class="tbtn" id="theme" aria-label="Light or dark">◐</button>
+</header>
+<main class="wrap">
+  <nav aria-label="Steps">
+    <ol class="steps" id="bar"></ol>
+    <ol class="steps-long" id="side"></ol>
+  </nav>
+  <section class="card" id="card" aria-live="polite"></section>
+</main>
+<p class="foot" data-t="foot"></p>
+<script src="/app.js?t=__TOKEN__"></script>
+</body>
+</html>

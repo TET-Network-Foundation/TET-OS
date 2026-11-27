@@ -324,6 +324,17 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/sign-in-with-tet/test_signin_demo.py
 
+      # The console v0 (prep/demos/console-v0), a local page over the existing tools: answers only its
+      # own Host with this start's token, refuses folders outside its records folder, makes one 0600
+      # key file and never replaces it, shows no phrase in any response, and reports a tampered record
+      # INVALID with notebook.py's own reason. Controls: prep/demos/console-v0/controls.sh.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: console v0 — own page only, one key file, no phrase in any output, the tool's own verdict
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/console-v0/test_console_v0.py
+
       # Node backups (scripts/backup-node-data.sh): a local node, loopback only, is backed up while it
       # runs, and a second node comes back up from the tarball with the same block at that height.
       # Runs on the release TET-Core built above; scripts/run_guards.sh picks this line up too.
