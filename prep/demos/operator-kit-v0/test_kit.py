@@ -277,15 +277,15 @@ class Kit(unittest.TestCase):
     def test_handover_naming_another_job_than_the_log_is_refused(self):
         """Both sides correctly sign a hand-over whose document names a job the log does not: every
         signature is valid and the agreed hash opens to the document, so only the job binding can
-        refuse it. job.log still names J-0412 (job_log hard-codes it); the document names J-9999."""
-        real_job, real_summary = kit.JOB, kit.SUMMARY
-        kit.JOB, kit.SUMMARY = "J-9999", "inspection job J-9999 handed over"
+        refuse it. job.log still names J-0412 (job_log's own default id); the document names J-9999."""
+        real_job = kit.JOB
+        kit.JOB = "J-9999"  # make builds the document and the summary from it
         try:
             pkg = os.path.join(self.t, "other-job")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
         finally:
-            kit.JOB, kit.SUMMARY = real_job, real_summary
+            kit.JOB = real_job
         self.assertIn(b"job J-0412 start", kit.read(pkg, "job.log"))
         self.assertIn(b"job=J-9999", kit.read(pkg, "handover", "document.txt"))
         self.assertEqual(check(pkg),
@@ -317,16 +317,16 @@ class Kit(unittest.TestCase):
         """Make a package whose job.log is the honest one changed by `change`, signed by the robot and
         handed over by both sides naming `job` (default J-0412): every signature is valid and the document
         names this job.log, so only the one-job rule can refuse it."""
-        real, real_job, real_summary = kit.job_log, kit.JOB, kit.SUMMARY
+        real, real_job = kit.job_log, kit.JOB
         kit.job_log = lambda: change(real())
         if job:
-            kit.JOB, kit.SUMMARY = job, f"inspection job {job} handed over"
+            kit.JOB = job  # make builds the document and the summary from it
         try:
             pkg = os.path.join(self.t, name)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
         finally:
-            kit.job_log, kit.JOB, kit.SUMMARY = real, real_job, real_summary
+            kit.job_log, kit.JOB = real, real_job
         return pkg
 
     @staticmethod
@@ -930,6 +930,181 @@ class Kit(unittest.TestCase):
             json.dump({"status": "anchored", "block_height": 7, "tx_hash": "ab" * 32}, f)
         self.assertEqual(check(self.pkg),
                          (["anchor: this version reads no chain proof, so an anchor claim is refused"], None))
+
+    # ── the signed summary names this package's job ──
+
+    def made_with_summary(self, name, job, summary):
+        """A package whose job.log and document.txt name `job`, handed over by both sides under `summary`:
+        the robot signs every chunk, both sides sign the record with `summary` in it, the agreed hash opens
+        to the document, so every check before the summary's passes."""
+        real_log, real_job, real_summary = kit.job_log, kit.JOB, kit.summary_of
+        kit.job_log = lambda: real_log(job)
+        kit.JOB = job
+        kit.summary_of = lambda _job: summary
+        try:
+            pkg = os.path.join(self.t, name)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
+        finally:
+            kit.job_log, kit.JOB, kit.summary_of = real_log, real_job, real_summary
+        return pkg
+
+    def assert_every_check_before_the_summary_passes(self, pkg, job, summary):
+        """Both halves of both signatures verify over the record as it stands, the record carries `summary`,
+        and job.log and document.txt both name `job`."""
+        record = kit.read(pkg, "handover", "record.bin")
+        sigs = {x: kit.read(pkg, "handover", f"sig.{x}.json") for x in "ab"}
+        rec = tp.decode(record)
+        self.assertEqual(rec["summary"], summary)
+        for x in "ab":
+            p = os.path.join(pkg, "handover", f"sig.{x}.json")
+            rc, out = kit.nb.verify_bytes(kit.tetcli_path.tet_cli(), kit.CHAIN, sigs[x], record, "record")
+            self.assertEqual(rc, 0, f"{p}: {out}")
+        self.assertEqual(kit.job_in_log(kit.read(pkg, "job.log")), job)
+        self.assertEqual(kit.job_of(kit.read(pkg, "handover", "document.txt")), job)
+
+    def test_a_signed_summary_naming_another_job_than_the_log_is_refused(self):
+        """The gate's package D: job.log and document.txt name J-0413, and both sides correctly sign a
+        record whose summary says J-0412. Every earlier check passes, so only the summary's job can refuse it,
+        and the reason names the two statements that disagree and quotes both ids."""
+        summary = "inspection job J-0412 handed over"
+        pkg = self.made_with_summary("summary-other-job", "J-0413", summary)
+        self.assert_every_check_before_the_summary_passes(pkg, "J-0413", summary)
+        self.assertEqual(check(pkg), (["handover: the summary both sides signed in record.bin names job J-0412, "
+                                       "but job.log and document.txt name job J-0413"], None))
+        rc, out = run_check(pkg)
+        self.assertEqual((rc, out.splitlines()[0]), (1, "INVALID"))
+
+    def test_an_honest_package_for_each_of_three_job_ids_is_valid_and_its_summary_names_its_id(self):
+        """make, unchanged, for three job ids: each package is VALID, and the summary both sides signed is
+        'inspection job <its own id> handed over', built from the package's job id."""
+        real_log, real_job = kit.job_log, kit.JOB
+        for job in ("J-0413", "K-77", "2026-11-27-A"):
+            with self.subTest(job=job):
+                kit.job_log, kit.JOB = (lambda j=job: real_log(j)), job
+                try:
+                    pkg = os.path.join(self.t, f"honest-{job}")
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
+                finally:
+                    kit.job_log, kit.JOB = real_log, real_job
+                rec = tp.decode(kit.read(pkg, "handover", "record.bin"))
+                self.assertEqual(rec["summary"], f"inspection job {job} handed over")
+                self.assertEqual(kit.job_in_log(kit.read(pkg, "job.log")), job)
+                problems, chain = check(pkg)
+                self.assertEqual(problems, [])
+                self.assertTrue(chain.startswith("CHAIN: not anchored."))
+
+    def test_a_signed_summary_with_no_job_two_jobs_or_another_form_is_refused(self):
+        """Both sides correctly sign each summary; job.log and document.txt name J-0412. Each summary is
+        refused for its own reason, by the strict rule: the word job exactly once, in the exact form."""
+        cases = [
+            ("inspection handed over", "names no job"),
+            ("inspection job J-0412 handed over after job J-0413",
+             "says job 2 times, so it names more than one job; it must name one job, once"),
+            ("inspection job J-0412 handed over twice", "is not in the exact form 'inspection job <id> handed over'"),
+        ]
+        for i, (summary, why) in enumerate(cases):
+            with self.subTest(summary=summary):
+                pkg = self.made_with_summary(f"summary-form-{i}", "J-0412", summary)
+                self.assert_every_check_before_the_summary_passes(pkg, "J-0412", summary)
+                self.assertEqual(check(pkg), ([f"handover: the summary both sides signed in record.bin, "
+                                               f"'{summary}', {why}"], None))
+
+    # ── the report, the crash names, chain.json, anchor.json and the log cap ──
+
+    def run_kit_ascii(self, pkg):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "kit.py"), "check", pkg] + pin_args(pkg),
+                           capture_output=True, env={**kit.tetcli_path.tool_env(), "PYTHONIOENCODING": "ascii"})
+        return r.returncode, r.stdout.decode("ascii"), r.stderr.decode("ascii")
+
+    def test_the_report_prints_on_an_ascii_stream_without_a_traceback(self):
+        """With PYTHONIOENCODING=ascii every line of the report is written: the Japanese words of the lists
+        and the chain line escaped, a VALID package exit 0, nothing on stderr."""
+        rc, out, err = self.run_kit_ascii(self.pkg)
+        self.assertEqual((rc, err), (0, ""), err)
+        self.assertEqual(out.splitlines()[0], "VALID")
+        self.assertIn("CHAIN: not anchored. PLANNED (\\u8a2d\\u8a08\\u4e2d), not built:", out)
+        self.assertEqual(out.splitlines()[-1], "  - that this is a format: it is a sketch")
+
+    def test_a_reason_quoting_control_and_non_ascii_bytes_is_printed_escaped(self):
+        """A robot envelope whose Ed25519 key id holds an escape sequence and an accented letter: the reason
+        quotes the key id, and the report prints the control character escaped on any stream, and the letter
+        escaped on an ascii one. INVALID, exit 1, no traceback."""
+        p = self.path("robot-log", "records", "1.json.sig.json")
+        with open(p) as f:
+            env = json.load(f)
+        env["signatures"][0]["keyid"] = "tet-ed25519:\x1b[31m\u00e9"
+        with open(p, "w") as f:
+            json.dump(env, f)
+        rc, out = self.run_kit(self.pkg)
+        self.assertEqual(rc, 1)
+        self.assertIn("signed by tet-ed25519:\\x1b[31m\u00e9, not", out)
+        self.assertNotIn("\x1b", out)
+        rc, out, err = self.run_kit_ascii(self.pkg)
+        self.assertEqual((rc, err), (1, ""), err)
+        self.assertIn("signed by tet-ed25519:\\x1b[31m\\xe9, not", out)
+
+    def test_a_robot_envelope_of_nested_brackets_is_refused_naming_the_envelope(self):
+        self.assert_unreadable("robot-log/records/3.json.sig.json", "robot-log", "records", "3.json.sig.json",
+                               content=self.NESTED)
+
+    def test_a_customer_envelope_of_nested_brackets_is_refused_naming_the_envelope(self):
+        self.assert_unreadable("customer-log/records/1.json.sig.json", "customer-log", "records",
+                               "1.json.sig.json", content=self.NESTED)
+
+    def test_a_chain_json_that_is_not_a_chain_binding_is_refused_saying_so(self):
+        """A chain.json that is there but is not JSON (or lacks a field) is named as such, for each side; the
+        notebook's own reason would say there is none and to run init."""
+        why = ("chain.json is not a chain binding: a plain file of JSON naming chain_id and genesis_hash, "
+               "as notebook.py init writes it")
+        for side in ("robot-log", "customer-log"):
+            for content in (b"{", b'{"chain_id": "x"}'):
+                with self.subTest(side=side, content=content):
+                    self.setUp()
+                    with open(self.path(side, "chain.json"), "wb") as f:
+                        f.write(content)
+                    self.assertEqual(check(self.pkg), ([f"{side}: {why}"], None))
+
+    def test_a_missing_chain_json_is_refused_as_missing(self):
+        for side in ("robot-log", "customer-log"):
+            with self.subTest(side=side):
+                self.setUp()
+                os.remove(self.path(side, "chain.json"))
+                self.assertEqual(check(self.pkg), ([f"{side}: chain.json is missing"], None))
+
+    def test_an_anchor_file_naming_a_key_twice_is_refused(self):
+        """The last 'status' says not-anchored, as a reader keeping the last value would read it; the first
+        claims an anchor. A key named twice is refused for its own reason."""
+        with open(self.path("anchor", "anchor.json"), "w") as f:
+            f.write('{"status": "anchored", "status": "not-anchored"}\n')
+        self.assertEqual(check(self.pkg), (["anchor: anchor.json names a key twice, so what it says cannot be "
+                                            "told; refused"], None))
+
+    def pad_log_to(self, size):
+        """job.log grown to `size` bytes with lines of at most 1000 bytes that name no job, after the signed
+        chunks; returns how many bytes were added."""
+        with open(self.path("job.log"), "rb") as f:
+            n = len(f.read())
+        add = size - n
+        pad, left = [], add
+        while left:
+            k = min(1000, left)
+            pad.append(b"9" * (k - 1) + b"\n" if k > 1 else b"\n")
+            left -= k
+        with open(self.path("job.log"), "ab") as f:
+            f.write(b"".join(pad))
+        self.assertEqual(os.path.getsize(self.path("job.log")), size)
+        return add
+
+    def test_a_job_log_of_exactly_max_log_bytes_is_read(self):
+        """At the cap the log is read, so the next check answers: the added bytes are not signed."""
+        add = self.pad_log_to(kit.MAX_LOG)
+        self.assertEqual(check(self.pkg), ([f"chunks: job.log has {add} bytes after the last signed chunk"], None))
+
+    def test_a_job_log_one_byte_over_max_log_is_refused_for_its_size(self):
+        self.pad_log_to(kit.MAX_LOG + 1)
+        self.assertEqual(check(self.pkg), ([f"package: job.log is over {kit.MAX_LOG} bytes"], None))
 
 
 if __name__ == "__main__":

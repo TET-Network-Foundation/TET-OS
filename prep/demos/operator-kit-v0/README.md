@@ -30,7 +30,14 @@ An inspection robot writes a job log. The kit does three things with it:
 
 ## Five minutes
 
-From the repository root, with `tet-cli` built (`target/release/tet-cli`, or set `TET_CLI`).
+From the repository root, with `tet-cli` built (`target/release/tet-cli`, or set `TET_CLI`). To build it:
+
+    RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release
+
+`RISC0_SKIP_BUILD=1` skips the zk guest, which the kit does not use. With the crates already downloaded,
+six builds into an empty `target/` took between 2 min 43 s and 4 min 17 s on an Apple M3 Mac
+(2026-11-19, `tools/machine-notebook/README.md`); the first download of the crates is not timed. Not
+timed again for the kit.
 
 1. Make the two keys. Each `init` makes a new key, keeps it in a file only you can read (mode 0600),
    and prints only its key id. `init` needs a chain name and hash; the ones below are for the demo, and any will do.
@@ -58,7 +65,13 @@ From the repository root, with `tet-cli` built (`target/release/tet-cli`, or set
 
 `check` prints `VALID` or `INVALID`, a line per problem, a `CHAIN:` line, and then two lists:
 what this shows and what it does not show. Try changing one byte of `/tmp/kit/pkg/job.log` and run
-`check` again: it names the chunk. Run `check` with no pins and it refuses and says which are missing.
+`check` again: it names the chunk. In one command (it flips one bit of byte 100, then checks):
+
+    python3 -c "p='/tmp/kit/pkg/job.log'; b=bytearray(open(p,'rb').read()); b[100]^=1; open(p,'wb').write(b)" &&
+    python3 prep/demos/operator-kit-v0/kit.py check /tmp/kit/pkg \
+        --robot-pin /tmp/kit/pins/robot.pin --customer-pin /tmp/kit/pins/customer.pin
+
+Run `check` with no pins and it refuses and says which are missing.
 
 A robot folder takes one job: `make` writes the job's records into it, and refuses a folder that
 already holds records. For a second job, `init` a new robot folder.
@@ -113,6 +126,8 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | `document.txt` changed | `handover: the agreed hash does not open to document.txt with random.hex` |
 | both sides sign a hand-over naming another log root | `handover: document.txt does not name this job.log and its signed chunks` |
 | both sides sign a hand-over whose document names another job than `job.log` | `handover: document.txt names job J-9999, but job.log is job J-0412` |
+| both sides sign a hand-over whose summary names another job than `job.log` and `document.txt` (summary J-0412, log and document J-0413) | `handover: the summary both sides signed in record.bin names job J-0412, but job.log and document.txt name job J-0413` |
+| both sides sign a summary with no word job, with job twice, or in another form | `handover: the summary both sides signed in record.bin, '<summary>', names no job` (or `says job 2 times, so it names more than one job; ...`, or `is not in the exact form 'inspection job <id> handed over'`) |
 | `job.log` starts a second job before the first ends (signed by the robot) | `handover: job.log does not name one job from its start to its end: line N mentions a job start or end between ...` |
 | the first line that mentions a job is not its start line in the exact form (a space before the colon, text before it) | `... from its start to its end: line N, the first line that mentions a job, is not a start line ...` |
 | the last such line is not its end line in the exact form (a trailing space, tab or CR, text after `end`) | `... from its start to its end: line N, the last line that mentions a job, is not an end line ...` |
@@ -120,7 +135,13 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | a line of `job.log` is longer than 1024 bytes (`MAX_LINE`), also an honest one; checked before any job rule reads the log | `job.log: line N is L bytes, over the cap of 1024 bytes for one line; a longer line is refused, also an honest one` |
 | the robot's log holds more than 54 records (`MAX_ROBOT_RECORDS`), or the customer's more than 4 (`MAX_CUSTOMER_RECORDS`), also an honest one; counted before any record is verified | `robot-log: 55 records, over its cap of 54 records the check verifies in that log; a longer log is refused before any record is verified, also an honest one` (or `customer-log:`, with its count and cap) |
 | a handed-over file makes a reading tool raise (a record of 500,000 nested brackets makes the JSON reader raise `RecursionError`) | `robot-log/records/3.json: could not be read: the check raised RecursionError while reading it, so it is refused`: `INVALID`, the same exit code as any other refusal, and no traceback |
+| an envelope of 500,000 nested brackets (`records/N.json.sig.json`) | `robot-log/records/3.json.sig.json: could not be read: ...`, naming the envelope, not its record |
 | a reason quotes bytes from the package that cannot be printed (an Ed25519 key id holding a lone surrogate) | the reason printed with those bytes escaped (`tet-ed25519:\ud800`), `INVALID`, no traceback |
+| a reason quotes a control character (`\x1b`), or the output stream cannot write a character (`PYTHONIOENCODING=ascii`) | every line of the report printed escaped (`\x1b`, `\xe9`, `\u8a2d`), no traceback, the same verdict and exit code |
+| a log's `chain.json` is there but is not JSON, or lacks a field | `robot-log: chain.json is not a chain binding: a plain file of JSON naming chain_id and genesis_hash, as notebook.py init writes it` (or `customer-log:`) |
+| a log has no `chain.json` | `robot-log: chain.json is missing` (or `customer-log:`) |
+| `anchor/anchor.json` names a key twice (`{"status": "anchored", "status": "not-anchored"}`) | `anchor: anchor.json names a key twice, so what it says cannot be told; refused` |
+| `job.log` over 1 MiB (`MAX_LOG`, 1,048,576 bytes); a `job.log` of exactly 1 MiB is read | `package: job.log is over 1048576 bytes` |
 | the whole package made and signed with another robot key, its `pins/` naming that key | against the robot's pin from outside, every robot record: `robot log: record N: key: signed by <other key>, not this device's <pinned key>` |
 | the same with another customer key | against the customer's pin from outside: `handover: record: does not name the pinned party <pinned key>` |
 | `check` given no pin, or one | `pins: no --robot-pin and no --customer-pin given; ...` (or the one missing) |
@@ -204,9 +225,22 @@ inside the id is followed by `1`, which is not the start line's id, so the reaso
 judging every word job, as it must; a separate refusal of every id that holds the word job would answer
 before the other job rules and leave their tests nothing to check.
 
+### The summary's job
+
+The summary is the sentence both sides sign and a reader sees first. `make` builds it from the package's
+job id, `inspection job <id> handed over`, so no job text is fixed. `check` reads the id back out of the
+text by one strict rule, because the record has no field of its own for the job, and this version does not
+change the signed format: the word job (any case, also inside a longer word) appears exactly once, and the
+whole summary is `inspection job <id> handed over`, the id 1 to 32 letters, digits or hyphens as in the
+start line of `job.log`. That id must be the one `job.log` and `document.txt` name. A summary written
+another way, also an honest one (`tank T-3: job J-0412 done`), is refused.
+
 ### Limits
 
-Three caps bound what the check reads, and all fail closed. A line of `job.log` over 1024 bytes is refused,
+Four caps bound what the check reads, and all fail closed: the files and folders of the package (512), the
+size of `job.log` (1 MiB), the length of one of its lines (1024 bytes), and the records of each side's log
+(54 and 4). More than 512 files and folders are refused before anything in the package is read, also an
+honest package. A line of `job.log` over 1024 bytes is refused,
 never cut or skipped, before any job rule runs, also when it is honest; the made-up job's longest line is 58
 bytes (59 with its newline), and a longer event should be split into lines. `job.log` itself is at most
 1 MiB; on the machine this was built on, the slowest `job.log` the caps allow (all lines exactly 1024 bytes)

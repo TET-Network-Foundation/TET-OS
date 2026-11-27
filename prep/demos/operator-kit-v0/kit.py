@@ -48,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "two-party-v0"))
@@ -62,8 +63,14 @@ UNIT = "joblog-chunk"
 LINE = re.compile(r"joblog-chunk ([0-9]+) off=([0-9]+) len=([0-9]+) t0=([0-9]+) t1=([0-9]+) sha256=([0-9a-f]{64})")
 ROOT_TAG = b"tet-demo/operator-kit/log-root/v0"
 DOC_TAG = "tet-demo/operator-kit/handover/v0"
+# The made-up job's id: the one place a job id is written. job.log, document.txt and the summary are all
+# built from it, so a package names one job everywhere (make reads it when it runs).
 JOB = "J-0412"
-SUMMARY = "inspection job J-0412 handed over"
+# The hand-over's summary: the sentence both sides sign and a customer reads first. make builds it from the
+# package's job id; check reads the id back out of it by this exact form (summary_job) and compares it with
+# the id job.log and document.txt name.
+SUMMARY_FORM = "inspection job {} handed over"
+SUMMARY_JOB = re.compile(r"inspection job ([A-Za-z0-9-]{1,32}) handed over")
 NOT_ANCHORED = {"status": "not-anchored"}
 MAX_LOG = 1 << 20
 # The longest line of job.log the check reads. The made-up job's longest line is 58 bytes (59 with its newline); 1024 leaves room for
@@ -93,10 +100,15 @@ def sha(b):
 # ── the made-up job ───────────────────────────────────────────────────────────────────────────
 
 
-def job_log():
-    """A made-up tank inspection, about 20 seconds of log, one line per event: '<ms> <event>'."""
+def summary_of(job):
+    """The summary both sides sign for the package of job `job`."""
+    return SUMMARY_FORM.format(job)
+
+
+def job_log(job=JOB):
+    """A made-up tank inspection of job `job`, about 20 seconds of log, one line per event: '<ms> <event>'."""
     events = [
-        (0, "job J-0412 start: tank inspection, site T-3, route R2"),
+        (0, f"job {job} start: tank inspection, site T-3, route R2"),
         (120, "self-test ok: lidar, camera, ultrasonic probe, tether"),
         (900, "arm: wall crawler on hatch 1"),
     ]
@@ -111,7 +123,7 @@ def job_log():
         (t, "route R2 done: 14 points, 1 flag"),
         (t + 400, "return to hatch 1"),
         (t + 1500, "tether stowed, crawler off"),
-        (t + 1700, "job J-0412 end"),
+        (t + 1700, f"job {job} end"),
     ]
     return "".join(f"{ms} {ev}\n" for ms, ev in events).encode()
 
@@ -253,14 +265,16 @@ def make(pkg, robot, customer_key):
         for i, (off, n, t0, t1) in enumerate(chunks(log)):
             lines.append(f"{UNIT} {i} off={off} len={n} t0={t0} t1={t1} sha256={sha(log[off:off + n])}")
             notebook(["record", "--dir", robot, "--source", "stdin-json"], json.dumps({"value": lines[-1], "unit": UNIT}))
-        document = handover_document(JOB, sha(log), log_root(lines), len(lines))
+        job = JOB  # read once: the document and the summary name the same job
+        document = handover_document(job, sha(log), log_root(lines), len(lines))
+        summary = summary_of(job)
         rand = tp.new_random_value()
         agreed = tp.agreed_of(document, rand)
-        record = tp.make(robot, customer, agreed, SUMMARY)
+        record = tp.make(robot, customer, agreed, summary)
         rec = tp.decode(record)
         sigs = {}
         for d, other in ((robot, customer), (customer, robot)):
-            sigs[tp.party_of(rec, tp.pin_of(d))] = tp.sign(d, record, scratch, tp.pin_of(other), agreed, SUMMARY, None)
+            sigs[tp.party_of(rec, tp.pin_of(d))] = tp.sign(d, record, scratch, tp.pin_of(other), agreed, summary, None)
         tp.append(robot, record, sigs, tp.pin_of(customer))
         tp.append(customer, record, sigs, tp.pin_of(robot))
 
@@ -403,7 +417,32 @@ def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
     want = handover_document(job_of(document), sha(log), log_root(lines), len(lines))
     if document != want:
         return ["handover: document.txt does not name this job.log and its signed chunks"]
+    summary_id, why = summary_job(rec["summary"])
+    if summary_id is None:
+        return [f"handover: the summary both sides signed in record.bin, '{rec['summary']}', {why}"]
+    if summary_id != log_job:
+        return [f"handover: the summary both sides signed in record.bin names job {summary_id}, "
+                f"but job.log and document.txt name job {log_job}"]
     return []
+
+
+def summary_job(summary):
+    """(job id, None) if the signed summary names one job by the exact rule, else (None, the reason).
+
+    The rule, read from the summary's text (the record has no field of its own for the job, and the signed
+    format is not changed): the word job, in any case and also inside a longer word, must appear exactly
+    once, and the whole summary must be 'inspection job <id> handed over', the id 1 to 32 letters, digits
+    or hyphens, as in job.log's start line. No word job: it names no job. Two or more: it names more than
+    one. One, in any other form: it is not in the exact form."""
+    n = len(JOB_WORD.findall(summary.encode("utf-8", "surrogatepass")))
+    if n == 0:
+        return None, "names no job"
+    if n > 1:
+        return None, f"says job {n} times, so it names more than one job; it must name one job, once"
+    m = SUMMARY_JOB.fullmatch(summary)
+    if not m:
+        return None, "is not in the exact form 'inspection job <id> handed over'"
+    return m.group(1), None
 
 
 def long_line(log):
@@ -453,16 +492,52 @@ def each_log_verified_once():
         nb.check_chain = real
 
 
+# The bytes of every file the reading tools read while a check runs, by identity: {id(bytes): (bytes, path)}.
+HELD = {}
+
+
+@contextlib.contextmanager
+def files_held():
+    """While the check runs, every file the notebook's reader returns is remembered with its path, so that
+    a crash while its bytes are parsed can name that file (unreadable), also when the parsing function holds
+    only the bytes (an envelope, records/N.json.sig.json, is parsed apart from its path)."""
+    real = nb.read_file
+
+    def remembered(path, *a, **k):
+        b = real(path, *a, **k)
+        HELD[id(b)] = (b, path)
+        return b
+
+    nb.read_file = remembered
+    HELD.clear()
+    try:
+        yield
+    finally:
+        nb.read_file = real  # HELD is kept until the check has named a crash (check clears it)
+
+
+def held_file(frame):
+    """The path of the one remembered file whose bytes `frame` holds, or None (none, or several)."""
+    held = {id(v): HELD[id(v)][1] for v in frame.f_locals.values()
+            if id(v) in HELD and HELD[id(v)][0] is v}
+    return next(iter(held.values())) if len(held) == 1 else None
+
+
 def unreadable(pkg, step, e):
     """The refusal for an exception raised while a handed-over file was read or checked (a crash in a
     reading tool, e.g. RecursionError on deeply nested JSON). It names the innermost file the reading
-    tools held when it was raised, else the part of the package being checked, and the class of the error."""
+    tools held when it was raised: going out from the innermost frame, the first that holds the bytes of
+    exactly one file read (files_held), or else a `path` inside the package; else the part of the package
+    being checked. And the class of the error."""
     where, top = step, os.path.realpath(pkg)
     for frame, _ in reversed(list(traceback.walk_tb(e.__traceback__))):
-        p = frame.f_locals.get("path")
-        if isinstance(p, str) and os.path.realpath(p).startswith(top + os.sep):
-            where = os.path.relpath(os.path.realpath(p), top)
-            break
+        for p in (held_file(frame), frame.f_locals.get("path")):
+            if isinstance(p, str) and os.path.realpath(p).startswith(top + os.sep):
+                where = os.path.relpath(os.path.realpath(p), top)
+                break
+        else:
+            continue
+        break
     return (f"{where}: could not be read: the check raised {type(e).__name__} while reading it, "
             f"so it is refused")
 
@@ -550,9 +625,34 @@ def job_in_log(log):
     return job_and_reason(log)[0]
 
 
+def chain_of(pkg, side):
+    """The chain binding of one side's log (nb.chain_env), or Fail naming what is wrong with its chain.json:
+    missing, or there and not a chain binding. The notebook's own reason says 'run init' for both."""
+    try:
+        return nb.chain_env(os.path.join(pkg, side))
+    except nb.Fail:
+        if not os.path.lexists(os.path.join(pkg, side, "chain.json")):
+            raise Fail(f"{side}: chain.json is missing")
+        raise Fail(f"{side}: chain.json is not a chain binding: a plain file of JSON naming chain_id and "
+                   f"genesis_hash, as notebook.py init writes it")
+
+
+class DuplicateKey(ValueError):
+    pass
+
+
+def no_duplicate_keys(pairs):
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise DuplicateKey()
+    return dict(pairs)
+
+
 def anchor_line(pkg):
     try:
-        a = json.loads(read(pkg, "anchor", "anchor.json", cap=4096))
+        a = json.loads(read(pkg, "anchor", "anchor.json", cap=4096), object_pairs_hook=no_duplicate_keys)
+    except DuplicateKey:
+        return None, "anchor: anchor.json names a key twice, so what it says cannot be told; refused"
     except ValueError:
         a = None
     if a != NOT_ANCHORED:
@@ -570,7 +670,7 @@ def check(pkg, robot_pin=None, customer_pin=None):
     os.environ["TET_CLI"] = tetcli_path.tet_cli()  # twoparty.py reads it
     step = "pins"
     try:
-        with each_log_verified_once():
+        with each_log_verified_once(), files_held():
             package_entries(pkg)
             robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)
             step = "job.log"
@@ -582,9 +682,9 @@ def check(pkg, robot_pin=None, customer_pin=None):
             if too_many:  # before any record is verified
                 return [too_many], None
             step = "robot-log"
-            cenv = nb.chain_env(os.path.join(pkg, "robot-log"))
+            cenv = chain_of(pkg, "robot-log")
             step = "customer-log"
-            if nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:
+            if chain_of(pkg, "customer-log") != cenv:
                 return ["package: the two logs are signed for different chains"], None
             step = "robot-log"
             lp, _, _, bodies = nb.check_chain(os.path.join(pkg, "robot-log"), tetcli_path.tet_cli(), robot_pin)
@@ -604,6 +704,8 @@ def check(pkg, robot_pin=None, customer_pin=None):
         return [str(e)], None
     except Exception as e:  # noqa: BLE001 - fail closed on any crash in a reading tool, with a report
         return [unreadable(pkg, step, e)], None
+    finally:
+        HELD.clear()
 
 
 SHOWS = [
@@ -611,6 +713,7 @@ SHOWS = [
     "in order, with no byte changed, added or left out",
     "that both pinned keys signed one hand-over record, and that its agreed hash opens to a document "
     "naming this job, this job.log and its signed chunks",
+    "that the summary both sides signed names the same job as job.log and document.txt",
     "that each side's log holds the hand-over at the place the record names",
 ]
 DOES_NOT_SHOW = [
@@ -652,18 +755,23 @@ DOES_NOT_SHOW = [
 ]
 
 
+def shown(s, stream=None):
+    """`s` as it can be printed on `stream` (stdout): every control (but the newline), format, surrogate or unassigned
+    character escaped (\\x1b, \\ud800), and every character the stream's encoding cannot write escaped
+    too, so printing never raises (PYTHONIOENCODING=ascii writes the report's Japanese words as \\u...)."""
+    enc = getattr(stream or sys.stdout, "encoding", None) or "utf-8"
+    s = "".join(c.encode("unicode_escape").decode("ascii") if c != "\n" and unicodedata.category(c)[0] == "C" else c for c in s)
+    return s.encode(enc, "backslashreplace").decode(enc)
+
+
 def report(problems, chain):
-    print("INVALID" if problems else "VALID")
-    for p in problems:  # a reason may quote bytes from the package; any that cannot be printed are escaped
-        print(("  " + p).encode("utf-8", "backslashreplace").decode("utf-8"))
-    if chain:
-        print(chain)
-    print("What this shows:")
-    for s in SHOWS:
-        print("  - " + s)
-    print("What this does NOT show:")
-    for s in DOES_NOT_SHOW:
-        print("  - " + s)
+    """Prints the verdict, the reasons, the chain line and both lists; every line through shown(): a reason
+    may quote bytes from the package, and the lists hold words the stream's encoding may not have."""
+    lines = ["INVALID" if problems else "VALID"] + ["  " + p for p in problems] + ([chain] if chain else [])
+    lines += ["What this shows:"] + ["  - " + s for s in SHOWS]
+    lines += ["What this does NOT show:"] + ["  - " + s for s in DOES_NOT_SHOW]
+    for line in lines:
+        print(shown(line))
 
 
 OPTIONS = {"make": ("--robot-dir", "--customer-key"), "check": PIN_FLAGS}
@@ -685,7 +793,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     parsed = parse(argv)
     if parsed is None:
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        print(shown(__doc__.split("\n\n")[1], sys.stderr), file=sys.stderr)
         return 2
     cmd, pkg, opts = parsed
     try:
@@ -694,10 +802,10 @@ def main(argv=None):
             if missing:
                 raise Fail(f"no {' and no '.join(missing)} given; make signs with the keys in their files")
             n = make(pkg, opts["--robot-dir"], opts["--customer-key"])
-            print(f"made {pkg}: {n} chunks signed, hand-over signed by both sides, not anchored")
+            print(shown(f"made {pkg}: {n} chunks signed, hand-over signed by both sides, not anchored"))
             return 0
     except (Fail, nb.Fail, tp.Refused) as e:
-        print(f"make: {e}", file=sys.stderr)
+        print(shown(f"make: {e}", sys.stderr), file=sys.stderr)
         return 1
     problems, chain = check(pkg, opts.get("--robot-pin"), opts.get("--customer-pin"))
     report(problems, chain)

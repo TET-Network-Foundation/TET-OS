@@ -22,10 +22,9 @@ import tetcli_path  # noqa: E402
 # The line that turns the two-party check's findings into the hand-over's problems.
 HANDOVER = '    problems = [f"handover: {x}" for x in problems] + [f"handover: {x}" for x in notes]\n'
 
-# (name, old text, new text, tests that must fail); old may be a list of (old, new) edits, new then None
-# Controls whose tests must FAIL by their own assertion; an ERROR (the test dying with the process) does not count.
-STRICT_FAIL = {"the catch of a crash in a reading tool taken out",
-               "a reason printed as it is (an unprintable key id ends the report with a traceback)"}
+# (name, old text, new text, tests that must fail); old may be a list of (old, new) edits, new then None.
+# Every test must FAIL by its own assertion: an ERROR (the test raising, or dying with the process) is not a
+# failure of what it asserts, so a control whose test errors is reported as such and counts against the run.
 CONTROLS = [
     ("chunk hash not compared",
      "elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):", "elif False:",
@@ -108,9 +107,9 @@ CONTROLS = [
       "Kit.test_a_long_line_after_the_start_line_is_refused_for_the_cap"]),
     ("the line cap moved behind the job rules",
      [("        if too_long:\n", "        if False:\n"),
-      ('        return ["handover: document.txt does not name this job.log and its signed chunks"]\n    return []\n',
+      ('        return ["handover: document.txt does not name this job.log and its signed chunks"]\n',
        '        return ["handover: document.txt does not name this job.log and its signed chunks"]\n'
-       '    if long_line(log):\n        return [long_line(log)]\n    return []\n')], None,
+       '    if long_line(log):\n        return [long_line(log)]\n')], None,
      ["Kit.test_a_line_one_byte_over_the_cap_is_refused",
       "Kit.test_a_long_line_after_the_start_line_is_refused_for_the_cap"]),
     ("the line cap one byte short (a line of exactly the cap refused)",
@@ -136,22 +135,34 @@ CONTROLS = [
      "    if n > cap:\n", "    if n >= cap:\n",
      ["Kit.test_each_side_at_exactly_its_cap_is_valid"]),
     ("each log verified twice (the robot's log for its chunks and again for the hand-over)",
-     "        with each_log_verified_once():\n", "        with contextlib.nullcontext():\n",
+     "        with each_log_verified_once(), files_held():\n", "        with contextlib.nullcontext(), files_held():\n",
      ["Kit.test_each_log_is_verified_once"]),
     # The catch. Taken out, the reader's process ends with a traceback; the tests run kit.py in its own
-    # process and assert on the report line, so they FAIL by their own assertion (STRICT_FAIL), not by error.
+    # process and assert on the report line, so they FAIL by their own assertion, not by error.
     ("the catch of a crash in a reading tool taken out",
      "    except Exception as e:  # noqa: BLE001 - fail closed on any crash in a reading tool, with a report\n"
      "        return [unreadable(pkg, step, e)], None\n", "",
      ["Kit.test_a_robot_record_of_nested_brackets_is_refused_with_a_report",
       "Kit.test_a_customer_record_of_nested_brackets_is_refused_with_a_report"]),
     ("the crashed file not named (only the part being checked)",
-     '        p = frame.f_locals.get("path")\n', "        p = None\n",
+     '        for p in (held_file(frame), frame.f_locals.get("path")):\n', "        for p in ():\n",
      ["Kit.test_a_robot_record_of_nested_brackets_is_refused_with_a_report",
       "Kit.test_a_customer_record_of_nested_brackets_is_refused_with_a_report"]),
     ("a reason printed as it is (an unprintable key id ends the report with a traceback)",
-     '        print(("  " + p).encode("utf-8", "backslashreplace").decode("utf-8"))\n', '        print("  " + p)\n',
-     ["Kit.test_a_reason_quoting_an_unprintable_key_id_is_printed_escaped"]),
+     '    enc = getattr(stream or sys.stdout, "encoding", None) or "utf-8"\n', "    return s\n",
+     ["Kit.test_a_reason_quoting_an_unprintable_key_id_is_printed_escaped",
+      "Kit.test_a_reason_quoting_control_and_non_ascii_bytes_is_printed_escaped",
+      "Kit.test_the_report_prints_on_an_ascii_stream_without_a_traceback"]),
+    ("control characters printed as they are (the stream's encoding still escapes what it cannot write)",
+     '    s = "".join(c.encode("unicode_escape").decode("ascii") if c != "\\n" and unicodedata.category(c)[0] == "C" else c for c in s)\n',
+     "", ["Kit.test_a_reason_quoting_control_and_non_ascii_bytes_is_printed_escaped"]),
+    ("what the stream's encoding cannot write printed as it is (control characters still escaped)",
+     '    return s.encode(enc, "backslashreplace").decode(enc)\n', "    return s\n",
+     ["Kit.test_the_report_prints_on_an_ascii_stream_without_a_traceback"]),
+    ("an envelope's crash named by its record, not by the envelope",
+     "    return next(iter(held.values())) if len(held) == 1 else None\n", "    return None\n",
+     ["Kit.test_a_robot_envelope_of_nested_brackets_is_refused_naming_the_envelope",
+      "Kit.test_a_customer_envelope_of_nested_brackets_is_refused_naming_the_envelope"]),
     ("the part being checked not named when no file is held",
      '            step = "handover"\n', "",
      ["Kit.test_a_crash_where_no_file_is_held_names_the_part_being_checked"]),
@@ -223,6 +234,40 @@ CONTROLS = [
     ("the package entry cap one short (a package of exactly the cap refused)",
      "        if n > MAX_ENTRIES:\n", "        if n >= MAX_ENTRIES:\n",
      ["Kit.test_a_package_over_the_entry_cap_is_refused"]),
+    # The signed summary names this package's job.
+    ("the summary's job not compared with job.log's",
+     "    if summary_id != log_job:\n", "    if False:\n",
+     ["Kit.test_a_signed_summary_naming_another_job_than_the_log_is_refused"]),
+    ("make signs the fixed summary of the made-up job, whatever the package's job",
+     "        summary = summary_of(job)\n", '        summary = "inspection job J-0412 handed over"\n',
+     ["Kit.test_an_honest_package_for_each_of_three_job_ids_is_valid_and_its_summary_names_its_id"]),
+    ("a summary without the word job read on",
+     "    if n == 0:\n", "    if False:\n",
+     ["Kit.test_a_signed_summary_with_no_job_two_jobs_or_another_form_is_refused"]),
+    ("a summary saying job twice read on",
+     "    if n > 1:\n", "    if False:\n",
+     ["Kit.test_a_signed_summary_with_no_job_two_jobs_or_another_form_is_refused"]),
+    ("the summary's form searched for, not matched whole",
+     "    m = SUMMARY_JOB.fullmatch(summary)\n", "    m = SUMMARY_JOB.search(summary)\n",
+     ["Kit.test_a_signed_summary_with_no_job_two_jobs_or_another_form_is_refused"]),
+    # chain.json, anchor.json and the size of job.log.
+    ("chain.json judged by the notebook's reason alone",
+     [('            cenv = chain_of(pkg, "robot-log")\n', '            cenv = nb.chain_env(os.path.join(pkg, "robot-log"))\n'),
+      ('            if chain_of(pkg, "customer-log") != cenv:', '            if nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:')], None,
+     ["Kit.test_a_chain_json_that_is_not_a_chain_binding_is_refused_saying_so",
+      "Kit.test_a_missing_chain_json_is_refused_as_missing"]),
+    ("a missing chain.json not told apart from a bad one",
+     '        if not os.path.lexists(os.path.join(pkg, side, "chain.json")):\n', "        if False:\n",
+     ["Kit.test_a_missing_chain_json_is_refused_as_missing"]),
+    ("anchor.json read keeping the last value of a key named twice",
+     ", object_pairs_hook=no_duplicate_keys)", ")",
+     ["Kit.test_an_anchor_file_naming_a_key_twice_is_refused"]),
+    ("the size cap one short (a job.log of exactly MAX_LOG refused)",
+     "        if os.path.getsize(p) > cap:\n", "        if os.path.getsize(p) >= cap:\n",
+     ["Kit.test_a_job_log_of_exactly_max_log_bytes_is_read"]),
+    ("the size cap left out",
+     "        if os.path.getsize(p) > cap:\n", "        if False:\n",
+     ["Kit.test_a_job_log_one_byte_over_max_log_is_refused_for_its_size"]),
     ("an anchor claim accepted",
      "    if a != NOT_ANCHORED:\n", "    if False:\n",
      ["Kit.test_an_anchor_claim_is_refused_not_trusted"]),
@@ -280,14 +325,18 @@ def main(argv=None):
             with open(path, "w") as f:
                 f.write(changed)
             # every listed test on its own: one of them failing does not count for the others
-            still = []
+            still, errors = [], []
             for x in tests:
                 rc, err = run_tests(root, [x])
-                ok = ("FAIL:" in err and "ERROR:" not in err) if name in STRICT_FAIL else ("FAIL:" in err or "ERROR:" in err)
-                if not (rc != 0 and ok):
+                if "ERROR:" in err:
+                    errors.append(x)  # raised, not failed by its own assertion
+                elif not (rc != 0 and "FAIL:" in err):
                     still.append(x)
-            print(f"{'fails as it must' if not still else 'STILL PASSES ' + ', '.join(still)}  {name}  ({', '.join(tests)})")
-            bad += 1 if still else 0
+            verdict = ("fails as it must" if not still and not errors else
+                       " ".join(([f"STILL PASSES {', '.join(still)}"] if still else []) +
+                                ([f"ERRORS (not a failure of its assertion) {', '.join(errors)}"] if errors else [])))
+            print(f"{verdict}  {name}  ({', '.join(tests)})")
+            bad += 1 if still or errors else 0
         with open(path, "w") as f:
             f.write(clean)
     print(f"{len(controls) - bad} of {len(controls)} controls fail as they must")
