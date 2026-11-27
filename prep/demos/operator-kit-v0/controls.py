@@ -22,7 +22,8 @@ HANDOVER = '    problems = [f"handover: {x}" for x in problems] + [f"handover: {
 
 # (name, old text, new text, tests that must fail); old may be a list of (old, new) edits, new then None
 # Controls whose tests must FAIL by their own assertion; an ERROR (the test dying with the process) does not count.
-STRICT_FAIL = {"the catch of a crash in a reading tool taken out"}
+STRICT_FAIL = {"the catch of a crash in a reading tool taken out",
+               "a reason printed as it is (an unprintable key id ends the report with a traceback)"}
 CONTROLS = [
     ("chunk hash not compared",
      "elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):", "elif False:",
@@ -146,6 +147,9 @@ CONTROLS = [
      '        p = frame.f_locals.get("path")\n', "        p = None\n",
      ["Kit.test_a_robot_record_of_nested_brackets_is_refused_with_a_report",
       "Kit.test_a_customer_record_of_nested_brackets_is_refused_with_a_report"]),
+    ("a reason printed as it is (an unprintable key id ends the report with a traceback)",
+     '        print(("  " + p).encode("utf-8", "backslashreplace").decode("utf-8"))\n', '        print("  " + p)\n',
+     ["Kit.test_a_reason_quoting_an_unprintable_key_id_is_printed_escaped"]),
     ("the part being checked not named when no file is held",
      '            step = "handover"\n', "",
      ["Kit.test_a_crash_where_no_file_is_held_names_the_part_being_checked"]),

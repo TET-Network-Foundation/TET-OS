@@ -74,13 +74,14 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | a line of `job.log` is longer than 1024 bytes (`MAX_LINE`), also an honest one; checked before any job rule reads the log | `job.log: line N is L bytes, over the cap of 1024 bytes for one line; a longer line is refused, also an honest one` |
 | the robot's log holds more than 54 records (`MAX_ROBOT_RECORDS`), or the customer's more than 4 (`MAX_CUSTOMER_RECORDS`), also an honest one; counted before any record is verified | `robot-log: 55 records, over its cap of 54 records the check verifies in that log; a longer log is refused before any record is verified, also an honest one` (or `customer-log:`, with its count and cap) |
 | a handed-over file makes a reading tool raise (a record of 500,000 nested brackets makes the JSON reader raise `RecursionError`) | `robot-log/records/3.json: could not be read: the check raised RecursionError while reading it, so it is refused`: `INVALID`, the same exit code as any other refusal, and no traceback |
+| a reason quotes bytes from the package that cannot be printed (an Ed25519 key id holding a lone surrogate) | the reason printed with those bytes escaped (`tet-ed25519:\ud800`), `INVALID`, no traceback |
 | `anchor.json` claims a block | `anchor: this version reads no chain proof, so an anchor claim is refused` |
 
 A log of a job that never happened, signed the same way, checks `VALID`. That is a test too: the
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (35 of 35 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail (36 of 36 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -157,12 +158,16 @@ permit. Each log is verified once: the robot's log is read for its chunks and ag
 for the hand-over's place in it, and the second read reuses the result of the one before, since both judge the same
 signatures, key, chain and permits.
 
-**Measured worst case: 16.3 s** for the whole check, on the machine this was built on (the slowest of
-three runs of each shape below). Every shape fills both caps: the robot's log at 54 records, every reading
-citing its own valid permit, so the robot's log passes and the check goes on to the customer's; the
-customer's log at 4 records, its readings citing permits too. With readings of 700 kB: 16.0, 16.3, 14.4 s.
-With short readings: 14.6, 16.2, 15.3 s. With 700 kB readings and a 16 MiB `chain.txt` on the customer's
-side: 13.8, 13.8, 13.7 s. Both caps full without permits took 7.5 s at most, the honest sample 2.4 s.
+**Measured worst case: 18.1 s** for the whole check, on the machine this was built on: the slowest of
+every run below. Every shape fills both caps: the robot's log at 54 records, every reading citing its own
+valid permit, so the robot's log passes and the check goes on to the customer's; the customer's log at 4
+records, its readings citing permits too. Short readings: 14.6, 16.2, 15.3 s, and again while the test
+suite and the controls ran on the same machine: 18.1, 17.4, 17.5 s. Readings of 700 kB: 16.0, 16.3,
+14.4 s. Readings of 700 kB and a 16 MiB `chain.txt` on the customer's side: 13.8, 13.8, 13.7 s (that
+package is refused for its `chain.txt`, but only after every customer record was verified). Both caps
+full without permits took 7.5 s at most, the honest sample 2.4 s. The count of `tet-cli` calls is what the
+caps bound: at most 2 per record and 2 for the hand-over's signatures, 118 in all; the size of an envelope
+or a payload did not change the time of one call.
 Another machine, or a busy one, takes longer; the bound is in records, not seconds.
 
 The keys are test keys, and this is a sketch, not a format.

@@ -70,8 +70,8 @@ MAX_ROBOT_RECORDS = 54
 MAX_CUSTOMER_RECORDS = 4
 MAX_RECORDS = {"robot-log": MAX_ROBOT_RECORDS, "customer-log": MAX_CUSTOMER_RECORDS}
 # The longest the whole check took on the machine it was built on with both record caps full and every reading
-# citing a permit (README, "Limits"): the slowest of three runs of each shape measured.
-WORST_CASE_S = 16.3
+# citing a permit (README, "Limits"): the slowest of every run measured, one of them on a busy machine.
+WORST_CASE_S = 18.1
 
 class Fail(Exception):
     pass
@@ -514,8 +514,8 @@ DOES_NOT_SHOW = [
 
 def report(problems, chain):
     print("INVALID" if problems else "VALID")
-    for p in problems:
-        print("  " + p)
+    for p in problems:  # a reason may quote bytes from the package; any that cannot be printed are escaped
+        print(("  " + p).encode("utf-8", "backslashreplace").decode("utf-8"))
     if chain:
         print(chain)
     print("What this shows:")

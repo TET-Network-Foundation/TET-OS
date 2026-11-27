@@ -565,6 +565,24 @@ class Kit(unittest.TestCase):
         self.assert_unreadable("customer-log/records/1.json", "customer-log", "records", "1.json",
                                content=self.NESTED)
 
+    def test_a_reason_quoting_an_unprintable_key_id_is_printed_escaped(self):
+        """A robot envelope whose Ed25519 key id holds a lone surrogate: the notebook quotes that key id in
+        its reason, and the report prints it escaped, never a traceback. Every earlier check passes (pins,
+        job.log, caps); the printing of the report is the step under test."""
+        p = self.path("robot-log", "records", "1.json.sig.json")
+        with open(p) as f:
+            env = json.load(f)
+        env["signatures"][0]["keyid"] = "tet-ed25519:\ud800"
+        with open(p, "w") as f:
+            json.dump(env, f)
+        rc, out = self.run_kit(self.pkg)
+        self.assertNotIn("Traceback", out)
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.splitlines()[:3], [
+            "INVALID", "  robot log: record 1: signature: tet-cli agent verify refused it",
+            f"  robot log: record 1: key: signed by tet-ed25519:\\ud800, not this device's "
+            f"{kit.read_pin(self.pkg, 'robot.pin')[0]}"])
+
     def test_a_crash_where_no_file_is_held_names_the_part_being_checked(self):
         """No handed-over file found to crash a reading tool outside the two logs (the anchor file's 4096-byte
         cap is too short to nest deep enough), so the two-party check is made to raise here: the refusal then
