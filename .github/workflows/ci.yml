@@ -296,6 +296,16 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/two-party-v0/test_samples.py
 
+      # The two-party checker (prep/demos/two-party-v0, v0.3) with files from someone else: missing,
+      # of the wrong kind or type, too large, too deep, FIFOs, symlinks, exports past the bounds or under
+      # another chain. Each must end in its own problem line, never a traceback, a hang or a read outside
+      # the folder.
+      - if: needs.gate.outputs.code == 'true'
+        name: two-party checker — every handed-over file refused for its own reason, every check bounded
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 -m unittest discover -s prep/demos/two-party-v0/hunt -p 'test_hunt_*.py'
+
       # The demo folders: a file of a listed video type, a flight log outside a
       # fixtures/ folder or over 300 KiB, and any file over 1 MiB (except a vendored file whose sha256 its
       # SHA256SUMS lists) are refused. Videos are kept outside git.

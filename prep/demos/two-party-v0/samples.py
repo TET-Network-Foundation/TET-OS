@@ -4,21 +4,27 @@
 Simulation, design sketch: not a format. Throwaway test keys, made-up content, a made-up chain.
 
     python3 samples.py make <dir>         write a sample set: three honest records and six broken ones
-    python3 samples.py check <folder>     check one sample folder; exit 0 only when there is no problem
+    python3 samples.py check <folder> [--pin-1 P] [--pin-2 P] [--chain C]
+                                          check one sample folder; exit 0 only when there is no problem
     python3 samples.py check-all <dir>    check every folder against its WHAT.txt; exit 1 on any DIFFERS
 
-`check` is a thin door to twoparty.check() and twoparty.report(): it reads a folder and prints what
-they print, wording unchanged. There is no check logic in this file.
+`check` reads a folder through twoparty.read_input() (every file, within its bound) and prints what
+twoparty.check() finds through twoparty.report(), after two lines: FROM, where the pins and the chain
+came from, and CHAIN, the chain everything is checked under. The pins and the chain are taken from the
+folder unless --pin-1, --pin-2 or --chain names a file kept outside it; FROM then says which came from
+where, and when any came from the folder, that the folder vouches for itself. There is no check logic
+in this file.
 
 A sample folder holds what a third party needs, and no private key:
 
     record.bin            the record's exact bytes
     sig-a.json, sig-b.json  each party's envelope (Ed25519 and ML-DSA-44 halves), by party letter
-    pin-1.txt, pin-2.txt  the two pins (both key ids of each party), as handed over outside the folder
+    pin-1.txt, pin-2.txt  the two pins (both key ids of each party); a checker who holds the pins from
+                          elsewhere gives those with --pin-1 and --pin-2 instead
     chain.json            the made-up chain every envelope is bound to
     export-1/, export-2/  each party's notebook export (notebook.py export: device.key is never in it)
-    WHAT.txt              line 1: what was done to it; then the exact lines check must print before
-                          "Shows:"
+    WHAT.txt              line 1: what was done to it; then the exact lines check must print from
+                          its SIGNATURES line to "Shows:"
 
 `make` writes the expected lines of WHAT.txt from what was done to the sample, never by running the
 check. Keys, hashes, permit ids and which side is a or b are new in every run; the folder names, the
@@ -37,6 +43,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -61,57 +68,185 @@ BYTES_REFUSAL = "record is not the {n} bytes this envelope signed"
 # ── check ─────────────────────────────────────────────────────────────────────────────────────
 
 
+FROM_FOLDER = ("FROM: the pins and the chain id came from this folder, so the folder vouches for itself; "
+               "give --pin-1, --pin-2 and --chain kept outside it to check against what you hold")
+FROM_OUTSIDE = "FROM: the pins and the chain id came from outside this folder (--pin-1, --pin-2, --chain)"
+VERDICT = ("SIGNATURES:", "LOGS:", "RECORD:")
+MAX_FOLDERS = 16  # folders check-all reads
+
+
+def is_outside(path, folder):
+    """Whether the file at `path` is not one of the folder's files: by its resolved path and by its
+    (device, inode) against the folder's own files that the check reads, so a symlink or a hard link
+    to one of them is inside."""
+    real, root = os.path.realpath(path), os.path.realpath(folder)
+    if os.path.commonpath([real, root]) == root:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return True  # read_input says it is missing
+    for n in FILES:
+        try:
+            e = os.lstat(os.path.join(folder, n))
+        except OSError:
+            continue
+        if (e.st_dev, e.st_ino) == (st.st_dev, st.st_ino):
+            return False
+    return True
+
+
+class Inputs:
+    """What a check of one folder starts from: every file read through twoparty.read_input()."""
+
+    def __init__(self, folder, pin_paths=(None, None), chain_path=None):
+        self.unread = []  # NotChecked problems
+        self.record = self.get(folder, "record.bin", "record")
+        self.sigs = {}
+        for p in ("a", "b"):
+            path = os.path.join(folder, f"sig-{p}.json")
+            if not os.path.lexists(path):
+                continue
+            try:
+                self.sigs[p] = tp.read_input(path, f"sig-{p}.json", "envelope")
+            except tp.Refused as e:
+                self.sigs[p] = tp.Unread(str(e))
+        self.pins, self.outside = [], []
+        for i, given in enumerate(pin_paths, start=1):
+            self.pins.append(self.get(folder, f"pin-{i}.txt", "pin", given, f"--pin-{i}"))
+            self.outside.append(bool(given))
+        self.chain_env = self.get(folder, "chain.json", "chain", chain_path, "--chain")
+        self.outside.append(bool(chain_path))
+        self.exports = {i: os.path.join(folder, n) for i, n in enumerate(EXPORTS)
+                        if os.path.lexists(os.path.join(folder, n))}
+
+    def get(self, folder, name, kind, given=None, option=None):
+        if given and not is_outside(given, folder):
+            self.unread.append(tp.NotChecked(f"{option}: the file given is in the folder being checked; give one kept outside it"))
+            return None
+        try:
+            return tp.read_input(given or os.path.join(folder, name), option if given else name, kind)
+        except tp.Refused as e:
+            self.unread.append(tp.NotChecked(str(e)))
+            return None
+
+    def from_line(self):
+        if not any(self.outside):
+            return FROM_FOLDER
+        if all(self.outside):
+            return FROM_OUTSIDE
+        names = ("pin-1", "pin-2", "the chain id")
+        inside = [n for n, o in zip(names, self.outside) if not o]
+        out = [n for n, o in zip(names, self.outside) if o]
+        return (f"FROM: {', '.join(inside)} came from this folder, so for {'it' if len(inside) == 1 else 'them'} the folder "
+                f"vouches for itself; {', '.join(out)} came from outside it")
+
+    def chain_line(self):
+        if self.chain_env is None:
+            return "CHAIN: none could be read, so nothing is checked under one"
+        return (f"CHAIN: {self.chain_env['TET_CHAIN_ID']}, genesis {self.chain_env['TET_GENESIS_HASH']}: "
+                "both signatures and every export are checked under it")
+
+    def checked(self):
+        if self.unread:
+            return list(self.unread), []
+        return tp.check(self.record, self.sigs, self.pins, self.chain_env, self.exports)
+
+
 def read_folder(folder):
-    """(record, sigs, pins, chain_env, exports) from a sample folder."""
-    with open(os.path.join(folder, "record.bin"), "rb") as f:
-        record = f.read()
-    sigs = {}
-    for p in ("a", "b"):
-        path = os.path.join(folder, f"sig-{p}.json")
-        if os.path.exists(path):
-            with open(path, "rb") as f:
-                sigs[p] = f.read()
-    pins = []
-    for i in (1, 2):
-        pins.append(nb.read_pin(os.path.join(folder, f"pin-{i}.txt")))
-    exports = {i: os.path.join(folder, n) for i, n in enumerate(EXPORTS) if os.path.isdir(os.path.join(folder, n))}
-    return record, sigs, pins, nb.chain_env(folder), exports
+    """(record, sigs, pins, chain_env, exports) from a sample folder, or Refused naming what could not
+    be read."""
+    i = Inputs(folder)
+    if i.unread:
+        raise tp.Refused("; ".join(i.unread))
+    return i.record, i.sigs, i.pins, i.chain_env, i.exports
 
 
-def check_folder(folder):
-    """(exit code, printed text): twoparty.check() over the folder, printed by twoparty.report()."""
-    record, sigs, pins, cenv, exports = read_folder(folder)
-    problems, notes = tp.check(record, sigs, pins, cenv, exports)
+def check_folder(folder, pin_paths=(None, None), chain_path=None):
+    """(exit code, printed text): FROM and CHAIN, then twoparty.check() over the folder, printed by
+    twoparty.report()."""
+    i = Inputs(folder, pin_paths, chain_path)
+    problems, notes = i.checked()
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
+        print(tp.printable(i.from_line()))
+        print(tp.printable(i.chain_line()))
         tp.report(problems, notes)
     return (0 if not problems else 1), out.getvalue()
 
 
+def verdict_part(lines):
+    """The lines from the first verdict line (SIGNATURES:) to "Shows:": what WHAT.txt holds."""
+    start = next((k for k, ln in enumerate(lines) if ln.startswith("SIGNATURES:")), len(lines))
+    end = lines.index("Shows:") if "Shows:" in lines else len(lines)
+    return lines[start:end]
+
+
 def before_shows(text):
-    lines = text.splitlines()
-    return lines[:lines.index("Shows:")] if "Shows:" in lines else lines
+    return verdict_part(text.splitlines())
 
 
-def cmd_check(folder):
-    rc, text = check_folder(folder)
+def cmd_check(folder, pin_paths=(None, None), chain_path=None):
+    rc, text = check_folder(folder, pin_paths, chain_path)
     sys.stdout.write(text)
     return rc
 
 
+def sample_folders(d):
+    """(names, problem): the folders of d that hold a WHAT.txt, at most MAX_FOLDERS; a symlink is named,
+    never followed."""
+    try:
+        names = tp.list_names(d, "the set", MAX_FOLDERS * 2)
+    except tp.Refused as e:
+        return [], str(e)
+    out = []
+    for n in names:
+        try:
+            st = os.lstat(os.path.join(d, n))
+        except OSError as e:
+            out.append((n, f"cannot be looked at ({e.strerror})"))
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            out.append((n, "is a symlink, not a folder; not opened"))
+        elif stat.S_ISDIR(st.st_mode):
+            try:
+                os.lstat(os.path.join(d, n, "WHAT.txt"))
+            except FileNotFoundError:
+                continue  # not a sample folder
+            except OSError as e:
+                out.append((n, f"cannot be looked into ({e.strerror})"))
+                continue
+            out.append((n, None))
+    if len(out) > MAX_FOLDERS:
+        return [], f"the set holds more than {MAX_FOLDERS} sample folders, the bound of check-all"
+    return out, None
+
+
 def cmd_check_all(d):
-    names = sorted(n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n, "WHAT.txt")))
+    names, why = sample_folders(d)
+    if why:
+        print(tp.printable(why))
+        return 1
     if not names:
-        print(f"no sample folders in {d}")
+        print("no sample folders here")
         return 1
     differs = 0
-    for n in names:
-        with open(os.path.join(d, n, "WHAT.txt"), encoding="utf-8") as f:
-            expected = f.read().splitlines()[1:]
+    for n, why in names:
+        if why is None:
+            try:
+                expected = tp.read_input(os.path.join(d, n, "WHAT.txt"), "WHAT.txt", "text").splitlines()[1:]
+            except tp.Refused as e:
+                why = str(e)
+        if why:
+            differs += 1
+            print(tp.printable(f"{n}: {why}; DIFFERS"))
+            continue
         got = before_shows(check_folder(os.path.join(d, n))[1])
         same = got == expected
         differs += not same
-        print(f"{n}: expected {' / '.join(expected[:2])}; got {' / '.join(got[:2])}; {'MATCH' if same else 'DIFFERS'}")
+        want = " / ".join(ln for ln in expected if ln.startswith(VERDICT))
+        have = " / ".join(ln for ln in got if ln.startswith(VERDICT))
+        print(tp.printable(f"{n}: expected {want}; got {have}; {'MATCH' if same else 'DIFFERS'}"))
     return 1 if differs else 0
 
 
@@ -169,17 +304,21 @@ def swap_half(env_bytes, other_bytes, prefix):
     return json.dumps(env).encode()
 
 
-def verdict_lines(sig_problems=(), log_problems=(), notes=()):
+def verdict_lines(sig_problems=(), log_problems=(), notes=(), record_problems=(), exports_given=True):
     """The lines report() prints before "Shows:" for these problems, written from what was done to the
-    sample (the same two-line wording as twoparty.verdict, typed out here, not called)."""
-    if log_problems:
+    sample (the same wording as twoparty.verdict, typed out here, not called)."""
+    if record_problems:
+        second = "LOGS: not checked: the record is not a v0 record"
+    elif log_problems:
         second = "LOGS: conflict at " + ", ".join(sorted({x.split(":")[0] for x in log_problems})) + " (cause not shown)"
     elif sig_problems:
-        second = "LOGS: not checked"
+        second = ("LOGS: not judged, the signatures are not valid; "
+                  + ("no conflict in the exports of a, b" if exports_given else "no export for a, b"))
     else:
         second = "LOGS: as promised"  # every sample here without a problem has both exports
     first = "SIGNATURES: invalid" if sig_problems else "SIGNATURES: valid"
-    return [first, second] + ["  " + x for x in list(sig_problems) + list(log_problems) + list(notes)]
+    third = ["RECORD: not a v0 record"] if record_problems else []
+    return [first, second] + third + ["  " + x for x in list(record_problems) + list(sig_problems) + list(log_problems) + list(notes)]
 
 
 class Maker:
@@ -299,7 +438,7 @@ class Maker:
         notes = [f"{p}: no export, so nothing here shows that {p} kept this record" for p in (self.letter(third, A), self.letter(third, B))]
         self.write("broken-c-summary-changed",
                    "broken: the summary was changed after both sides signed; no exports are given, so the result is the signatures alone",
-                   changed, third_sigs, (A, B), (None, None), verdict_lines(sig_lines, (), notes))
+                   changed, third_sigs, (A, B), (None, None), verdict_lines(sig_lines, (), notes, exports_given=False))
 
         # (d): a second record citing the permit honest-2-permit already used. Both sides sign it through
         # sign(); notebook.py refuses the second use, so the permit holder writes its entry by hand.
@@ -342,7 +481,7 @@ class Maker:
         self.write("broken-f-one-key-both-parties",
                    "broken: the record names the same key for both parties, and both pins are that key's",
                    rec, {"a": s, "b": s}, (A, A), (self.export(A), self.export(A)),
-                   verdict_lines(["record: parties are not two keys in key-id order"]))
+                   verdict_lines(record_problems=["record: parties are not two keys in key-id order"]))
 
     def close(self):
         shutil.rmtree(self.t)
@@ -377,14 +516,27 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for c, h in (("make", "dir"), ("check", "folder"), ("check-all", "dir")):
-        sub.add_parser(c).add_argument(h)
+        sp = sub.add_parser(c)
+        sp.add_argument(h)
+        if c == "check":
+            for n in ("--pin-1", "--pin-2"):
+                sp.add_argument(n, metavar="FILE", help="a pin file kept outside the folder, in place of the folder's own")
+            sp.add_argument("--chain", metavar="FILE", help="a chain.json kept outside the folder, in place of the folder's own")
     a = ap.parse_args(argv)
     if a.cmd == "make":
         return cmd_make(a.dir)
     if a.cmd == "check":
-        return cmd_check(a.folder)
+        return cmd_check(a.folder, (a.pin_1, a.pin_2), a.chain)
     return cmd_check_all(a.dir)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except tp.nb.Fail as e:  # tet-cli missing or failing: this machine, not the folder
+        print(f"cannot check: {tp.printable(str(e).replace(os.path.expanduser('~'), '~'))}", file=sys.stderr)
+        sys.exit(2)
+    except Exception as e:  # a fault in this tool: exit 2, never 1, so it is never taken for a verdict
+        print(f"cannot check: internal error ({type(e).__name__}); this is a fault in the checker, not a verdict",
+              file=sys.stderr)
+        sys.exit(2)

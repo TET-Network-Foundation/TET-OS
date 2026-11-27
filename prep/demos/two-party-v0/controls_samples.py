@@ -7,6 +7,7 @@ reported, and the script exits 1.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,13 +72,34 @@ CONTROLS = [
       "test_b_ml_dsa_half_of_another_record_is_refused_for_that_half",
       "test_c_summary_changed_after_signing_is_refused_by_both_signatures"]),
     ("twoparty: the exports are not checked", "twoparty.py",
-     "problems += log_problems(p, rec, h, exports[i], pins[i])", "pass",
+     "problems += log_problems(p, rec, h, exports[i], pins[i], chain_env)", "pass",
      ["test_d_second_use_of_a_permit_is_a_log_conflict_at_the_permit_holder",
       "test_e_record_number_past_the_next_one_is_a_log_conflict_at_that_side"]),
     ("twoparty: two different Ed25519 keys in key-id order are not required", "twoparty.py",
      'if not rec["a.ed"] < rec["b.ed"]:', "if False:",
      ["test_f_one_key_for_both_parties_is_refused_as_a_record"]),
 ]
+
+
+def last_line(err, name):
+    """How the named test ended: 'FAIL' or 'ERROR' and the last line of its report in unittest's stderr
+    (the assertion's message, or the exception that ended it), or None when it did not fail."""
+    m = re.search(rf"^(FAIL|ERROR): {re.escape(name)} .*?\n(.*?)(?=^={{20,}}$|^-{{20,}}\nRan |\Z)", err, re.M | re.S)
+    if not m:
+        return None
+    lines = [ln for ln in m.group(2).splitlines() if ln.strip() and not ln.startswith("-" * 20)]
+    return m.group(1), (lines[-1].strip() if lines else "")
+
+
+def ending(err, name, rc):
+    """One line saying how the named test ended, for the control report."""
+    end = last_line(err, name)
+    if end:
+        return f"{end[0]}: {end[1]}"
+    if rc == 0:
+        return "passed"
+    tail = [ln for ln in err.split("\n----------------------------------------------------------------------\nRan ")[0].splitlines() if ln.strip()]
+    return "did not reach its assertion: " + (tail[-1].strip() if tail else "no output")
 
 
 def copy_tree(t):
@@ -111,6 +133,7 @@ def main():
                 ok = r.returncode != 0 and f"FAIL: {test} " in r.stderr and "ERROR: " not in r.stderr
                 bad += not ok
                 print(f"{'FAILS as it must' if ok else 'DOES NOT FAIL AS IT MUST'}: {what}: {test}")
+                print(f"    {ending(r.stderr, test, r.returncode)}")
                 if not ok:
                     print(r.stderr[-1500:])
         finally:

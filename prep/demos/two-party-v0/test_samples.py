@@ -91,10 +91,14 @@ class Samples(unittest.TestCase):
         rc, out, _ = run("check", self.folder(name))
         self.assertEqual(rc, 1 if problems else 0)
         lines = out.splitlines()
-        shown = lines[:lines.index("Shows:")]
-        self.assertEqual(shown[2:], ["  " + x for x in list(problems) + list(notes)])
+        # v0.3: two lines before the verdict say where the pins and the chain came from (here, the folder).
+        self.assertTrue(lines[0].startswith("FROM: the pins and the chain id came from this folder"), lines[0])
+        self.assertTrue(lines[1].startswith("CHAIN: tet-two-party-samples, genesis "), lines[1])
+        shown = lines[2:lines.index("Shows:")]
+        verdict = [ln for ln in shown if not ln.startswith("  ")]
+        self.assertEqual(shown[len(verdict):], ["  " + x for x in list(problems) + list(notes)])
         self.assertEqual(self.what(name)[1:], shown)
-        return shown[:2]
+        return verdict
 
     # ── the set ──
 
@@ -235,12 +239,12 @@ class Samples(unittest.TestCase):
     def test_a_ed25519_half_of_another_record_is_refused_for_that_half(self):
         p = self.one_half_swapped("broken-a-ed25519-half", nb.ED)
         self.assertEqual(self.assert_refused("broken-a-ed25519-half", [f"{p}: signature: {ED_REFUSAL}"]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: invalid", "LOGS: not judged, the signatures are not valid; no conflict in the exports of a, b"])
 
     def test_b_ml_dsa_half_of_another_record_is_refused_for_that_half(self):
         p = self.one_half_swapped("broken-b-ml-dsa-half", nb.ML)
         self.assertEqual(self.assert_refused("broken-b-ml-dsa-half", [f"{p}: signature: {ML_REFUSAL}"]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: invalid", "LOGS: not judged, the signatures are not valid; no conflict in the exports of a, b"])
 
     def test_c_summary_changed_after_signing_is_refused_by_both_signatures(self):
         record, sigs, _, _, exports = self.load("broken-c-summary-changed")
@@ -254,7 +258,7 @@ class Samples(unittest.TestCase):
         why = f"signature: record is not the {len(h3_record)} bytes this envelope signed"
         self.assertEqual(self.assert_refused("broken-c-summary-changed", [f"{a}: {why}", f"{b}: {why}"],
                                              [f"{p}: no export, so nothing here shows that {p} kept this record" for p in (a, b)]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: invalid", "LOGS: not judged, the signatures are not valid; no export for a, b"])
 
     def test_d_second_use_of_a_permit_is_a_log_conflict_at_the_permit_holder(self):
         name = "broken-d-permit-used-twice"
@@ -284,8 +288,9 @@ class Samples(unittest.TestCase):
         fields = tp.decode_netstrings(record)
         self.assertEqual(fields[1:5], fields[5:9])
         self.assertEqual(pins[0], pins[1])
+        # v0.3: both envelopes verify over these bytes; it is the record that is refused, not a signature.
         self.assertEqual(self.assert_refused(name, ["record: parties are not two keys in key-id order"]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: valid", "LOGS: not checked: the record is not a v0 record", "RECORD: not a v0 record"])
 
     def test_make_refuses_an_existing_folder(self):
         rc, out, _ = run("make", self.set)

@@ -13,8 +13,8 @@ and the exports checks it with no key.
 
 The pre-image is netstrings in a fixed order: the tag `tet-demo/two-party-record/v0.1`, each party's two
 key ids, the record number it will write at and the hash of its record before that, the agreed hash, a
-summary (NFC, single spaces, no control characters, at most 200 bytes; refused otherwise, never
-normalised), and an optional one-time permit (which party holds it, its id). No time, place or name.
+summary (printable ASCII, U+0020 to U+007E, single spaces, none leading or trailing, at most 200
+bytes; refused otherwise, never changed), and an optional one-time permit (which party holds it, its id). No time, place or name.
 
 Changes in v0.1:
 
@@ -39,6 +39,44 @@ Changes in v0.2 (the record bytes are the same as in v0.1; only the signer's sid
 - `append()` checks after writing that the entry landed at the number the record names. Another write in
   between is found and refused, not prevented.
 
+Changes in v0.3 (the record bytes and every signature are the same as in v0.2; only the checker changed):
+
+- every file handed to the check is read through one function, `read_input()`. It looks at the file
+  first (lstat), so a symlink, FIFO, device, socket or folder is refused by name and never opened; then it
+  holds the file to a stated size, strict UTF-8 and JSON (no key twice, no NaN, nesting at most 16 deep)
+  and the exact types its kind needs (`true` is not `1`, `2.0` is not `2`). Whatever the input, the check
+  ends with a problem line naming the file, never a traceback, and never prints a path of the checking
+  machine. Every printed line goes through one escape: a character outside printable ASCII is written as
+  `\xNN`, `\uNNNN` or `\UNNNNNNNN`;
+- an export is read whole, within the bounds below, into a private copy, and only that copy is walked;
+- an export is checked under the chain the record is checked under; an export whose `chain.json` names
+  another chain is a log conflict;
+- an export entry may cite a permit only if the record names that party's permit;
+- the summary rule is printable ASCII (it was NFC, no control or format characters, no other spaces).
+  The old rule asked the checker's Unicode tables, so the same signed bytes got exit 0 on one Python and
+  exit 1 on another (Unicode 16 moved a combining mark; Unicode 14 made a code point a format character).
+  Printable ASCII is the one repertoire whose every property is the same in every Unicode version and
+  every language a checker may be written in. A summary outside it is refused, and the refusal names
+  the first byte that is not allowed and its offset; the agreed document, named by its hash, can be in
+  any language. Printable ASCII only is a stated limit of v0.3: a summary in any other script cannot be
+  signed (see "Open questions");
+- `check` prints two lines before the verdict: `FROM`, where the pins and the chain came from, and
+  `CHAIN`, the chain everything is checked under. `--pin-1`, `--pin-2` and `--chain` take them from
+  files kept outside the folder;
+- the verdict says what was done. `LOGS: not checked` only when the logs were not walked; after a bad
+  signature the exports are still walked and the line says `LOGS: not judged, the signatures are not
+  valid; ...`. Bytes that are not a v0 record print `RECORD: not a v0 record`, and `SIGNATURES:` then
+  says what the two envelopes are over those bytes;
+- an `export-1` or `export-2` that is a file, not a folder, is a log conflict, not a missing export;
+- a genesis hash is read in one form only, 64 lowercase hex digits without `0x`, in the folder's
+  `chain.json`, in `--chain` and in each export's `chain.json`. Any other form (`0x` in front, capital
+  letters, another length) is refused, and the problem line names the form. tet-cli itself is more
+  lenient today: it takes capitals as the same chain and `0x` as another. This check is stricter on
+  purpose, so that two chains are the same exactly when their bytes are, and it does not guess what a
+  signer meant;
+- a JSON integer may have up to 4300 digits, the bound at which Python 3.11 and later (and so
+  `notebook.py verify` there) already refuse to read one; a longer one is refused on every Python.
+
 ## Run the tests
 
 ```sh
@@ -48,7 +86,7 @@ TET_CLI=$PWD/target/release/tet-cli python3 prep/demos/two-party-v0/controls.py
 ```
 
 `test_twoparty.py`: 54 tests through the real notebook.py and tet-cli. Each refusal test asserts the
-exact list of problems. `controls.py`: 37 controls; each removes one check in a scratch copy, and every
+exact list of problems. `controls.py`: 35 controls; each removes one check in a scratch copy, and every
 test it lists must then fail on its own.
 `Reservation.test_on_v01_two_deals_at_one_position_frame_the_honest_side` runs the two-deals case on v0.1's
 code, loaded from commit 1d3186a0. A clone of the public repository does not hold that commit, so there this one test is skipped and prints why, and 53 run.
@@ -76,11 +114,30 @@ A folder holds the record's bytes (`record.bin`), both signatures (`sig-a.json`,
 pins (`pin-1.txt`, `pin-2.txt`), the chain the signatures are bound to (`chain.json`), each side's
 notebook export (`export-1/`, `export-2/`; `broken-c-summary-changed` has none, so that its result is
 the signatures alone) and `WHAT.txt`: one line on what was done to it, then the exact lines `check` must
-print before "Shows:". No folder holds a private key.
+print from its `SIGNATURES:` line to "Shows:". No folder holds a private key.
 
-`check` prints what `twoparty.check()` finds, through `twoparty.report()`, wording unchanged, and exits
-0 only when there is no problem. `check-all` prints one line per folder (name, expected, got, MATCH or
-DIFFERS) and exits 1 on any DIFFERS.
+`check` prints a `FROM` line and a `CHAIN` line, then what `twoparty.check()` finds, through
+`twoparty.report()`, and exits 0 only when there is no problem (1 when there is one; 2 when it could not
+run, for example without tet-cli). `check-all` prints one line per folder (name, expected verdict
+lines, the verdict lines got, MATCH or DIFFERS) and exits 1 on any DIFFERS. It compares the lines from
+`SIGNATURES:` to "Shows:" with lines 2 on of `WHAT.txt`. It opens only folders directly in the set,
+never a symlink, and reads `WHAT.txt` through `read_input()` like every other file.
+
+### Pins from outside
+
+Taken from the folder, the pins and the chain id are the folder's own word: whoever made the folder
+chose them, and the first line says so (`FROM: the pins and the chain id came from this folder, so the
+folder vouches for itself`). A checker who holds the parties' pins and the chain from elsewhere gives
+those:
+
+```sh
+python3 prep/demos/two-party-v0/samples.py check samples-out/honest-1 \
+    --pin-1 /kept/elsewhere/pin-1.txt --pin-2 /kept/elsewhere/pin-2.txt --chain /kept/elsewhere/chain.json
+```
+
+A file given this way must not be in the folder checked (by its resolved path, or as a link to one of
+the folder's files); then `FROM` names which came from outside. The pin given as `--pin-1` takes the
+place of `pin-1.txt`, and so on.
 
 The keys, hashes and permit ids are new in every run, and so is which side is `a` and which is `b`
 (the side whose Ed25519 key id sorts lower is `a`). The folder names, the first line of each `WHAT.txt`
@@ -100,8 +157,108 @@ tet-cli directly. Samples (d), (e) and (f) are made by a side acting outside thi
 `append()`, which would refuse them: (d) and (e) write their own notebook entry, (e) and (f) sign with
 tet-cli directly. A side with its own key can always do that; the check is what finds it.
 
-`check` also exits 0 when an export is missing and nothing else is wrong; the second line then says
+`check` also exits 0 when an export is missing and nothing else is wrong; the `LOGS:` line then says
 which side gave no export.
+
+### Bounds
+
+Every loop the input drives has a bound, and a problem line names the bound when it is hit:
+
+| what | bound |
+|---|---|
+| `record.bin` | 4096 bytes (the longest v0 record is under 1.2 kB) |
+| `sig-a.json`, `sig-b.json`, every envelope in an export | 65536 bytes |
+| `pin-1.txt`, `pin-2.txt` | 256 bytes |
+| `chain.json` | 4096 bytes |
+| `WHAT.txt` | 16384 bytes |
+| one export entry or permit | 65536 bytes |
+| JSON nesting, in any file | 16 levels |
+| entries in one export | 20 |
+| entries citing a permit, in one export | 4 |
+| permit files in one export | 4 |
+| names in one export's `records/` folder | 76 |
+| `chain.txt` | 65 bytes per entry, 1300 bytes |
+| sample folders `check-all` reads | 16 |
+| digits of one JSON integer | 4300 (a fraction or exponent is bounded by its file's size) |
+
+The check runs tet-cli once per signature: two for the record, then, for each export, one per entry and
+one per permit citation. At the bounds that is 2 + 2 x (20 + 4) = 50 runs, and that count is the bound
+the tests hold the check to: they count the tet-cli runs, which do not change with the load of the
+machine, and do not time it. The time is measured, not asserted. `bounds.py` builds that worst case (two
+exports of 20 entries, 4 of them citing a permit) and prints the time one check took, the load average
+and the number of tet-cli runs. The aim is one check in under 30 s on a quiet machine; run `bounds.py`
+when nothing else is running to see it. On the Mac this was written on, with other jobs
+running (load average 13 to 16), it took 23.8 s; one tet-cli run took 0.5 to 0.6 s then and 0.18 s
+when the Mac was quieter. It was not measured with nothing else running; at a load average near 50 the
+same check took 60 s. `check-all` runs one check per folder, so its bound is 16 times that of one check
+(800 tet-cli runs). `check-all` over the nine samples took 63 s to 105 s here at load averages of
+30 to 50.
+
+## Check it without this tool
+
+What an independent checker needs to reach the same verdict lines, from the files alone.
+
+1. **tet-cli and the chain.** `tet-cli agent verify --sig <envelope> --payload <file>` needs the chain
+   in its environment: `TET_CHAIN_ID` set to `chain_id` and `TET_GENESIS_HASH` to `genesis_hash` from
+   `chain.json` (an object with exactly those two string keys: `chain_id` 1 to 128 printable ASCII
+   characters without spaces; `genesis_hash` exactly 64 lowercase hex digits, no `0x`; any other form is
+   refused, even where tet-cli would take it). Without them it stops (exit 101), and under another chain it refuses every envelope.
+   tet-cli checks each half against the public key the envelope carries, and that the key id it names
+   is that key's; it prints `FAIL: <reason>` and exits non-zero when it refuses. It does not need the
+   network for `verify`.
+2. **Pins.** A pin file is two lines, each ending in LF (the last LF may be left out):
+   `tet-ed25519:<64 lowercase hex>` and `tet-mldsa44:<64 lowercase hex>`. Nothing else, no CR.
+3. **The record.** `record.bin` is netstrings, `<decimal length>:<bytes>,`, no leading zero in a length:
+   the tag `tet-demo/two-party-record/v0.1`, then `a.ed`, `a.ml`, `a.seq`, `a.prev`, `b.ed`, `b.ml`,
+   `b.seq`, `b.prev`, `agreed`, `summary`, `permit.party`, `permit.id`, all UTF-8, nothing after. Key ids
+   as in a pin; `seq` a decimal number from 1, no leading zero, at most 18 digits; `prev` and `agreed`
+   64 lowercase hex; `a.ed` sorts before `b.ed` (byte order), and `a.ml` differs from `b.ml`; the
+   summary as above; `permit.party` and `permit.id` both empty, or `a`/`b` and 32 lowercase hex. Bytes
+   that break any of this are not a v0 record (`RECORD: not a v0 record`).
+4. **Which side is which.** Party `a` is the one whose Ed25519 key id sorts lower; `sig-a.json` is its
+   envelope. Each pin must be one party's two key ids, and the two pins two different parties.
+5. **A signature is valid** when tet-cli accepts the envelope over the exact bytes of `record.bin`, its
+   `payloadType` is `application/vnd.tet.demo-two-party-v0.1`, and the envelope's `signatures` list holds
+   exactly one `tet-ed25519:` key id and exactly one `tet-mldsa44:` key id, equal to that party's pin.
+6. **An export** (`export-1/` for the party of `pin-1.txt`, `export-2/` for `pin-2.txt`) holds
+   `chain.json` (the same chain as the record's), `chain.txt` (one line per entry: the SHA-256 of the
+   entry's bytes, 64 lowercase hex and LF), `records/<n>.json` and `records/<n>.json.sig.json` for
+   n = 1, 2, ... (no gap, no leading zero), and `permits/<id>.json` with `permits/<id>.json.sig.json`.
+   `records/<n>.hash.sig.json` (a stamp) may be there and is not read; a file named `.DS_Store` is
+   ignored anywhere in an export; any other name is refused, at the top of the export as well.
+   Every entry is walked, also those after the record's number, and `chain.txt` has exactly one line per
+   entry.
+   An entry is canonical JSON: keys sorted, no spaces, `,` and `:` as separators, only ASCII (others
+   written `\uXXXX`), as Python's `json.dumps(obj, sort_keys=True, separators=(",", ":"),
+   ensure_ascii=True)` writes it. A JSON integer has at most 4300 digits, no key is in an object twice,
+   nesting is at most 16 levels. The fields checked: `v` the integer 1, `kind` `tet_machine_log_v1`,
+   `seq` the integer n, `prev` the SHA-256 of entry n-1's bytes (64 zeros for entry 1), and `permit`, a
+   string, when it cites one. notebook.py also writes `reading` and `clock_utc`; the check does not
+   require them (except `reading` in the record's own entry, step 7), and other keys are allowed. Each entry's envelope is the party's own (both halves, its pin), with
+   `payloadType` `application/vnd.tet.machine-log+json`, over the entry's exact bytes.
+7. **The record in the log.** Entry `<party>.seq` exists, its `prev` is `<party>.prev`, and its
+   `reading` is an object whose `value` is `two-party <SHA-256 of record.bin>` (lowercase hex) and whose
+   `unit` is `two-party-v0.1`.
+   If the record names this party's permit, the entry's `permit` is `permit.id`; otherwise the entry has
+   no `permit`.
+8. **A permit cited** is `permits/<id>.json`: canonical JSON with exactly the keys `kind`
+   (`tet_machine_permit_v1`), `permit_id` (the same id), `action` (1 to 64 of `A-Z a-z 0-9 . _ -`) and
+   `expires_seq` (an integer), signed
+   by the same party (`payloadType` `application/vnd.tet.machine-permit+json`); the citing entry's `seq`
+   is at most `expires_seq`, and no earlier entry of that export cites the same id.
+9. **The verdict lines.** `SIGNATURES: valid` when 5 holds for both sides, `invalid` when it does not
+   for one, `not checked` when `record.bin`, a pin or `chain.json` could not be read. `LOGS:` is
+   `conflict at <letters> (cause not shown)` when 6 to 8 fail for an export given; `as promised` when
+   both exports were given and hold; `as promised where an export was given; no export for <letters>`;
+   `not judged, the signatures are not valid; ...` when the signatures are not valid (the rest says what
+   the exports showed); `not checked: ...` when the logs were not walked, with the reason;
+   `not checked at <letters>: the export's chain.json is not in the one form this check reads` when an
+   export's genesis hash is written another way (nothing in that export was walked). A log
+   conflict is shown even when a signature is also invalid. `SIGNATURES: not checked` also when the
+   record does not name the two pins given. Letters are joined with `, `. A third line,
+   `RECORD: not a v0 record`, comes when 3 fails. The indented lines after the verdict give the reasons
+   in this tool's words; another checker may word them differently, and only the verdict lines are the
+   result.
 
 What the samples do not show: the content is made up, the keys are throwaway test keys on a made-up
 chain, and the layout of a folder is a sketch, not a format.
@@ -122,6 +279,7 @@ folder, date after 1970, or number near the time it was made) must fail.
 - which two keys the record names, that they are the two pins given, and that the parties name two different keys of each kind
 - with a party's export: that this export holds the record at the named number, after the named record
 - with a cited permit and that party's export: that this export cites the permit once, from that record
+- that both signatures and every entry of an export given are bound to the one chain the check names (its id and genesis hash)
 
 ## Does not show
 
@@ -140,10 +298,19 @@ folder, date after 1970, or number near the time it was made) must fail.
 - that anyone but the device allowed anything: the permit is signed by the same key that cites it, and its terms are not in the record
 - that a permit was not used in another notebook: once is once per notebook
 - privacy of the rest of the log: an export holds the whole log, and the same two key ids link every record of one pair
-- that the summary looks like what it says: control and format characters are refused, but look-alike letters and other invisible fillers pass
+- that the summary looks like what it says: it is printable ASCII, so nothing in it is invisible, but it can still mislead
 - that the summary holds no name: the tool cannot tell
 - anything against a quantum forger for a checker whose pins came over a channel such a forger can fake
+- with pins or a chain taken from the folder checked: that they are the parties' keys or the chain they meant; the folder vouches for itself
+- anything about an export longer than the bounds of this check (entries, permit citations, permits, bytes): it is refused, not read
 - that the format is final: this is a design sketch in review
 
 The per-half signature check is tet-cli's. The tests break each half alone, with a valid half by the
 same key over another record; the control for them can only remove the call to tet-cli.
+
+## Open questions
+
+- The summary rule. Printable ASCII is the v0.3 rule because it does not depend on any Unicode table.
+  A summary in another script needs a rule that does not either: a fixed, written list of the code
+  points that are refused, the same for every checker in every language. That waits for the outside
+  reader's result.
