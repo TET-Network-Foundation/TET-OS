@@ -397,6 +397,9 @@ def record_shape_problem(side, bodies):
         missing = [k for k in RECORD_FIELDS if k not in rec]
         if missing:
             return f"{where}: has no {missing[0]!r} field"
+        bad_type = next((k for k in ("v", "seq") if type(rec[k]) is not int), None)  # True and 1.0 equal 1
+        if bad_type:
+            return f"{where}: its {bad_type} is not a whole number as make writes it"
         reading = rec["reading"]
         if not isinstance(reading, dict):
             return f"{where}: its reading is not an object"
@@ -413,6 +416,34 @@ def record_shape_problem(side, bodies):
             return f"{where}: its reading's unit or value is not text"
         if not isinstance(rec["clock_utc"], str) or not CLOCK_UTC.fullmatch(rec["clock_utc"]):
             return f"{where}: its clock_utc is not a UTC time in the form YYYY-MM-DDTHH:MM:SSZ"
+    return None
+
+
+LOG_TOP = ("chain.json", "chain.txt", "permits", "records")
+RECORD_FILE = re.compile(r"([0-9]+)\.json(\.sig\.json)?")
+
+
+def log_files_problem(pkg, side):
+    """The refusal for a side's log folder holding anything but the notebook's own files, or None: at its top
+    chain.json, chain.txt, permits/ and records/; in records/ only N.json and its envelope N.json.sig.json,
+    each envelope beside its record. Anything else there (a signed envelope with no record, a hash stamp, a
+    note) would be a statement the check does not read."""
+    d = os.path.join(pkg, side)
+    try:
+        top = sorted(os.listdir(d))
+        recs = sorted(os.listdir(os.path.join(d, "records"))) if os.path.isdir(os.path.join(d, "records")) else []
+    except OSError:
+        return None  # an unlistable folder is refused by package_entries; a missing one by chain_of
+    other = next((n for n in top if n not in LOG_TOP), None)
+    if other is not None:
+        return f"{side}/{other}: not one of the log's own files (chain.json, chain.txt, permits, records); refused"
+    for n in recs:
+        m = RECORD_FILE.fullmatch(n)
+        if not m:
+            return f"{side}/records/{n}: not a record (N.json) or its envelope (N.json.sig.json); refused"
+        if m.group(2) and f"{m.group(1)}.json" not in recs:
+            return (f"{side}/records/{n}: an envelope with no record {m.group(1)}.json beside it, so the check "
+                    f"would not read what it signs; refused")
     return None
 
 
@@ -776,6 +807,10 @@ def chain_of(pkg, side):
         raise Fail(bad) from None
     if not isinstance(c, dict) or "chain_id" not in c or "genesis_hash" not in c:
         raise Fail(bad)
+    extra = sorted(set(c) - {"chain_id", "genesis_hash"})
+    if extra:
+        raise Fail(f"{side}: chain.json holds the field {extra[0]!r} besides chain_id and genesis_hash; a field the "
+                   f"check does not read is refused")
     for k in ("chain_id", "genesis_hash"):
         if not isinstance(c[k], str) or not CHAIN_VALUE.fullmatch(c[k]):
             raise Fail(f"{side}: chain.json: {k} is not a string of 1 to 256 printable ASCII characters; refused")
@@ -864,7 +899,8 @@ def check(pkg, robot_pin=None, customer_pin=None):
             bad_envelope = envelope_problem(pkg, "robot-log") or envelope_problem(pkg, "customer-log")
             if bad_envelope:
                 return [bad_envelope], None
-            permits = permits_problem(pkg, "robot-log") or permits_problem(pkg, "customer-log")
+            permits = (log_files_problem(pkg, "robot-log") or log_files_problem(pkg, "customer-log") or
+                       permits_problem(pkg, "robot-log") or permits_problem(pkg, "customer-log"))
             if permits:
                 return [permits], None
             step = "robot-log"

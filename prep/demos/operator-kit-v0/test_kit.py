@@ -1437,5 +1437,50 @@ class Kit(unittest.TestCase):
         self.assertTrue(chain.startswith("CHAIN: not anchored."))
 
 
+    def test_a_chain_json_with_a_field_besides_its_two_is_refused(self):
+        with open(self.path("robot-log", "chain.json")) as f:
+            good = json.load(f)
+        text = json.dumps({**good, "anchored": {"block": 4242, "chain": "tet-mainnet"}})
+        for sides in (("robot-log", "customer-log"), ("customer-log",)):
+            with self.subTest(sides=sides):
+                self.setUp()
+                self.write_chain(sides, text)
+                self.assertEqual(check(self.pkg), ([f"{sides[0]}: chain.json holds the field 'anchored' besides "
+                                                    "chain_id and genesis_hash; a field the check does not read is "
+                                                    "refused"], None))
+
+    def test_a_signed_envelope_with_no_record_beside_it_is_refused(self):
+        """A copy of the customer's real, verifying envelope of record 1 put in as 2.json.sig.json with no 2.json:
+        the notebook lists only N.json, so without this rule it is never read."""
+        for side in ("robot-log", "customer-log"):
+            with self.subTest(side=side):
+                self.setUp()
+                n = self.records(self.pkg, side) + 1
+                shutil.copy(self.path(side, "records", "1.json.sig.json"), self.path(side, "records", f"{n}.json.sig.json"))
+                self.assertEqual(check(self.pkg), ([f"{side}/records/{n}.json.sig.json: an envelope with no record "
+                                                    f"{n}.json beside it, so the check would not read what it signs; "
+                                                    "refused"], None))
+
+    def test_a_file_in_a_log_folder_that_is_not_the_notebooks_is_refused(self):
+        cases = ((("robot-log", "note.sig.json"), "robot-log/note.sig.json: not one of the log's own files "
+                  "(chain.json, chain.txt, permits, records); refused"),
+                 (("customer-log", "records", "1.hash.sig.json"), "customer-log/records/1.hash.sig.json: not a "
+                  "record (N.json) or its envelope (N.json.sig.json); refused"))
+        for where, why in cases:
+            with self.subTest(where=where):
+                self.setUp()
+                with open(self.path(*where), "w") as f:
+                    f.write("{}\n")
+                self.assertEqual(check(self.pkg), ([why], None))
+
+
+    def test_a_record_whose_v_or_seq_is_not_a_whole_number_is_refused(self):
+        """true and 1.0 compare equal to 1, so the notebook's own seq and v checks let them through."""
+        for name, side, change, field in (("v-true", "robot-log", lambda r: r.update(v=True), "v"),
+                                          ("seq-float", "customer-log", lambda r: r.update(seq=float(r["seq"])), "seq")):
+            with self.subTest(name=name):
+                self.assert_record_refused(name, side, change, f"its {field} is not a whole number as make writes it")
+
+
 if __name__ == "__main__":
     unittest.main()

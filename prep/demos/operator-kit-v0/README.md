@@ -146,6 +146,10 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | a `chain.json` whose `chain_id` or `genesis_hash` is not a string of 1 to 256 printable ASCII characters (a number, a list, `null`, a NUL, a lone surrogate), on both sides alike or on one | `robot-log: chain.json: chain_id is not a string of 1 to 256 printable ASCII characters; refused` (the first side holding it) |
 | a `chain.json` naming a key twice | `robot-log: chain.json names a key twice, so which chain it names cannot be told; refused` (or `customer-log:`) |
 | a log folder missing | `robot-log: the folder is missing` (or `customer-log:`) |
+| a record in either log re-signed by its side's own key with a field `make` does not write (`"job": "J-0413"`, a `site` in the reading), another source, no `clock_utc` or one in another form | `robot-log: record 18: carries the field 'note', which no record of a package carries; ...` (or the reading's field, `has no 'clock_utc' field`, `its reading's source is 'sensor', ...`, `its clock_utc is not a UTC time ...`) |
+| a file in a log's `permits/` | `robot-log/permits/p1.json: a permit; a package's logs cite none, so a permit in one is a signed statement the check does not read; refused` |
+| a verifying envelope in `records/` with no record beside it, or another file in a log folder | `customer-log/records/2.json.sig.json: an envelope with no record 2.json beside it, so the check would not read what it signs; refused` (or `... not one of the log's own files ...`) |
+| `chain.json` with a field besides its two (`"anchored": {...}`) | `robot-log: chain.json holds the field 'anchored' besides chain_id and genesis_hash; a field the check does not read is refused` |
 | a reason quotes a newline, CR, U+2028 or U+2029 (a key id holding `\nVALID\n`) | printed escaped on its reason's one line (`\n`, `\u2028`), so no quoted text prints a line of its own |
 | a handed-over file makes a reading tool raise (a record of 500,000 nested brackets makes the JSON reader raise `RecursionError`) | `robot-log/records/3.json: could not be read: the check raised RecursionError while reading it, so it is refused`: `INVALID`, the same exit code as any other refusal, and no traceback |
 | an envelope of 500,000 nested brackets (`records/N.json.sig.json`) | `robot-log/records/3.json.sig.json: could not be read: ...`, naming the envelope, not its record |
@@ -172,7 +176,7 @@ A log of a job that never happened, signed the same way, checks `VALID`. That is
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail: 83 controls, each run by `controls.py` in two parts (`--part 1/2`, `--part 2/2`); the result on the commit is in its message. Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail: 96 controls, each run by `controls.py` in two parts (`--part 1/2`, `--part 2/2`); the result on the commit is in its message. Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -261,9 +265,12 @@ hand-over record, and nothing after it; the customer's log is exactly one record
 Any other record in either log makes the package INVALID, with one reason that names the record and why.
 
 Every field of every record is read too. A record is exactly what `make` has the notebook write: the fields
-`clock_utc`, `kind`, `prev`, `reading`, `seq`, `v` and no other; a reading of `source` (`stdin-json`),
+`clock_utc`, `kind`, `prev`, `reading`, `seq`, `v` and no other, `v` and `seq` whole numbers (not `true` or `1.0`); a reading of `source` (`stdin-json`),
 `unit` and `value` and no other; `clock_utc` in the form `YYYY-MM-DDTHH:MM:SSZ`; and no permit, because
-`make` cites none. Each log's `permits/` folder is empty. A record signed with an extra field
+`make` cites none. Each log's `permits/` folder is empty, and a log folder holds only the notebook's own
+files: `chain.json`, `chain.txt`, `permits/`, `records/`, and in `records/` only `N.json` and its envelope
+`N.json.sig.json`, each envelope beside its record (an envelope carries what it signs, so one with no record
+would be a statement nobody reads). `chain.json` holds `chain_id` and `genesis_hash` and nothing else. A record signed with an extra field
 (`"job": "J-0413"`, a `site` inside the reading, a permit whose action names another job) is refused
 naming the record and the field, also when every signature is valid.
 This is why the customer's cap is 1: a customer notebook that has signed anything else, even honestly, is
@@ -319,6 +326,8 @@ ids, each side's `seq` and `prev`, the agreed hash, the summary, any permit); `s
 | each log's `chain.txt` | its records | yes | the notebook's check |
 | every field of every record, in both logs | the fields `make` writes | yes | an extra or missing field, another source, a `clock_utc` in another form, or a permit is refused (What a log may hold) |
 | each log's `permits/` | "empty" | yes | any file there is refused |
+| each log folder and its `records/` | the notebook's own files, each envelope beside its record | yes | any other file, an envelope with no record, or a hash stamp is refused |
+| `chain.json`'s other fields (an `anchored` claim) | "none" | yes | a field besides `chain_id` and `genesis_hash` is refused |
 | `anchor/anchor.json` | "not anchored" | yes | anything else is refused |
 | `chain.json`'s chain id | the kit's own local chain, or any real chain | no | the two logs must agree with each other and every signature is verified for that chain, but the check does not know which chain is meant: a package signed for a chain id such as `tet-mainnet` checks VALID. Nothing in this version is on any chain |
 | a chunk's `t0` and `t1` | exactly the first and last line times | no | they must bound the lines' times (above); `make` writes them equal |

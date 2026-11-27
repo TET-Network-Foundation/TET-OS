@@ -366,7 +366,23 @@ CONTROLS = [
     ("times: lines split at CR too",
      'part.split(b"\\n")[:-1]', "part.splitlines()",
      ["Kit.test_a_cr_inside_a_line_does_not_start_a_line_for_the_times"]),
+    ("chain.json: a field besides its two allowed",
+     "    if extra:\n        raise Fail(f\"{side}: chain.json holds the field", "    if False:\n        raise Fail(f\"{side}: chain.json holds the field",
+     ["Kit.test_a_chain_json_with_a_field_besides_its_two_is_refused"]),
+    ("log folder: an envelope with no record allowed",
+     '        if m.group(2) and f"{m.group(1)}.json" not in recs:\n', "        if False:\n",
+     ["Kit.test_a_signed_envelope_with_no_record_beside_it_is_refused"]),
+    ("log folder: files that are not the notebook's allowed",
+     "            permits = (log_files_problem(pkg, \"robot-log\") or log_files_problem(pkg, \"customer-log\") or\n",
+     "            permits = (\n",
+     ["Kit.test_a_file_in_a_log_folder_that_is_not_the_notebooks_is_refused",
+      "Kit.test_a_signed_envelope_with_no_record_beside_it_is_refused"]),
+    ("record form: v and seq of any type that equals the number",
+     '        if bad_type:\n', "        if False:\n",
+     ["Kit.test_a_record_whose_v_or_seq_is_not_a_whole_number_is_refused"]),
 ]
+
+
 def run_tests(root, tests):
     r = subprocess.run([sys.executable, "-m", "unittest"] + [f"test_kit.{x}" for x in tests],
                        cwd=os.path.join(root, "prep", "demos", "operator-kit-v0"), capture_output=True, text=True,
