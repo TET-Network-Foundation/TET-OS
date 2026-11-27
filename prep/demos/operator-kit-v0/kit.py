@@ -60,7 +60,13 @@ nb = tp.nb
 CHAIN = {"TET_CHAIN_ID": "tet-operator-kit-local-sketch",
          "TET_GENESIS_HASH": hashlib.sha256(b"operator kit v0, no chain").hexdigest()}
 UNIT = "joblog-chunk"
-LINE = re.compile(r"joblog-chunk ([0-9]+) off=([0-9]+) len=([0-9]+) t0=([0-9]+) t1=([0-9]+) sha256=([0-9a-f]{64})")
+# Every number in a chunk line is written as make writes it, with no leading zero, so a chunk has one signed form,
+# and at most 15 digits: far over any job the check reads, and never near the size at which Python refuses to
+# turn digits into a number.
+N = r"(0|[1-9][0-9]{0,14})"
+LINE = re.compile(rf"joblog-chunk {N} off={N} len={N} t0={N} t1={N} sha256=([0-9a-f]{{64}})")
+# A line of job.log starts with its time in ms (as make writes it, '<ms> <event>'), then a space or the line's end.
+LINE_TIME = re.compile(rb"([0-9]{1,15})(?: |\Z)")
 ROOT_TAG = b"tet-demo/operator-kit/log-root/v0"
 DOC_TAG = "tet-demo/operator-kit/handover/v0"
 # The made-up job's id: the one place a job id is written. job.log, document.txt and the summary are all
@@ -80,10 +86,11 @@ MAX_LINE = 1024
 # The most records the check verifies in each side's log, counted before any record is verified. A record costs
 # one tet-cli verify, two if it cites a permit, so these two numbers bound the whole check (README, "Limits").
 # The robot's log of the made-up job holds 18 records (17 chunks and the hand-over); 54 is a job three times
-# as long. The customer's log honestly holds one record, the hand-over; 4 leaves room for a customer notebook
-# that has signed a few hand-overs, no more. A log holding more is refused, also an honest one.
+# as long. The customer's log holds exactly one record, the hand-over (README, "What a log may hold"): any
+# other record there is a signed statement the check would not read, so the cap is that one record. A log
+# holding more is refused, also an honest one.
 MAX_ROBOT_RECORDS = 54
-MAX_CUSTOMER_RECORDS = 4
+MAX_CUSTOMER_RECORDS = 1
 MAX_RECORDS = {"robot-log": MAX_ROBOT_RECORDS, "customer-log": MAX_CUSTOMER_RECORDS}
 # The longest the whole check took on the machine it was built on with both record caps full and every reading
 # citing a permit (README, "Limits"): the slowest of every run measured, one of them on a busy machine.
@@ -362,15 +369,126 @@ def outside_pins(pkg, robot_pin, customer_pin):
     return pins
 
 
+def reading_of(body):
+    """The reading of a verified record (canonical JSON, checked by the notebook) as (unit, value); a reading
+    that is not an object gives (None, None)."""
+    reading = json.loads(body).get("reading")
+    return (reading.get("unit"), reading.get("value")) if isinstance(reading, dict) else (None, None)
+
+
+# Every record of a package's two logs is exactly what make has the notebook write: these fields and no other,
+# a reading of these fields and no other, read from stdin-json, and no permit (make cites none). Any other
+# field is a signed statement the check would not read (another job, a site, a permit's action).
+RECORD_FIELDS = ("clock_utc", "kind", "prev", "reading", "seq", "v")
+READING_FIELDS = ("source", "unit", "value")
+CLOCK_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def record_shape_problem(side, bodies):
+    """The refusal for the first record of a verified log (`bodies`, by seq) that is not in the form make
+    writes, or None. One reason, naming the side, the record and the field."""
+    for s in sorted(bodies):
+        rec = json.loads(bodies[s])
+        where = f"{side}: record {s}"
+        extra = sorted(set(rec) - set(RECORD_FIELDS))
+        if extra:
+            return (f"{where}: carries the field {extra[0]!r}, which no record of a package carries; every signed "
+                    f"field is read, so a record holding one the check does not read is refused")
+        missing = [k for k in RECORD_FIELDS if k not in rec]
+        if missing:
+            return f"{where}: has no {missing[0]!r} field"
+        reading = rec["reading"]
+        if not isinstance(reading, dict):
+            return f"{where}: its reading is not an object"
+        extra = sorted(set(reading) - set(READING_FIELDS))
+        if extra:
+            return (f"{where}: its reading carries the field {extra[0]!r}, which no reading of a package carries; "
+                    f"every signed field is read, so a reading holding one the check does not read is refused")
+        missing = [k for k in READING_FIELDS if k not in reading]
+        if missing:
+            return f"{where}: its reading has no {missing[0]!r} field"
+        if reading["source"] != "stdin-json":
+            return f"{where}: its reading's source is {reading['source']!r}, not 'stdin-json' as make writes it"
+        if not all(isinstance(reading[k], str) for k in ("unit", "value")):
+            return f"{where}: its reading's unit or value is not text"
+        if not isinstance(rec["clock_utc"], str) or not CLOCK_UTC.fullmatch(rec["clock_utc"]):
+            return f"{where}: its clock_utc is not a UTC time in the form YYYY-MM-DDTHH:MM:SSZ"
+    return None
+
+
+def permits_problem(pkg, side):
+    """The refusal for a side's log whose permits/ folder holds anything, or None: make cites no permit, so a
+    permit in a package is a signed statement the check does not read."""
+    try:
+        names = sorted(os.listdir(os.path.join(pkg, side, "permits")))
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return f"{side}/permits: cannot be listed; refused"
+    if names:
+        return (f"{side}/permits/{names[0]}: a permit; a package's logs cite none, so a permit in one is a signed "
+                f"statement the check does not read; refused")
+    return None
+
+
+def log_holds_problem(bodies):
+    """The refusal for a robot log that holds anything but the chunks of job.log, in order, then ONE hand-over
+    record, and nothing after it; or None. Every record is a signed statement: one the check skipped would be
+    a statement it never read (README, "What a log may hold"). Which chunk is which is judged after this."""
+    seqs = sorted(bodies)
+    units = {s: reading_of(bodies[s])[0] for s in seqs}
+    handovers = [s for s in seqs if units[s] == tp.UNIT]
+    if not handovers:
+        return "robot log: holds no hand-over record; it must end with one"
+    if len(handovers) > 1:
+        return (f"robot log: records {', '.join(map(str, handovers))} are each a hand-over; the log holds one "
+                f"hand-over, its last record")
+    h = handovers[0]
+    if h != seqs[-1]:
+        return (f"robot log: record {h + 1} comes after the hand-over (record {h}); nothing may follow the "
+                f"hand-over")
+    other = next((s for s in seqs[:-1] if units[s] != UNIT), None)
+    if other is not None:
+        return (f"robot log: record {other} is neither a chunk of job.log nor the hand-over (its unit is "
+                f"{units[other]!r}); before the hand-over the log holds only chunks")
+    return None
+
+
+def time_problem(log, i, off, n, t0, t1, prev):
+    """The refusal for chunk i (job.log[off:off + n], signed with times t0 and t1) whose times disagree with the
+    times on the job.log lines it covers, or with the chunk before it (`prev`: (i - 1, its t1) or None); or
+    None. Every one of these is a reading of the robot's own clock: what is compared is that the signed
+    statements agree with each other, not that a time is true."""
+    if t0 > t1:
+        return f"chunk {i}: its signed t0={t0} is after its signed t1={t1}"
+    if prev is not None and t0 <= prev[1]:
+        return (f"chunk {i}: its signed t0={t0} is not after chunk {prev[0]}'s signed t1={prev[1]}; chunks may "
+                f"not overlap or run backwards")
+    part = log[off:off + n]
+    if not part.endswith(b"\n"):
+        return f"chunk {i}: does not end at the end of a line of job.log, so its lines' times cannot be read"
+    first = log.count(b"\n", 0, off) + 1
+    for k, line in enumerate(part.split(b"\n")[:-1]):  # lines end at a newline only, as the job rules count them
+        m = LINE_TIME.match(line)
+        if not m:
+            return f"chunk {i}: line {first + k} of job.log does not start with its time in ms"
+        t = int(m.group(1))
+        if not t0 <= t <= t1:
+            return (f"chunk {i}: line {first + k} of job.log says time {t}, outside the chunk's signed "
+                    f"t0={t0} to t1={t1}")
+    return None
+
+
 def chunk_problems(log, bodies):
-    """(problems, signed chunk lines). The chunk records must cover
-    every byte of job.log, in order, each with the SHA-256 of exactly its bytes."""
-    problems, lines, expect_off = [], [], 0
+    """(problems, signed chunk lines). The chunk records must cover every byte of job.log, in order, each with
+    the SHA-256 of exactly its bytes, and each with times that agree with its lines' times (time_problem).
+    The robot log holds nothing but chunks and its last record, the hand-over (log_holds_problem)."""
+    problems, lines, expect_off, prev = [], [], 0, None
     for seq in sorted(bodies):
-        reading = json.loads(bodies[seq]).get("reading", {})
-        if reading.get("unit") != UNIT:
+        unit, value = reading_of(bodies[seq])
+        if unit != UNIT:
             continue
-        m = LINE.fullmatch(str(reading.get("value")))
+        m = LINE.fullmatch(str(value))
         if not m:
             problems.append(f"chunk record {seq}: not a chunk line")
             continue
@@ -382,6 +500,9 @@ def chunk_problems(log, bodies):
             problems.append(f"chunk {i}: starts at byte {off}, not {expect_off}")
         elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):
             problems.append(f"chunk {i}: the bytes in job.log differ from the signed hash")
+        elif why := time_problem(log, i, off, n, int(m.group(4)), int(m.group(5)), prev):
+            return [why], lines
+        prev = (i, int(m.group(5)))
         lines.append(m.group(0))
         expect_off = off + n
     if not lines:
@@ -464,6 +585,9 @@ def too_many_records(pkg, side):
             n = sum(1 for e in it if re.fullmatch(r"[0-9]+\.json", e.name))
     except OSError:
         return None
+    if n > cap and side == "customer-log":
+        return (f"customer-log: {n} records; it holds exactly one, the hand-over, so the other {n - 1} would be "
+                f"signed statements the check does not read; refused before any record is verified")
     if n > cap:
         return (f"{side}: {n} records, over its cap of {cap} records the check verifies in that log; "
                 f"a longer log is refused before any record is verified, also an honest one")
@@ -625,16 +749,66 @@ def job_in_log(log):
     return job_and_reason(log)[0]
 
 
+# A chain binding's two values: what tet-cli is given in its environment, so printable ASCII only (no NUL, no
+# control or surrogate character that the environment could not hold or that would print as something else).
+CHAIN_VALUE = re.compile(r"[\x20-\x7e]{1,256}")
+
+
 def chain_of(pkg, side):
-    """The chain binding of one side's log (nb.chain_env), or Fail naming what is wrong with its chain.json:
-    missing, or there and not a chain binding. The notebook's own reason says 'run init' for both."""
+    """The chain binding of one side's log, as nb.chain_env reads it, or Fail naming what is wrong: the log
+    folder missing, or its chain.json missing, not JSON, naming a key twice, or chain_id or genesis_hash not
+    a string of printable characters. Judged here, by type, before anything else uses them, so a refusal
+    names chain.json and not the first file that would have used them."""
+    d = os.path.join(pkg, side)
+    if not os.path.lexists(d):
+        raise Fail(f"{side}: the folder is missing")
+    if os.path.islink(d) or not os.path.isdir(d):
+        raise Fail(f"{side}: is not a folder")
+    bad = (f"{side}: chain.json is not a chain binding: a plain file of JSON naming chain_id and "
+           f"genesis_hash, as notebook.py init writes it")
     try:
-        return nb.chain_env(os.path.join(pkg, side))
-    except nb.Fail:
-        if not os.path.lexists(os.path.join(pkg, side, "chain.json")):
-            raise Fail(f"{side}: chain.json is missing")
-        raise Fail(f"{side}: chain.json is not a chain binding: a plain file of JSON naming chain_id and "
-                   f"genesis_hash, as notebook.py init writes it")
+        c = json.loads(nb.read_file(os.path.join(d, "chain.json")), object_pairs_hook=no_duplicate_keys)
+    except FileNotFoundError:
+        raise Fail(f"{side}: chain.json is missing") from None
+    except DuplicateKey:
+        raise Fail(f"{side}: chain.json names a key twice, so which chain it names cannot be told; refused") from None
+    except (OSError, nb.Unreadable, ValueError, RecursionError):
+        raise Fail(bad) from None
+    if not isinstance(c, dict) or "chain_id" not in c or "genesis_hash" not in c:
+        raise Fail(bad)
+    for k in ("chain_id", "genesis_hash"):
+        if not isinstance(c[k], str) or not CHAIN_VALUE.fullmatch(c[k]):
+            raise Fail(f"{side}: chain.json: {k} is not a string of 1 to 256 printable ASCII characters; refused")
+    env = nb.chain_env(d)
+    if env != {"TET_CHAIN_ID": c["chain_id"], "TET_GENESIS_HASH": c["genesis_hash"]}:
+        raise Fail(f"{side}: chain.json changed while being read; refused")
+    return env
+
+
+def envelope_problem(pkg, side):
+    """The refusal for an envelope (records/N.json.sig.json) in a side's log whose signatures member is not a
+    list of signature objects, or None. Judged by type before the notebook reads the envelope, so the refusal
+    names the envelope. An envelope that is missing, not JSON or not an object is left to the notebook's
+    check, which names it."""
+    rec_dir = os.path.join(pkg, side, "records")
+    try:
+        names = sorted(n for n in os.listdir(rec_dir) if re.fullmatch(r"[0-9]+\.json", n))
+    except OSError:
+        return None
+    for name in names:
+        where = f"{side}/records/{name}.sig.json"
+        try:
+            env = json.loads(nb.read_file(os.path.join(rec_dir, name + ".sig.json")))
+        except (OSError, nb.Unreadable, ValueError):
+            continue
+        except RecursionError:
+            continue  # the notebook's reader raises it again, and the refusal names the envelope (unreadable)
+        if not isinstance(env, dict) or "signatures" not in env:
+            continue
+        sigs = env["signatures"]
+        if not isinstance(sigs, list) or not all(isinstance(x, dict) for x in sigs):
+            return f"{where}: its signatures member is not a list of signature objects; refused"
+    return None
 
 
 class DuplicateKey(ValueError):
@@ -664,8 +838,9 @@ def anchor_line(pkg):
 
 def check(pkg, robot_pin=None, customer_pin=None):
     """(problems, chain line). `robot_pin` and `customer_pin` are paths to pin files outside the package;
-    without both the check refuses. Problems are in order: pins, job.log, record caps, robot log, chunks,
-    hand-over, anchor. Any exception raised while a handed-over file is read or checked ends in a refusal
+    without both the check refuses. Problems are in order: pins, job.log, record caps, both chain bindings,
+    envelopes' types, permits, robot log, its records' form and what it holds, the customer's records' form,
+    chunks and their times, hand-over, anchor. Any exception raised while a handed-over file is read or checked ends in a refusal
     that names the file, never a traceback (unreadable)."""
     os.environ["TET_CLI"] = tetcli_path.tet_cli()  # twoparty.py reads it
     step = "pins"
@@ -686,10 +861,25 @@ def check(pkg, robot_pin=None, customer_pin=None):
             step = "customer-log"
             if chain_of(pkg, "customer-log") != cenv:
                 return ["package: the two logs are signed for different chains"], None
+            bad_envelope = envelope_problem(pkg, "robot-log") or envelope_problem(pkg, "customer-log")
+            if bad_envelope:
+                return [bad_envelope], None
+            permits = permits_problem(pkg, "robot-log") or permits_problem(pkg, "customer-log")
+            if permits:
+                return [permits], None
             step = "robot-log"
             lp, _, _, bodies = nb.check_chain(os.path.join(pkg, "robot-log"), tetcli_path.tet_cli(), robot_pin)
             if lp:
                 return [f"robot log: {'record ' + str(s) if s is not None else 'log'}: {why}" for s, why in lp], None
+            holds = record_shape_problem("robot-log", bodies) or log_holds_problem(bodies)
+            if holds:
+                return [holds], None
+            # The customer's log, verified here only to read its record's form: the two-party check below
+            # reuses this result (each_log_verified_once), and names any problem the verify found.
+            cp, _, _, cbodies = nb.check_chain(os.path.join(pkg, "customer-log"), tetcli_path.tet_cli(), customer_pin)
+            shape = None if cp else record_shape_problem("customer-log", cbodies)
+            if shape:
+                return [shape], None
             problems, lines = chunk_problems(log, bodies)
             if problems:
                 return problems, None
@@ -714,12 +904,17 @@ SHOWS = [
     "that both pinned keys signed one hand-over record, and that its agreed hash opens to a document "
     "naming this job, this job.log and its signed chunks",
     "that the summary both sides signed names the same job as job.log and document.txt",
-    "that each side's log holds the hand-over at the place the record names",
+    "that each side's log holds the hand-over at the place the record names, and nothing else: the robot's log "
+    "holds the chunks of job.log, in order, then the hand-over; the customer's log holds the hand-over alone; and "
+    "every record holds only the fields make writes, so no signed field goes unread",
+    "that the times the robot signed on each chunk (t0, t1) agree with the times written on the job.log lines it "
+    "covers, and that the chunks' times neither overlap nor run backwards",
 ]
 DOES_NOT_SHOW = [
     "that the job physically happened, or that any line of job.log is true: only that these bytes were signed",
-    "when anything happened: a log line's time is what the robot wrote, each notebook record's clock_utc is what "
-    "the signing machine wrote, and nothing here checks either against a clock",
+    "when anything happened: a log line's time and a chunk's t0 and t1 are the robot's own clock readings, and "
+    "each notebook record's clock_utc is what the signing machine wrote; the check shows that these statements "
+    "agree with each other where it compares them (README, What the check compares), not that any time is true",
     "anything in a file the check does not read: only the files listed in the README are checked; extra files, "
     "and where a folder link inside the package points, are not judged",
     "the chain: NOTHING is anchored in this version. The chain anchor is PLANNED (設計中), not built. "
@@ -755,12 +950,18 @@ DOES_NOT_SHOW = [
 ]
 
 
+ESCAPED = ("Zl", "Zp")  # line and paragraph separators; every C category is escaped as well
+
+
 def shown(s, stream=None):
-    """`s` as it can be printed on `stream` (stdout): every control (but the newline), format, surrogate or unassigned
-    character escaped (\\x1b, \\ud800), and every character the stream's encoding cannot write escaped
-    too, so printing never raises (PYTHONIOENCODING=ascii writes the report's Japanese words as \\u...)."""
+    """`s` as it can be printed on `stream` (stdout) as ONE line: every control (the newline included), format,
+    surrogate or unassigned character and the line and paragraph separators (U+2028, U+2029) escaped (\\n,
+    \\x1b, \\ud800, \\u2028), so text quoted from a package can never print a line of its own, and every
+    character the stream's encoding cannot write escaped too, so printing never raises (PYTHONIOENCODING=ascii
+    writes the report's Japanese words as \\u...)."""
     enc = getattr(stream or sys.stdout, "encoding", None) or "utf-8"
-    s = "".join(c.encode("unicode_escape").decode("ascii") if c != "\n" and unicodedata.category(c)[0] == "C" else c for c in s)
+    s = "".join(c.encode("unicode_escape").decode("ascii") if unicodedata.category(c) in ESCAPED or
+                unicodedata.category(c)[0] == "C" else c for c in s)
     return s.encode(enc, "backslashreplace").decode(enc)
 
 
@@ -768,7 +969,8 @@ def report(problems, chain):
     """Prints the verdict, the reasons, the chain line and both lists; every line through shown(): a reason
     may quote bytes from the package, and the lists hold words the stream's encoding may not have."""
     lines = ["INVALID" if problems else "VALID"] + ["  " + p for p in problems] + ([chain] if chain else [])
-    lines += ["What this shows:"] + ["  - " + s for s in SHOWS]
+    lines += ["What a VALID would show (this package is INVALID, so it shows none of it):" if problems else
+              "What this shows:"] + ["  - " + s for s in SHOWS]
     lines += ["What this does NOT show:"] + ["  - " + s for s in DOES_NOT_SHOW]
     for line in lines:
         print(shown(line))
@@ -793,7 +995,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     parsed = parse(argv)
     if parsed is None:
-        print(shown(__doc__.split("\n\n")[1], sys.stderr), file=sys.stderr)
+        for line in __doc__.split("\n\n")[1].split("\n"):
+            print(shown(line, sys.stderr), file=sys.stderr)
         return 2
     cmd, pkg, opts = parsed
     try:

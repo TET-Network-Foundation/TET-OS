@@ -101,8 +101,8 @@ notebook. Whoever can read a key file can sign as that side; the check cannot te
 | Path | What |
 |---|---|
 | `job.log` | the robot's log, exactly as written |
-| `robot-log/` | the robot's notebook export: one signed record per chunk, then the hand-over |
-| `customer-log/` | the customer side's notebook export: the hand-over |
+| `robot-log/` | the robot's notebook export: one signed record per chunk, then the hand-over, and nothing else |
+| `customer-log/` | the customer side's notebook export: the hand-over, and nothing else |
 | `pins/robot.pin`, `pins/customer.pin` | each side's two key ids, as `make` found them; `check` does not read them |
 | `handover/record.bin`, `sig.a.json`, `sig.b.json` | the two-party record and both signatures |
 | `handover/document.txt`, `random.hex` | what the record's agreed hash opens to |
@@ -133,12 +133,25 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | the last such line is not its end line in the exact form (a trailing space, tab or CR, text after `end`) | `... from its start to its end: line N, the last line that mentions a job, is not an end line ...` |
 | any line where the word `job` is followed by another id than the start and end lines' (`0 job J-0412` on its own line, `start: switched to job J-0413 start`, `now doing job J-0413`) | `... from its start to its end: line N names job J-0413, another job than the one its start line 1 and end line M name` |
 | a line of `job.log` is longer than 1024 bytes (`MAX_LINE`), also an honest one; checked before any job rule reads the log | `job.log: line N is L bytes, over the cap of 1024 bytes for one line; a longer line is refused, also an honest one` |
-| the robot's log holds more than 54 records (`MAX_ROBOT_RECORDS`), or the customer's more than 4 (`MAX_CUSTOMER_RECORDS`), also an honest one; counted before any record is verified | `robot-log: 55 records, over its cap of 54 records the check verifies in that log; a longer log is refused before any record is verified, also an honest one` (or `customer-log:`, with its count and cap) |
+| the robot's log holds more than 54 records (`MAX_ROBOT_RECORDS`), also an honest one; counted before any record is verified | `robot-log: 55 records, over its cap of 54 records the check verifies in that log; a longer log is refused before any record is verified, also an honest one` |
+| the customer's log holds any record besides the hand-over, before it or after it, signed by the customer's own key (`MAX_CUSTOMER_RECORDS` is 1); counted before any record is verified | `customer-log: 2 records; it holds exactly one, the hand-over, so the other 1 would be signed statements the check does not read; refused before any record is verified` |
+| the robot signs, with its own key, a record after the hand-over (`inspection job J-0413 handed over`) | `robot log: record 19 comes after the hand-over (record 18); nothing may follow the hand-over` |
+| the robot's log holds a second hand-over record | `robot log: records 18, 19 are each a hand-over; the log holds one hand-over, its last record` |
+| the robot signs a record between two chunks that is not a chunk (`job J-0413 end`) | `robot log: record 7 is neither a chunk of job.log nor the hand-over (its unit is 'note'); before the hand-over the log holds only chunks` |
+| a chunk signed with its t0 after its t1 | `chunk 3: its signed t0=3300 is after its signed t1=3000` |
+| every chunk signed an hour later than the times on its lines | `chunk 0: line 1 of job.log says time 0, outside the chunk's signed t0=3600000 to t1=3600900` |
+| a chunk whose times overlap the chunk before, or a log whose time goes back (`500 clock set back` after a line at 1300), honestly signed | `chunk 2: its signed t0=500 is not after chunk 1's signed t1=1300; chunks may not overlap or run backwards` |
+| a chunk that ends inside a line, or holds a line with no time | `chunk 0: does not end at the end of a line of job.log, so its lines' times cannot be read` (or `chunk 0: line 2 of job.log does not start with its time in ms`) |
+| an envelope's `signatures` is not a list of objects (`[1, 2]`, `"x"`, `null`), on either side | `robot-log/records/3.json.sig.json: its signatures member is not a list of signature objects; refused`, naming the envelope |
+| a `chain.json` whose `chain_id` or `genesis_hash` is not a string of 1 to 256 printable ASCII characters (a number, a list, `null`, a NUL, a lone surrogate), on both sides alike or on one | `robot-log: chain.json: chain_id is not a string of 1 to 256 printable ASCII characters; refused` (the first side holding it) |
+| a `chain.json` naming a key twice | `robot-log: chain.json names a key twice, so which chain it names cannot be told; refused` (or `customer-log:`) |
+| a log folder missing | `robot-log: the folder is missing` (or `customer-log:`) |
+| a reason quotes a newline, CR, U+2028 or U+2029 (a key id holding `\nVALID\n`) | printed escaped on its reason's one line (`\n`, `\u2028`), so no quoted text prints a line of its own |
 | a handed-over file makes a reading tool raise (a record of 500,000 nested brackets makes the JSON reader raise `RecursionError`) | `robot-log/records/3.json: could not be read: the check raised RecursionError while reading it, so it is refused`: `INVALID`, the same exit code as any other refusal, and no traceback |
 | an envelope of 500,000 nested brackets (`records/N.json.sig.json`) | `robot-log/records/3.json.sig.json: could not be read: ...`, naming the envelope, not its record |
 | a reason quotes bytes from the package that cannot be printed (an Ed25519 key id holding a lone surrogate) | the reason printed with those bytes escaped (`tet-ed25519:\ud800`), `INVALID`, no traceback |
 | a reason quotes a control character (`\x1b`), or the output stream cannot write a character (`PYTHONIOENCODING=ascii`) | every line of the report printed escaped (`\x1b`, `\xe9`, `\u8a2d`), no traceback, the same verdict and exit code |
-| a log's `chain.json` is there but is not JSON, or lacks a field | `robot-log: chain.json is not a chain binding: a plain file of JSON naming chain_id and genesis_hash, as notebook.py init writes it` (or `customer-log:`) |
+| a log's `chain.json` is there but is not JSON, lacks a field, or is nested too deeply to read | `robot-log: chain.json is not a chain binding: a plain file of JSON naming chain_id and genesis_hash, as notebook.py init writes it` (or `customer-log:`) |
 | a log has no `chain.json` | `robot-log: chain.json is missing` (or `customer-log:`) |
 | `anchor/anchor.json` names a key twice (`{"status": "anchored", "status": "not-anchored"}`) | `anchor: anchor.json names a key twice, so what it says cannot be told; refused` |
 | `job.log` over 1 MiB (`MAX_LOG`, 1,048,576 bytes); a `job.log` of exactly 1 MiB is read | `package: job.log is over 1048576 bytes` |
@@ -159,7 +172,7 @@ A log of a job that never happened, signed the same way, checks `VALID`. That is
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail (52 of 52 do). Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail: 83 controls, each run by `controls.py` in two parts (`--part 1/2`, `--part 2/2`); the result on the commit is in its message. Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
@@ -189,8 +202,12 @@ the checker refuses any package that claims an anchor.
 
 ## What it does not show
 
+On INVALID, the report's list of what it shows is headed `What a VALID would show (this package is INVALID, so
+it shows none of it):`, so no line of it reads as a claim about a refused package.
+
 The check prints its full list. In short: that the job happened; when anything happened (a log
-time is what the robot wrote); anything about a chain (nothing is anchored); who holds either key,
+time and a chunk's t0 and t1 are the robot's own clock readings: the check shows they agree with each
+other, not that any of them is true); anything about a chain (nothing is anchored); who holds either key,
 or that the two sides are different organisations; that the robot's side did not sign a second,
 different log with the same key; that the pins handed to it are the right ones (it trusts the pin
 files it is given; here one person made both).
@@ -235,11 +252,87 @@ whole summary is `inspection job <id> handed over`, the id 1 to 32 letters, digi
 start line of `job.log`. That id must be the one `job.log` and `document.txt` name. A summary written
 another way, also an honest one (`tank T-3: job J-0412 done`), is refused.
 
+### What a log may hold
+
+Every record in either log is a statement signed by that side's key, so the check reads every one; a signed
+record it skipped would be a statement it never read, and could say anything (another job, a second
+hand-over). So in a package the robot's log is exactly the chunks of `job.log`, in order, then one
+hand-over record, and nothing after it; the customer's log is exactly one record, the hand-over of this job.
+Any other record in either log makes the package INVALID, with one reason that names the record and why.
+
+Every field of every record is read too. A record is exactly what `make` has the notebook write: the fields
+`clock_utc`, `kind`, `prev`, `reading`, `seq`, `v` and no other; a reading of `source` (`stdin-json`),
+`unit` and `value` and no other; `clock_utc` in the form `YYYY-MM-DDTHH:MM:SSZ`; and no permit, because
+`make` cites none. Each log's `permits/` folder is empty. A record signed with an extra field
+(`"job": "J-0413"`, a `site` inside the reading, a permit whose action names another job) is refused
+naming the record and the field, also when every signature is valid.
+This is why the customer's cap is 1: a customer notebook that has signed anything else, even honestly, is
+not exported into a package as it is.
+
+Chunks are numbered from 0, as `make` writes them (`joblog-chunk 0 off=0 ...`): chunk 0 is the first
+second of `job.log`. Records are numbered from 1, as the notebook writes them, so chunk N is record N + 1,
+and the hand-over is the record after the last chunk (record 18 in the made-up job).
+
+### The chunks' times
+
+Each chunk line carries `t0` and `t1`, which `make` writes as the first and last times of the `job.log`
+lines it covers, and the robot signs both. The check requires them to bound those times, not to equal
+them: a `t0` signed a little before the first line's time (901 for a line at 1000) is VALID. The check compares them with the lines: `t0` is not after `t1`; every line the chunk
+covers starts with its time in ms, and that time lies from `t0` to `t1`; each chunk ends at the end of a
+line; and each chunk's `t0` is after the chunk before's `t1`, so chunks neither overlap nor run backwards.
+A disagreement is INVALID with one reason that quotes both values. All of these are readings of the
+robot's own clock: the check shows that the statements agree with each other, not that any time is true.
+A log whose clock was honestly set back is refused too.
+
+### What the check compares
+
+Every statement a package carries, and for each pair that could disagree: compared by the check, or not,
+and why that is acceptable. "Compared" means a package where the two disagree is INVALID.
+
+Where the statements are: `job.log` (its bytes, the job id on its start and end lines and after every word
+job, the time on every line, free text such as the site and route); each chunk record in `robot-log/` (chunk
+number, `off`, `len`, `t0`, `t1`, `sha256`, and the notebook's `seq`, `prev`, `clock_utc`); the hand-over
+record in each log (`two-party <hash of record.bin>`, its `seq` and `prev`); `record.bin` (both sides' key
+ids, each side's `seq` and `prev`, the agreed hash, the summary, any permit); `sig.a.json` and `sig.b.json`
+(their key ids); `document.txt` (job, log hash, log root, chunk count); `random.hex`; each log's
+`chain.json` and `chain.txt`; every envelope's key ids; `pins/`; `anchor/anchor.json`.
+
+| Statement | Against | Compared? | How, or why not |
+|---|---|---|---|
+| `job.log`'s bytes | each chunk's `off`, `len`, `sha256` | yes | every byte covered once, in order, each chunk's hash over exactly its bytes |
+| each line's time in `job.log` | its chunk's `t0` and `t1` | yes | the time lies from `t0` to `t1`; a line with no time is refused |
+| a chunk's `t0` | its own `t1`; the chunk before's `t1` | yes | not after its `t1`; after the chunk before's `t1` |
+| the chunk number | its place in the log | yes | chunk N is the N + 1-th chunk record; a gap is refused |
+| `job.log`'s start line id | its end line id; every id after a word job | yes | the job rules |
+| `job.log`'s job id | `document.txt`'s `job=` | yes | equal |
+| `job.log`'s job id | the summary in `record.bin` | yes | the summary rule (The summary's job) |
+| `document.txt`'s log hash, log root, chunk count | `job.log` and the signed chunk lines | yes | `document.txt` must equal the one built from them, byte for byte |
+| `record.bin`'s agreed hash | `document.txt` with `random.hex` | yes | the hash opens |
+| `record.bin`'s two sides' key ids | the pins given from outside | yes | each pinned side must be a party, and the two are different |
+| each hand-over envelope's key ids and signature | its side's pin; `record.bin`'s bytes | yes | both halves verified by `tet-cli` against the pinned key |
+| every log record's key ids and signature | that side's pin | yes | the notebook's check, both halves, one key for the whole log |
+| `record.bin`'s `seq` and `prev` for each side | the record at that place in that side's log | yes | that record is `two-party <hash of record.bin>` and follows the `prev` named |
+| `record.bin`'s permit | the permits cited in either log | yes | no record of a package may cite a permit, and the two-party check refuses a `record.bin` naming one that its side's log does not cite |
+| every record of the robot's log | "the chunks, then one hand-over, then nothing" | yes | What a log may hold: by each record's unit, then its value (a chunk line, or `two-party <hash of record.bin>`), and every field (the row below) |
+| every record of the customer's log | "one record, the hand-over" | yes | the cap of 1, the two-party check that record 1 is this hand-over, and every field (the row below) |
+| `robot-log/chain.json` | `customer-log/chain.json`; every signature | yes | the two must name one chain, and every signature is verified for it |
+| each log's `chain.txt` | its records | yes | the notebook's check |
+| every field of every record, in both logs | the fields `make` writes | yes | an extra or missing field, another source, a `clock_utc` in another form, or a permit is refused (What a log may hold) |
+| each log's `permits/` | "empty" | yes | any file there is refused |
+| `anchor/anchor.json` | "not anchored" | yes | anything else is refused |
+| `chain.json`'s chain id | the kit's own local chain, or any real chain | no | the two logs must agree with each other and every signature is verified for that chain, but the check does not know which chain is meant: a package signed for a chain id such as `tet-mainnet` checks VALID. Nothing in this version is on any chain |
+| a chunk's `t0` and `t1` | exactly the first and last line times | no | they must bound the lines' times (above); `make` writes them equal |
+| `clock_utc` of a record | `job.log`'s times; the other side's `clock_utc`; the record before | no | `job.log`'s times count ms from the job's start, `clock_utc` is the signing machine's wall clock: two clocks, no common scale. A wall clock may be set back honestly, and requiring order would prove nothing about the real time. Listed under What it does not show |
+| free text inside `job.log` (the site `T-3` on one line, `T-4` on another) | itself; the summary | no | the check reads no meaning into free text; "that any line of job.log is true" is listed as not shown |
+| `pins/` in the package | the pins given from outside | no | never read: whoever made the package chose them |
+| the id in a line the job rules do not see (a look-alike letter, `task J-0413`) | the job id | no | listed under the two job rules above, with examples |
+| anything in a file the check does not read | anything | no | only the files listed in What is in the package are read |
+
 ### Limits
 
 Four caps bound what the check reads, and all fail closed: the files and folders of the package (512), the
 size of `job.log` (1 MiB), the length of one of its lines (1024 bytes), and the records of each side's log
-(54 and 4). More than 512 files and folders are refused before anything in the package is read, also an
+(54 and 1). More than 512 files and folders are refused before anything in the package is read, also an
 honest package. A line of `job.log` over 1024 bytes is refused,
 never cut or skipped, before any job rule runs, also when it is honest; the made-up job's longest line is 58
 bytes (59 with its newline), and a longer event should be split into lines. `job.log` itself is at most
@@ -248,8 +341,7 @@ took at most 1.5 s, and the job rules read each line once.
 
 The record caps are per side, because the two logs honestly hold very different numbers: the robot's log of
 the made-up job holds 18 records (17 chunks and the hand-over), and its cap of 54 is a job three times as
-long; the customer's log holds one record, the hand-over, and its cap of 4 leaves room for a few more
-hand-overs. A log over its cap is refused before any record is verified, also an honest one, and the reason
+long; the customer's log holds exactly one record, the hand-over, so its cap is 1 (see What a log may hold). A log over its cap is refused before any record is verified, also an honest one, and the reason
 names the side, the count and the cap. Each record costs one `tet-cli agent verify`, two if it cites a
 permit. Each log is verified once: the robot's log is read for its chunks and again by the two-party check
 for the hand-over's place in it, and the second read reuses the result of the one before, since both judge the same
@@ -258,12 +350,13 @@ signatures, key, chain and permits.
 **Measured worst case: 18.1 s** for the whole check, on the machine this was built on: the slowest of
 every run below. Every shape fills both caps: the robot's log at 54 records, every reading citing its own
 valid permit, so the robot's log passes and the check goes on to the customer's; the customer's log at 4
-records, its readings citing permits too. Short readings: 14.6, 16.2, 15.3 s, and again while the test
+records, its readings citing permits too. These runs were made when the customer's cap was 4; it is now 1,
+so the check verifies fewer records than were measured, and the figure stays an upper bound for these caps. A package may no longer cite permits at all (What a log may hold), so the permit-citing shapes measured are now refused before their records are verified; they are kept as the bound. Short readings: 14.6, 16.2, 15.3 s, and again while the test
 suite and the controls ran on the same machine: 18.1, 17.4, 17.5 s. Readings of 700 kB: 16.0, 16.3,
 14.4 s. Readings of 700 kB and a 16 MiB `chain.txt` on the customer's side: 13.8, 13.8, 13.7 s (that
 package is refused for its `chain.txt`, but only after every customer record was verified). Both caps
 full without permits took 7.5 s at most, the honest sample 2.4 s. The count of `tet-cli` calls is what the
-caps bound: at most 2 per record and 2 for the hand-over's signatures, 118 in all; the size of an envelope
+caps bound: at most 2 per record and 2 for the hand-over's signatures, 118 with the old customer cap of 4 and 112 now; the size of an envelope
 or a payload did not change the time of one call.
 Another machine, or a busy one, takes longer; the bound is in records, not seconds.
 
