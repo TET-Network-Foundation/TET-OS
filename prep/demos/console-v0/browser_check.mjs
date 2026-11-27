@@ -94,7 +94,10 @@ for (const { v, theme: th, lang } of runs) {
       await page.waitForSelector(".okbox, .fail", { timeout: 180000 });
       check(await page.$(".okbox .verdict") !== null, `${v.name} ${theme} ${screens[i]}: VALID shown`);
     }
+    if (i === 0) check(await page.isVisible('[data-a="next"]'), `${v.name} ${theme} 1-key: a way forward once the key exists`);
+    if (i === 3 || i === 4) check(await page.isVisible(".warn"), `${v.name} ${theme} ${screens[i]}: a practice result says it is practice`);
     if (i === 1 || i === 2) {
+      check(await page.isVisible(".notyet"), `${v.name} ${theme} ${screens[i]}: "not connected yet" shown before any press`);
       await page.click('[data-a^="off:"]');
       await page.waitForSelector(".notyet");
     }

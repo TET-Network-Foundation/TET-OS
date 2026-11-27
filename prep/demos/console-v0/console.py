@@ -27,7 +27,10 @@ under the records folder; ".", "..", a name with "/" or a NUL, a hidden name, a 
 level and anything outside the records folder are refused (400 "path").
 
 Not judged: a program on this computer that reads the printed address or the terminal; anything that
-runs as this user (it can read the key file directly); the tools' own checks (their tests judge them).
+runs as this user (it can read the key file directly, and can swap a folder for a link between the
+console's check and the tool's read); the tools' own checks (their tests judge them). A tool's refusal
+reaches the page as the last line of its error output, so what it holds is what the tool writes. An
+existing --work folder keeps its own mode; the key file in it is 0600.
 """
 
 import argparse
@@ -64,6 +67,7 @@ MAX_LIST = 200
 TOOL_S = 300
 NAME = re.compile(r"[^/\\\x00]{1,128}")
 KEYID = re.compile(r"tet-ed25519:([0-9a-f]{64})")
+PRACTICE_TMP = re.compile(r"(device|flight)-[A-Za-z0-9_]{8}")
 # A practice chain for the practice folders only (the notebook signs for a chain id; this one is made up).
 PRACTICE_CHAIN = {"TET_CHAIN_ID": "tet-console-practice",
                   "TET_GENESIS_HASH": hashlib.sha256(b"tet console practice chain").hexdigest()}
@@ -98,6 +102,11 @@ class Console:
         self.lock = threading.Lock()
         os.makedirs(self.work, mode=0o700, exist_ok=True)
         os.makedirs(self.records, mode=0o700, exist_ok=True)
+        # a practice step that was killed half-way can leave its temp folder (and its throwaway key)
+        for n in os.listdir(self.work):
+            q = os.path.join(self.work, n)
+            if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):
+                shutil.rmtree(q, ignore_errors=True)
 
     # ── running the tools ──────────────────────────────────────────────────────────────────
 
@@ -221,14 +230,15 @@ class Console:
     def list_folder(self, names):
         p = self.resolve(names)
         out = []
-        for n in sorted(os.listdir(p))[:MAX_LIST]:
+        for n in sorted(os.listdir(p)):
             q = os.path.join(p, n)
             if n.startswith(".") or os.path.islink(q) or not os.path.isdir(q):
                 continue
             kind = ("record" if os.path.isfile(os.path.join(q, "chain.txt")) else
                     "handover" if os.path.isdir(os.path.join(q, "registry")) else "folder")
             out.append({"name": n, "kind": kind})
-        return {"path": names, "folders": out}
+        # the list is cut at MAX_LIST folders, and the answer says how many there were
+        return {"path": names, "folders": out[:MAX_LIST], "total": len(out), "max": MAX_LIST}
 
     # ── screen 4 ───────────────────────────────────────────────────────────────────────────
 
@@ -403,10 +413,10 @@ def make_handler(console):
         def do_POST(self):
             if not self.token_ok(self.headers.get("X-Console-Token")):
                 return self.send_json(401, {"error": "token"})
-            try:
-                n = int(self.headers.get("Content-Length") or "0")
-            except ValueError:
+            length = self.headers.get_all("Content-Length") or ["0"]
+            if len(length) != 1 or not re.fullmatch(r"[0-9]{1,12}", length[0]) or self.headers.get("Transfer-Encoding"):
                 return self.send_json(400, {"error": "body"})
+            n = int(length[0])
             if n < 0 or n > MAX_BODY:
                 return self.send_json(413, {"error": "size"})
             raw = self.rfile.read(n) if n else b"{}"
@@ -437,6 +447,8 @@ def make_handler(console):
                 return self.send_json(e.status, {"error": e.why, "detail": e.detail})
             except subprocess.TimeoutExpired:
                 return self.send_json(504, {"error": "timeout", "detail": "a tool did not answer in time"})
+            except OSError as e:
+                return self.send_json(409, {"error": "unreadable", "detail": e.strerror or "cannot read that folder"})
 
     return ConsoleHandler
 

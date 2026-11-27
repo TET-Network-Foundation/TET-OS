@@ -74,6 +74,10 @@ leak|prep/demos/console-v0/console.py|        return {"key": self.key_view(k) if
 earlier-result|prep/demos/console-v0/console.py|        return parse_verify(rc, out)|        return self.__dict__.setdefault("_last", parse_verify(rc, out))|Record.test_a_tampered_record_reads_invalid_with_the_tools_own_reason
 handover-verdict|prep/demos/console-v0/console.py|    verdict = "VALID" if rc == 0 and any(ln.startswith("AGREE") for ln in rest) else "INVALID"|    verdict = "VALID"|Record.test_a_tampered_handover_reads_invalid
 not-connected|prep/demos/console-v0/console.py|                return self.send_json(409, {"error": "not-connected"})|                return (open(os.path.join(console.work, "machine.json"), "w").close(), self.send_json(409, {"error": "not-connected"}))[1]|NotConnected.test_the_buttons_of_steps_not_connected_change_nothing
+unreadable|prep/demos/console-v0/console.py|                return self.send_json(409, {"error": "unreadable", "detail": e.strerror or "cannot read that folder"})|                raise|Requests.test_an_unreadable_folder_is_refused_with_an_answer
+list-cut|prep/demos/console-v0/console.py|        for n in sorted(os.listdir(p)):|        for n in sorted(os.listdir(p))[:MAX_LIST]:|Requests.test_the_folder_list_is_cut_after_filtering_and_says_so
+length|prep/demos/console-v0/console.py|            if len(length) != 1 or not re.fullmatch(r"[0-9]{1,12}", length[0]) or self.headers.get("Transfer-Encoding"):|            if False:|Requests.test_an_oversized_or_malformed_body_is_refused_for_its_size_or_body
+leftovers|prep/demos/console-v0/console.py|            if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):|            if False:|Start.test_a_start_removes_what_a_killed_practice_step_left
 EOF
 echo "controls: $n"
 exit $bad

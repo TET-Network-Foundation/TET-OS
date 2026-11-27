@@ -15,7 +15,10 @@ test's temp folder; no assertion message prints a response that could hold a phr
   - no response body, no page file and no line the server prints holds the phrase or three of its
     words in a row, over a full run of every route (the browser check repeats this on the page);
   - a tampered record reads INVALID with the first reason notebook.py verify itself gives;
-  - the buttons of the steps that are not connected change nothing in the console folder.
+  - the buttons of the steps that are not connected change nothing in the console folder;
+  - an unreadable folder gets an answer (409 "unreadable"), not a dropped request; the folder list is
+    cut after it is filtered, and says how many there were; a start removes the temp folder a killed
+    practice step left (and only that kind of folder).
 
 Not judged here: the tools' own checks (their tests judge them); what a program running as this user
 can read (the key file is readable by it); the page's look (browser_check.mjs, run by hand).
@@ -81,7 +84,8 @@ class Console:
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             for k, v in h.items():
                 c.putheader(k, v)
-            c.putheader("Content-Length", str(len(body)))
+            if "Content-Length" not in h:
+                c.putheader("Content-Length", str(len(body)))
             c.endheaders()
             if body:
                 c.send(body)
@@ -187,6 +191,11 @@ class Requests(Base):
         self.assertEqual(self.error_of(self.c.request("POST", "/api/folders", b"{" + b" " * 5000 + b"}")), (413, "size"))
         for raw in (b"{", b"\xff\xfe", b"[1,2]", b'"path"', b"null"):
             self.assertEqual(self.error_of(self.c.request("POST", "/api/folders", raw)), (400, "body"), raw)
+        for length in ("+2", "1_0", "2,2", "0x2"):
+            self.assertEqual(self.error_of(self.c.request("POST", "/api/folders", b"{}", headers={"Content-Length": length})),
+                             (400, "body"), f"Content-Length {length!r}")
+        self.assertEqual(self.error_of(self.c.request("POST", "/api/folders", b"{}", headers={"Transfer-Encoding": "chunked"})),
+                         (400, "body"), "a chunked body")
 
     def test_a_folder_outside_the_records_folder_is_refused_for_its_path(self):
         rec = os.path.join(self.work, "records")
@@ -205,6 +214,31 @@ class Requests(Base):
             for path, why in cases:
                 st, j, _ = self.c.post(route, {"path": path})
                 self.assertEqual((st, (j or {}).get("error"), (j or {}).get("detail")), (400, "path", why), f"{route} {path!r}")
+
+    def test_an_unreadable_folder_is_refused_with_an_answer(self):
+        locked = os.path.join(self.work, "records", "locked")
+        os.makedirs(locked)
+        os.chmod(locked, 0)
+        try:
+            if os.access(locked, os.R_OK):
+                self.skipTest("this user can read a mode-000 folder")
+            for route in ("/api/folders", "/api/handover/check"):
+                self.assertEqual(self.error_of(self.c.post(route, {"path": ["locked"]})), (409, "unreadable"), route)
+        finally:
+            os.chmod(locked, 0o700)
+
+    def test_the_folder_list_is_cut_after_filtering_and_says_so(self):
+        rec = os.path.join(self.work, "records")
+        for i in range(250):
+            with open(os.path.join(rec, f"a{i:03d}"), "w") as f:
+                f.write("x")
+        os.makedirs(os.path.join(rec, "zz-record"))
+        st, j, _ = self.c.post("/api/folders", {"path": []})
+        self.assertEqual((st, [x["name"] for x in j["folders"]], j["total"]), (200, ["zz-record"], 1))
+        for i in range(205):
+            os.makedirs(os.path.join(rec, f"d{i:03d}"))
+        st, j, _ = self.c.post("/api/folders", {"path": []})
+        self.assertEqual((len(j["folders"]), j["total"], j["max"]), (200, 206, 200))
 
     def test_the_folder_list_names_only_folders_under_the_records_folder(self):
         rec = os.path.join(self.work, "records")
@@ -244,6 +278,24 @@ def leaks(blob, words):
     if " ".join(words) in flat:
         return True
     return any(re.search(r"\b" + r"\W+".join(map(re.escape, words[i:i + 3])) + r"\b", flat) for i in range(len(words) - 2))
+
+
+class Start(unittest.TestCase):
+    def test_a_start_removes_what_a_killed_practice_step_left(self):
+        tmp = tempfile.mkdtemp(prefix="console-v0-test-")
+        try:
+            work = os.path.join(tmp, "work")
+            left = os.path.join(work, "device-ab12cd_3")
+            os.makedirs(left)
+            with open(os.path.join(left, "device.key"), "w") as f:
+                f.write("left over\n")
+            keep = os.path.join(work, "device-mine")
+            os.makedirs(keep)
+            c = Console(work)
+            c.stop()
+            self.assertEqual((os.path.exists(left), os.path.exists(keep)), (False, True))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Key(Base):

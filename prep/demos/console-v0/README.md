@@ -66,8 +66,11 @@ copies the file can sign as you.
   this start's code.
 - It never opens a folder outside the records folder. It refuses `..`, hidden names and symbolic links.
 - It never fetches anything from the internet. The page loads nothing from another host.
-- It never says a record is true. A check shows which key signed and that nothing differs from what
-  was signed. It does not show who held the key, or when anything happened.
+- It never says a record is true. A check shows which key signed each part, and that each part is
+  what that key signed. Whoever holds the key could have signed a different version. The check does
+  not show who held the key, or when anything happened.
+- It never tightens a folder you already had: if you give `--work` an existing folder, its own
+  permissions stay; the key file in it is still readable only by you.
 
 ## Checks
 
