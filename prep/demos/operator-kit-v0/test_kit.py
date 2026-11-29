@@ -273,6 +273,29 @@ class Kit(unittest.TestCase):
             f"handover: {p}: record {rec[p + '.seq']} is not this record",
             f"handover: {q}: record {rec[q + '.seq']} is not this record"], None))
 
+    def robot_place_refusal(self, change):
+        """check's problems for a hand-over record.bin re-encoded with `change(rec, robot party)` applied."""
+        p = self.robot_party()
+
+        def edit(b):
+            rec = tp.decode(b)
+            change(rec, p)
+            return tp.encode(rec)
+        self.rewrite(edit, "handover", "record.bin")
+        return p, check(self.pkg)
+
+    def test_handover_naming_a_robot_place_past_the_log_is_refused_for_that_place(self):
+        """The record names a robot seq past the end of the robot's log: the kit's own judging of the robot's
+        place (the two-party check no longer reads the robot log) names it."""
+        p, (problems, _) = self.robot_place_refusal(lambda rec, p: rec.update({p + ".seq": "999"}))
+        self.assertIn(f"handover: {p}: log ends at record 18, before record 999", problems)
+
+    def test_handover_naming_another_robot_prev_is_refused_for_that_prev(self):
+        prev = json.loads(kit.read(self.pkg, "robot-log", "records", "18.json"))["prev"]
+        p, (problems, _) = self.robot_place_refusal(lambda rec, p: rec.update({p + ".prev": "0" * 64}))
+        self.assertIn(f"handover: {p}: record 18 follows {prev[:16]}, not the 0000000000000000 the record names",
+                      problems)
+
     def test_changed_document_does_not_open_the_agreed_hash(self):
         self.rewrite(lambda b: b.replace(b"job=J-0412", b"job=J-0413"), "handover", "document.txt")
         self.assertEqual(check(self.pkg),
