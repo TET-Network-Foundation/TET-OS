@@ -48,7 +48,12 @@ print `FAIL`, and the other 11 `ok`. Each does.
    operator signs the kit's package alone and keeps it; only the countersigned record goes to the site.
 2. **Two `export` lines.** The kit's `INSTALL.md` uses chain `kit-demo` and this folder's uses
    `product-folder-demo`. Both write the genesis hash `0x` + 64 hex, as a TET node gives it.
-3. **The page has run in a browser only under a test.** `countersign_in_page.mjs` ran it in headless
+3. **The kit's own tests: 2 of 124 fail beside two-party v0.4d.** v0.4d checks each log again, on its own
+   copy, with a bound of 1300 bytes of `chain.txt` (about 20 records). The kit allows 54 records in the
+   robot's log, so a log at the kit's cap is refused (`test_each_side_at_exactly_its_cap_is_valid`), and
+   each log is verified twice, not once (`test_each_log_is_verified_once`). The sample job (18 records)
+   is under both bounds, so this folder's run is not affected. Which bound gives way is not decided.
+4. **The page has run in a browser only under a test.** `countersign_in_page.mjs` ran it in headless
    Chromium (Playwright 1.63.0) and it countersigned with no network request. No person has used it in a
    browser yet.
 
