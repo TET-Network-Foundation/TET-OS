@@ -273,6 +273,52 @@ class Kit(unittest.TestCase):
             f"handover: {p}: record {rec[p + '.seq']} is not this record",
             f"handover: {q}: record {rec[q + '.seq']} is not this record"], None))
 
+    def test_a_correctly_signed_handover_the_logs_do_not_hold_is_refused_by_the_log_record_check_alone(self):
+        """record.bin and both its signatures are valid for the pinned keys, but the two logs hold another record,
+        just as validly signed, at the same place: the signatures pass, and only the check of what each log holds
+        for the record can answer, once for the robot's log and once for the customer's."""
+        pkg = os.path.join(self.t, "logs-hold-another")
+        real_make, real_append, dirs, done = tp.make, tp.append, [], []
+
+        def make(robot, customer, agreed, summary, permit=None):
+            dirs[:] = [robot, customer]
+            return real_make(robot, customer, agreed, summary, permit)
+
+        def append(d, record, sigs, peer_pin):
+            if done:
+                return
+            robot, customer = dirs
+            for x in dirs:  # the place is reserved for the package's record; free it for the other one
+                os.remove(tp.reservation_path(x))
+            agreed = tp.agreed_of(b"another document\n", tp.new_random_value())
+            summary = tp.decode(record)["summary"]
+            other = real_make(robot, customer, agreed, summary)
+            scratch = tempfile.mkdtemp(dir=self.t)
+            rec = tp.decode(other)
+            other_sigs = {tp.party_of(rec, tp.pin_of(x)): tp.sign(x, other, scratch, tp.pin_of(y), agreed, summary, None)
+                          for x, y in ((robot, customer), (customer, robot))}
+            real_append(robot, other, other_sigs, tp.pin_of(customer))
+            real_append(customer, other, other_sigs, tp.pin_of(robot))
+            done.append(other)
+
+        tp.make, tp.append = make, append
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
+        finally:
+            tp.make, tp.append = real_make, real_append
+        with open(os.path.join(pkg, "handover", "record.bin"), "rb") as f:
+            record = f.read()
+        self.assertNotEqual(record, done[0])
+        rec, cenv = tp.decode(record), kit.nb.chain_env(os.path.join(pkg, "robot-log"))
+        for x in "ab":  # both signatures over the package's record verify against the pinned keys
+            with open(os.path.join(pkg, "handover", f"sig.{x}.json"), "rb") as f:
+                self.assertIsNone(tp.signature_problem(record, f.read(), (rec[x + ".ed"], rec[x + ".ml"]), cenv))
+        p = tp.party_of(rec, kit.nb.PIN_RE.fullmatch(kit.nb.read_file(PINS[pkg][0], 4096).decode()).groups())
+        q = "b" if p == "a" else "a"
+        self.assertEqual(check(pkg), ([f"handover: {p}: record {rec[p + '.seq']} is not this record",
+                                       f"handover: {q}: record {rec[q + '.seq']} is not this record"], None))
+
     def robot_place_refusal(self, change):
         """check's problems for a hand-over record.bin re-encoded with `change(rec, robot party)` applied."""
         p = self.robot_party()
@@ -831,6 +877,8 @@ class Kit(unittest.TestCase):
             return None, opened
         except (kit.Fail, kit.nb.Fail) as e:
             return str(e), opened
+        except tp.Refused as e:  # the two-party layer's refusal: a kit check that should have answered first did not
+            return f"two-party refused: {e}", opened
         finally:
             os.open = real
 
