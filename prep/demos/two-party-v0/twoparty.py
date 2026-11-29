@@ -83,6 +83,9 @@ MAX_INT_DIGITS = 4300    # digits of one JSON integer: Python 3.11 and later ref
 MAX_ENTRIES = 20         # entries in one export: one tet-cli run each
 MAX_CITATIONS = 4        # entries citing a permit in one export: one more tet-cli run each
 MAX_PERMITS = 4          # permit files in one export
+# Lines of chain.txt in one export: the whole notebook's chain, of which the export may hold only some
+# entries. The operator kit caps a robot log at 54 records, one line each; this bound admits that with room.
+MAX_CHAIN_LINES = 64
 MAX_NAMES = 3 * MAX_ENTRIES + 2 * MAX_PERMITS + 8  # names listed in one export folder before giving up
 HEX64 = re.compile(r"[0-9a-f]{64}")
 ED_RE = re.compile(r"tet-ed25519:[0-9a-f]{64}")
@@ -366,7 +369,7 @@ KINDS = {
     "text": (MAX_TEXT, parse_text),
     "entry": (MAX_ENTRY, parse_entry),
     "permit": (MAX_ENTRY, parse_permit),
-    "chain.txt": (65 * MAX_ENTRIES, parse_chain_txt),
+    "chain.txt": (65 * MAX_CHAIN_LINES, parse_chain_txt),
 }
 
 
@@ -393,6 +396,7 @@ def read_input(path, shown, kind):
     the kind, one read of at most that many bytes from a descriptor opened without following or blocking
     and checked to be the same file, and the kind's parser."""
     cap, parse = KINDS[kind]
+    lines = f" ({MAX_CHAIN_LINES} lines of 64 hex)" if kind == "chain.txt" else ""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -402,7 +406,7 @@ def read_input(path, shown, kind):
     if not stat.S_ISREG(st.st_mode):
         raise Refused(f"{shown}: is {file_kind_name(st.st_mode)}, not a file; not opened")
     if st.st_size > cap:
-        raise Refused(f"{shown}: is {st.st_size} bytes, more than {cap}, the bound of this check")
+        raise Refused(f"{shown}: is {st.st_size} bytes, more than {cap}{lines}, the bound of this check")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:
@@ -415,7 +419,7 @@ def read_input(path, shown, kind):
     finally:
         os.close(fd)
     if len(b) > cap:
-        raise Refused(f"{shown}: is more than {cap} bytes, the bound of this check")
+        raise Refused(f"{shown}: is more than {cap} bytes{lines}, the bound of this check")
     return parse(b, shown)
 
 
@@ -460,8 +464,8 @@ def read_export(folder, shown, chain_env):
             raise Refused(f"{shown}: holds {n!r}, which is not part of an export")
     cenv = read_input(os.path.join(folder, "chain.json"), f"{shown}/chain.json", "chain")
     if cenv != chain_env:
-        raise Refused(f"{shown}/chain.json: names chain {cenv['TET_CHAIN_ID']!r}, not "
-                      f"{chain_env.get('TET_CHAIN_ID')!r}, the chain the record is checked under")
+        raise Refused(f"{shown}/chain.json: names chain {cenv['TET_CHAIN_ID']!r}, genesis {cenv['TET_GENESIS_HASH']}, not "
+                      f"{chain_env.get('TET_CHAIN_ID')!r}, genesis {chain_env.get('TET_GENESIS_HASH')}, the chain the record is checked under")
     # The copy's chain.json is written from the values just read and compared: one read of the file.
     files["chain.json"] = json.dumps({"chain_id": cenv["TET_CHAIN_ID"], "genesis_hash": cenv["TET_GENESIS_HASH"]}).encode()
     if "chain.txt" in top:

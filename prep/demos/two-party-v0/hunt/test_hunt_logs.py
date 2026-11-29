@@ -160,8 +160,9 @@ class Logs(unittest.TestCase):
         em = self.export(moved)
         problems, _ = self.check(rec, sigs, {0: em, 1: self.export(self.B)})
         p = tp.party_of(tp.decode(rec), tp.pin_of(self.A))
-        self.assertEqual(problems, [f"{p}: log: {os.path.basename(em)}/chain.json: names chain 'another-chain', not "
-                                    f"'{CHAIN['TET_CHAIN_ID']}', the chain the record is checked under"])
+        self.assertEqual(problems, [f"{p}: log: {os.path.basename(em)}/chain.json: names chain 'another-chain', genesis "
+                                    f"0x{OTHER_CHAIN['genesis_hash']}, not '{CHAIN['TET_CHAIN_ID']}', genesis "
+                                    f"{CHAIN['TET_GENESIS_HASH']}, the chain the record is checked under"])
 
     # ── a permit the record does not name ───────────────────────────────────────────────────────
 

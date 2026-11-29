@@ -70,6 +70,37 @@ def hand_entry_with_reading(d, reading):
         f.write(tp.sha(body) + "\n")
 
 
+class ChainTxtBound(unittest.TestCase):
+    """chain.txt is the whole notebook's chain. The bound admits the operator kit's longest honest robot log
+    (54 records, one line each), and the refusal past it says the bound in lines."""
+
+    def export_with_lines(self, n):
+        d = tempfile.mkdtemp(prefix="two-party-chain-txt-")
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "chain.json"), "w") as f:
+            json.dump({"chain_id": "chain-txt-bound", "genesis_hash": "0x" + "ab" * 32}, f)
+        with open(os.path.join(d, "chain.txt"), "w") as f:
+            f.write("".join(f"{i:064x}\n" for i in range(n)))
+        return d, tp.read_input(os.path.join(d, "chain.json"), "chain.json", "chain")
+
+    def test_chain_txt_of_the_kits_longest_robot_log_and_at_the_bound_is_read(self):
+        self.assertGreaterEqual(tp.MAX_CHAIN_LINES, 54)
+        for n in (54, tp.MAX_CHAIN_LINES):
+            d, cenv = self.export_with_lines(n)
+            copy = tp.read_export(d, "export-1", cenv)
+            self.addCleanup(copy.cleanup)
+            with open(os.path.join(copy.name, "chain.txt"), "rb") as f:
+                self.assertEqual(len(f.read().splitlines()), n)
+
+    def test_chain_txt_one_line_past_the_bound_is_refused_naming_the_bound_in_lines(self):
+        n = tp.MAX_CHAIN_LINES + 1
+        d, cenv = self.export_with_lines(n)
+        with self.assertRaises(tp.Refused) as e:
+            tp.read_export(d, "export-1", cenv)
+        self.assertEqual(str(e.exception), f"export-1/chain.txt: is {65 * n} bytes, more than {65 * tp.MAX_CHAIN_LINES} "
+                                           f"({tp.MAX_CHAIN_LINES} lines of 64 hex), the bound of this check")
+
+
 @unittest.skipUnless(os.path.isfile(tp.cli()) and os.access(tp.cli(), os.X_OK), "set TET_CLI to a tet-cli binary")
 class HandedOverInputs(unittest.TestCase):
     @classmethod

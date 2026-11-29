@@ -201,7 +201,7 @@ Every loop the input drives has a bound, and a problem line names the bound when
 | entries citing a permit, in one export | 4 |
 | permit files in one export | 4 |
 | names in one export's `records/` folder | 76 |
-| `chain.txt` | 65 bytes per entry, 1300 bytes |
+| `chain.txt` | 65 bytes per line of the whole notebook chain, 64 lines (4160 bytes): the operator kit's longest robot log is 54 |
 | sample folders `check-all` reads | 16 |
 | digits of one JSON integer | 4300 (a fraction or exponent is bounded by its file's size) |
 

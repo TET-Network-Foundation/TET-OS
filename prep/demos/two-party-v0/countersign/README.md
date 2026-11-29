@@ -39,6 +39,9 @@ Three steps, one folder:
    name both keys. A problem found is exit 1, each problem on its own line. When tet-cli gives no answer
    the check can read (it is missing, killed or crashes, or exits without its OK or FAIL line), the check
    prints no verdict and exits 2: that is a fault of this machine, not of the folder.
+   A file given with `--pin-operator`, `--pin-contact` or `--chain` must lie outside the folder: one
+   inside it, reached through a link into it or out of it, or a hard link to a file there, is refused
+   by its flag, `NOT CHECKED`, exit 1. Only when all three are given and outside does `FROM:` say so.
 
 A terminal works too: `node countersign_cli.mjs <folder> <key file>` runs the page's own code.
 
