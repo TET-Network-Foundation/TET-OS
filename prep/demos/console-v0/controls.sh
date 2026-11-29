@@ -30,7 +30,7 @@ while IFS='|' read -r name file old new tests; do
   root="$scratch/$name"
   mkdir -p "$root/prep/demos/robot-sim" "$root/tools"
   cp -R "$here" "$root/prep/demos/console-v0"
-  cp "$repo/prep/demos/local_server.py" "$root/prep/demos/"
+  cp "$repo/prep/demos/local_server.py" "$repo/prep/demos/tetcli_path.py" "$root/prep/demos/"  # tetcli_path: encounter.py imports it
   cp -R "$repo/prep/demos/robot-sim/encounter" "$root/prep/demos/robot-sim/encounter"
   cp -R "$repo/tools/sign-in" "$repo/tools/machine-notebook" "$root/tools/"
   if ! python3 - "$root/$file" "$old" "$new" <<'PY'
