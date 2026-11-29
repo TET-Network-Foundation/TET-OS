@@ -160,7 +160,9 @@ class Watcher:
         except OSError as e:
             return self.stop_signing(f"cannot be read ({e.strerror})", out)
         if b is None:
-            return  # a first start: no record in the outbox is this watcher's yet
+            # a first start: no record in the outbox is this watcher's yet. shortcut: a removed list, or an older
+            # one signed by the same key, is not told apart from the latest; bind it to a counter if that matters
+            return
         try:
             if len(b) > MAX_LIST_FILE:
                 raise jr.Refused(f"is over {MAX_LIST_FILE >> 20} MiB")
@@ -366,10 +368,9 @@ class Watcher:
             return 0
         self.listed.add((digest, name))
         self.out(f"signed: {name} sha256 {digest} -> {dest}")
+        self.dirty = not self.write_list()  # not written: kept here, so this run signs no log twice, and tried again next pass
         if len(self.listed) >= MAX_LISTED:
             self.stop_signing(f"holds {MAX_LISTED} records, the bound of this sketch")
-        else:
-            self.dirty = not self.write_list()  # not written: kept here, so this run signs no log twice, and tried again next pass
         return 1
 
 

@@ -110,7 +110,8 @@ records it made (SHA-256 and log name, and the outbox they are for), signed with
 after a restart. An outbox entry that is not on the list is named on a line as not made by this watcher and is
 never counted as signed; a log whose SHA-256 names such an entry waits until it is moved out. A list that changed
 since the watcher wrote it, or whose signature does not check at start, is named on a line, and the watcher signs
-nothing more until a person looks and restarts it. A stop after a record is renamed and before the list is
+nothing more until a person looks and restarts it. A removed list, or an older one signed by the same key, is not told
+apart from a first start or the latest list: nothing binds the list to a counter yet. A stop after a record is renamed and before the list is
 written leaves that record off the list: the next start names it, and that log waits until it is moved out. The
 console's live check does not read the list; it trusts only the signatures and the pinned keys. The outbox is opened once at start too: moved
 or replaced later, a pass says so and signs nothing. A record is made in `.part-<name>` and renamed when whole;
