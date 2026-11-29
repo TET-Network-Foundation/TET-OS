@@ -28,7 +28,9 @@ it is checked again every time the page is built (below).
 accepted record's bytes (`accepted.record.bin`), both sides' full signatures (`accepted.sig.D.json`,
 `accepted.sig.R.json`), both pins as held outside the notebooks (`D.pin`, `R.pin`), both notebooks'
 exports (`export-D/`, `export-R/`, made by `notebook.py export`, which leaves the device key out), and
-the refused second record with its two signatures (`refused.*`). No private key: a test walks the folder.
+the refused second record with its two signatures (`refused.*`). A test walks the folder and fails if a
+file holds the text "PRIVATE KEY" or "TET_MNEMONIC", or is named `device.key`, `device.head` or
+`device.keyid`; that is all it looks for.
 
 Where the tests ran: on the Linux machine, 25 tests of the version before the log was committed,
 all ok (Fixture, Permit, Page, seven PageInBrowser tests, and the Simulator test). Everything added
@@ -75,9 +77,10 @@ One core and one world.
   not covered; `permit.json`'s request text is not shown. With material missing, the box says "not
   checked here" and what is missing, and "What the check judges" does not name the record's signatures.
 - `page.html`: a 3D view of hallway B with the three.js vendored in `../robot-sim/px4/vendor/three`,
-  replaying only rows that the check marked checked, and panels with every number. The simulator's
-  numbers in the replay panel come only from checked chunks and the chunk rows are the log check's own
-  result; the permit row's record number comes from the check of the permit's record, not from the
+  replaying only rows that the check marked checked, and panels with every number. The view's motion
+  and the simulator's numbers in the replay panel come only from checked chunks and the chunk rows are
+  the log check's own result; the shapes in the view, and where they sit before they move, come from the
+  run's `geoms.json`, which no check on the page covers; the permit row's record number comes from the check of the permit's record, not from the
   log. The page says this in its first section, and the record box links to the pins line. Three buttons show
   the damaged copies and which chunk reads INVALID and why. Three camera buttons: the hallway close, a
   view that follows R-2, and a fixed view at door 3. The panel keeps the last event, with its time, until
@@ -127,8 +130,10 @@ material is new on every run.
 
 ## What the check judges
 
-- Which key signed which chunk of the simulator's log, and whether each chunk's bytes are the signed
-  ones, in the order of the log it is given.
+- Whether each chunk of the simulator's log was signed by the test key made for this build, whose pin
+  is set aside before anything is checked, and whether each chunk's bytes are the signed ones, in the
+  order of the log it is given. Neither the page nor `out/door3.json` names that key; the key and its
+  pin are not kept after the build.
 - Both signatures on the record, both halves of each, over its bytes, and, when both are valid and the
   export of the party the record names as the permit's holder is given, how many entries of that
   export, as given, cite the permit: checked again by `build.py` each time the page is built, on
