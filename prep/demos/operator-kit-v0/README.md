@@ -214,7 +214,7 @@ nothing pretends to. Exactly what it will need (survey: `prep/design/CHAIN-ANCHO
 checked against this branch's base c05fd42):
 
 - **a running local TET node** (`TET-Core` from this repository, its own chain id), and a test wallet
-  on it holding at least the 1,000 µTET file fee;
+  on it able to bear the 1,000 µTET of test units the node requires with a `FileFee` (test units only);
 - **a signed `TxV1::FileFee`** whose `file_id` is `stamp_file_id(<hand-over record>)` (the first 16
   bytes of its SHA-256, as a UUID), **posted to `POST /tx/submit`** (or `POST /files/fee`, the same
   handler) and **mined**: `GET /explorer/tx/<hash>` gives the block height. `FileFee` has an arm in

@@ -21,6 +21,11 @@ import tetcli_path  # noqa: E402
 
 # The line that turns the two-party check's findings into the hand-over's problems.
 HANDOVER = '    problems = [f"handover: {x}" for x in problems] + [f"handover: {x}" for x in notes]\n'
+# A limit line left out keeps its place: the operator-only lists pick DOES_NOT_SHOW lines by position, so removing
+# one would crash the kit on import instead of leaving the line out of the report.
+LEFT_OUT = '    "(left out)",\n'
+TOSTR = '    problems, notes = [str(x) for x in problems], [str(x) for x in notes]\n'
+ROBOT_PLACE = '        problems[at:at] = robot_place_problems(p, tp.decode(record), tp.sha(record), bodies)\n'
 
 # (name, old text, new text, tests that must fail); old may be a list of (old, new) edits, new then None.
 # Every test must FAIL by its own assertion: an ERROR (the test raising, or dying with the process) is not a
@@ -39,9 +44,17 @@ CONTROLS = [
     # The hand-over check has three parts, each broken on its own: what the two logs hold for the record,
     # and each half of the signatures. A half's verify runs inside tet-cli; here the kit drops that half's
     # refusal, which is what a kit that skipped the half would report.
-    ("hand-over: the logs' record check dropped (signatures still checked)",
-     HANDOVER, HANDOVER.replace("for x in problems]", "for x in problems if not isinstance(x, tp.LogConflict)]"),
-     ["Kit.test_changed_handover_field_is_refused_by_both_signatures"]),
+    # The two-party check's findings are turned into plain text (TOSTR) before HANDOVER, so a log conflict is
+    # dropped there, while it still has its type; the robot's place is the kit's own check (robot_place_problems).
+    ("hand-over: the customer log's record check dropped (signatures and the robot's place still checked)",
+     TOSTR, TOSTR.replace("for x in problems]", "for x in problems if not isinstance(x, tp.LogConflict)]"),
+     ["Kit.test_changed_handover_field_is_refused_by_both_signatures",
+      "Kit.test_a_correctly_signed_handover_the_logs_do_not_hold_is_refused_by_the_log_record_check_alone"]),
+    ("hand-over: the robot's place in its log not judged (signatures and the customer's log still checked)",
+     ROBOT_PLACE, "        problems[at:at] = []\n",
+     ["Kit.test_changed_handover_field_is_refused_by_both_signatures",
+      "Kit.test_a_correctly_signed_handover_the_logs_do_not_hold_is_refused_by_the_log_record_check_alone",
+      "Kit.test_handover_naming_a_robot_place_past_the_log_is_refused_for_that_place"]),
     ("hand-over: an Ed25519 half's refusal dropped (ML-DSA-44 and the logs still checked)",
      HANDOVER, HANDOVER.replace("for x in problems]",
                                 "for x in problems if isinstance(x, tp.LogConflict) or 'ed25519' not in x.lower()]"),
@@ -96,11 +109,11 @@ CONTROLS = [
      ["Kit.test_job_in_log_takes_one_whole_line_start_and_end"]),
     ("one person holding both keys left out of the limits",
      "    \"that two parties took part: here one person made and held both sides' keys, the robot's and the \"\n"
-     "    \"customer's, on one machine\",\n", "",
+     "    \"customer's, on one machine\",\n", LEFT_OUT,
      ["Kit.test_report_names_its_limits"]),
     ("made-up job, company and customer left out of the limits",
      "    \"that any of it is real: the job, the company and the customer are made up; there is no real customer\",\n",
-     "", ["Kit.test_report_names_its_limits"]),
+     LEFT_OUT, ["Kit.test_report_names_its_limits"]),
     # The caps. A cap left out, or run after the job rules, lets a rule answer instead: the exact reason differs.
     ("the line cap left out",
      "        if too_long:\n", "        if False:\n",
@@ -170,7 +183,7 @@ CONTROLS = [
      ["Kit.test_a_robot_envelope_of_nested_brackets_is_refused_naming_the_envelope",
       "Kit.test_a_customer_envelope_of_nested_brackets_is_refused_naming_the_envelope"]),
     ("the part being checked not named when no file is held",
-     '            step = "handover"\n', "",
+     '            step = "job.log" if alone else "handover"\n', '            step = "job.log" if alone else step\n',
      ["Kit.test_a_crash_where_no_file_is_held_names_the_part_being_checked"]),
     ("the caps left out of the limits",
      'is refused before it is read further, also when it is honest",\n', 'is read",\n',
@@ -178,7 +191,7 @@ CONTROLS = [
     ("the measured worst case left out of the limits",
      '    f"how long a check takes on another machine: with both record caps full and every reading citing a permit, "\n'
      '    f"the slowest whole check measured took {WORST_CASE_S} s on the machine this was built on (README, Limits)",\n',
-     "", ["Kit.test_report_names_its_limits"]),
+     LEFT_OUT, ["Kit.test_report_names_its_limits"]),
     # Keys in their files, pins from outside the package. Each side's pin is broken on its own.
     ("check reads the robot's pin from inside the package",
      "            robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)",
@@ -189,7 +202,7 @@ CONTROLS = [
      "            robot_pin, customer_pin = (outside_pins(pkg, robot_pin, customer_pin)[0], nb.PIN_RE.fullmatch(read(pkg, \"pins\", \"customer.pin\").decode()).groups())",
      ["Kit.test_a_package_resigned_with_another_customer_key_is_refused_against_the_outside_pin"]),
     ("a missing outside pin taken from inside the package",
-     [("    missing = [flag for flag, p in zip(PIN_FLAGS, (robot_pin, customer_pin)) if not p]\n",
+     [("    missing = [flag for flag, p in zip(flags, (robot_pin, customer_pin)) if not p]\n",
        "    robot_pin = robot_pin or os.path.join(pkg, 'pins', 'robot.pin')\n"
        "    customer_pin = customer_pin or os.path.join(pkg, 'pins', 'customer.pin')\n"
        "    missing = []\n"),
@@ -220,13 +233,15 @@ CONTROLS = [
      "    shutil.copy(key, os.path.join(d, \"device.key\"))\n",
      ["Kit.test_no_phrase_appears_in_any_output_log_or_temp_file_of_make_or_check"]),
     ("make prints the customer's phrase",
-     "    return len(lines)\n", "    print(open(customer_key).read())\n    return len(lines)\n",
+     "        customer = customer_folder(work, customer_key, robot) if customer_key is not None else None\n",
+     "        customer = customer_folder(work, customer_key, robot) if customer_key is not None else None\n"
+     "        print(open(customer_key).read()) if customer_key is not None else None\n",
      ["Kit.test_no_phrase_appears_in_any_output_log_or_temp_file_of_make_or_check"]),
     ("a robot folder that already holds records accepted",
      "    if seq != 0 or any(", "    if False and any(",
      ["Kit.test_a_robot_folder_that_already_holds_records_is_refused"]),
     ("the robot's key accepted as the customer's",
-     "        if tp.pin_of(customer) == tp.pin_of(robot):\n", "        if False:\n",
+     "        if customer and tp.pin_of(customer) == tp.pin_of(robot):\n", "        if False:\n",
      ["Kit.test_the_robot_key_as_the_customer_key_is_refused"]),
     ("a folder of the package that cannot be listed skipped",
      "    for top, dirs, files in os.walk(pkg, onerror=unlistable):\n", "    for top, dirs, files in os.walk(pkg):\n",
@@ -259,7 +274,8 @@ CONTROLS = [
     # chain.json, anchor.json and the size of job.log.
     ("chain.json judged by the notebook's reason alone",
      [('            cenv = chain_of(pkg, "robot-log")\n', '            cenv = nb.chain_env(os.path.join(pkg, "robot-log"))\n'),
-      ('            if chain_of(pkg, "customer-log") != cenv:', '            if nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:')], None,
+      ('            if not alone and chain_of(pkg, "customer-log") != cenv:',
+       '            if not alone and nb.chain_env(os.path.join(pkg, "customer-log")) != cenv:')], None,
      ["Kit.test_a_chain_json_that_is_not_a_chain_binding_is_refused_saying_so",
       "Kit.test_a_missing_chain_json_is_refused_as_missing"]),
     ("a missing chain.json not told apart from a bad one",
@@ -381,8 +397,8 @@ CONTROLS = [
      '        if m.group(2) and f"{m.group(1)}.json" not in recs:\n', "        if False:\n",
      ["Kit.test_a_signed_envelope_with_no_record_beside_it_is_refused"]),
     ("log folder: files that are not the notebook's allowed",
-     "            permits = (log_files_problem(pkg, \"robot-log\") or log_files_problem(pkg, \"customer-log\") or\n",
-     "            permits = (\n",
+     "            permits = next(filter(None, [log_files_problem(pkg, x) for x in sides] +\n",
+     "            permits = next(filter(None, [] +\n",
      ["Kit.test_a_file_in_a_log_folder_that_is_not_the_notebooks_is_refused",
       "Kit.test_a_signed_envelope_with_no_record_beside_it_is_refused"]),
     ("record form: v and seq of any type that equals the number",
@@ -404,7 +420,10 @@ CONTROLS = [
      "    bad_expect = expect_problem(expect_job, expect_log_sha256)\n", "    bad_expect = None\n",
      ["Kit.test_a_mistyped_expectation_is_refused_before_the_package_is_read"]),
     ("make prints neither the job nor job.log's SHA-256",
-     '            print(shown(f"  job: {JOB}; job.log SHA-256: {log_sha}"))\n', "",
+     [('                print(shown(f"  job: {JOB}; job.log SHA-256: {log_sha}"))\n', ""),
+      ('            print(shown(f"made {pkg}: {n} chunks signed, hand-over signed by both sides, not anchored"))\n'
+       '            print(shown(f"  job: {JOB}; job.log SHA-256: {log_sha}"))\n',
+       '            print(shown(f"made {pkg}: {n} chunks signed, hand-over signed by both sides, not anchored"))\n')], None,
      ["Kit.test_make_prints_the_job_and_the_log_sha256_to_hand_over"]),
     # v0i: job.log is lines of text, at make and at check.
     ("the check does not judge job.log's text",
@@ -526,10 +545,10 @@ def main(argv=None):
             still, errors = [], []
             for x in tests:
                 rc, err = run_tests(root, [x])
-                if "ERROR:" in err:
-                    errors.append(x)  # raised, not failed by its own assertion
-                elif not (rc != 0 and "FAIL:" in err):
+                if rc == 0:
                     still.append(x)
+                elif "ERROR:" in err or "FAIL:" not in err:
+                    errors.append(x)  # raised, or never ran (the module failed to load): not its assertion failing
             verdict = ("fails as it must" if not still and not errors else
                        " ".join(([f"STILL PASSES {', '.join(still)}"] if still else []) +
                                 ([f"ERRORS (not a failure of its assertion) {', '.join(errors)}"] if errors else [])))
