@@ -23,7 +23,8 @@ Both computers:
 
        export TET_CLI="$PWD/target/release/tet-cli"
 
-4. **The chain name both sides use.** In every terminal you open, also type this line (it is the same on
+4. **The chain name both sides use.** In every terminal you open, also type this line. A new terminal
+   window or tab forgets both `export` lines, so type them again there (it is the same on
    both computers; nothing is sent anywhere):
 
        export TET_CHAIN_ID=product-folder-demo TET_GENESIS_HASH=0x$(printf '%064d' 0)
@@ -45,8 +46,9 @@ Make your own key. It goes in a folder only you can read:
 
 The screen shows one line, `tet-ed25519:` and 64 letters and digits: your key's public id.
 
-Give the contact two files from that folder, by a way you both trust (on a USB stick, in person, or
-printed on paper and typed in): `device.pin` (your two public key ids) and `chain.json`. Neither holds a
+Give the contact two files from that folder, `~/record/operator-key/device.pin` (your two public key
+ids) and `~/record/operator-key/chain.json`, by a way you both trust (on a USB stick, in person, or
+printed on paper and typed in). Neither holds a
 secret. **Never give anyone `device.key`**: whoever has it can sign as you.
 
 ## The contact: once
@@ -63,14 +65,16 @@ Keep the two files the operator gave you in a folder of their own:
 
 and copy them there as `~/record/pins/operator.pin` and `~/record/pins/chain.json`.
 
-Give the operator your `device.pin` the same way. **Never give anyone `device.key`.**
+Give the operator your `~/record/contact-key/device.pin` the same way. The operator keeps it as
+`~/record/contact.pin`. **Never give anyone `device.key`.**
 
 ## For each job
 
 ### 1. The operator signs the job log
 
 The kit signs its sample job log in one-second pieces. In this version it needs a second key of its own
-for that, which you also hold; it is not the contact's key and is used for nothing else:
+for that, which you also hold. The kit calls it `--customer-key`, but it is not the contact's key, and
+it is used for nothing else:
 
     python3 tools/machine-notebook/notebook.py init --dir ~/record/robot-J-0412
     python3 tools/machine-notebook/notebook.py init --dir ~/record/kit-side-b-J-0412
@@ -83,7 +87,9 @@ Each `init` shows one `tet-ed25519:` line. `make` shows three lines:
       job: J-0412; job.log SHA-256: <64 letters and digits>
       give these two to the customer with the package; ...
 
-The job log is now the file `~/record/pkg-J-0412/job.log`.
+The job log is now the file `~/record/pkg-J-0412/job.log`. The folder `~/record/pkg-J-0412` stays with
+you. The job id and SHA-256 that `make` prints are for checking that folder with `kit.py check`; the
+contact does not need them, because the record in step 2 names the log's SHA-256 itself.
 
 ### 2. The operator makes the record for the site
 
@@ -94,20 +100,25 @@ The screen shows one line:
 
     made /Users/you/record/out/J-0412: give the folder to the site's contact; they open countersign.html
 
-Send the whole folder `~/record/out/J-0412` to the contact (a zip file by email, or a USB stick).
+Send the whole folder `~/record/out/J-0412` to the contact (a zip file by email, or a USB stick). The
+contact puts it at `~/record/from-operator/J-0412`.
 
 ### 3. The contact countersigns, in the browser, offline
 
-Put the folder you received at `~/record/from-operator/J-0412`. Then:
+Put the folder you received at `~/record/from-operator/J-0412`. Countersign **once**, either in the
+browser (below) or in a terminal (after it), not both. Then:
 
 1. Open the file `countersign.html` in that folder in your browser (double-click it, or drag it onto a
    browser window).
-2. Under **1. Open the files you were given**, press the file button and choose **every file in the folder** (select all).
+2. Under **1. Open the files you were given**, press the file button and choose **every file in the folder** (select all). The page names the files
+it needs; the other files in the folder do no harm.
    The page shows `Files read.`, what was agreed (`job J-0412 tank inspection`), the log, the operator's
    two key ids, and `valid` beside each half of the operator's signature (Ed25519 and ML-DSA-44).
    **Compare the two key ids with the ones in `~/record/pins/operator.pin`.** They must be the same.
-3. Under **2. Your key**, at **Or load a key file**, choose `~/record/contact-key/device.key`. The page shows `Key loaded.` and
-   your two key ids. (On a Mac, the folder starting `~` is your home folder. If the file chooser hides it,
+3. Under **2. Your key**, at **Or load a key file**, choose `~/record/contact-key/device.key`. This file holds your key as 12 words;
+   the page reads them and keeps nothing. The page shows `Key loaded.` and your two key ids. Do not use
+   **Make a key for this visit**: that key is gone when the page is closed, and the operator has no pin
+   for it. (On a Mac, the folder starting `~` is your home folder. If the file chooser hides it,
    press Cmd+Shift+G and type `~/record/contact-key`.)
 4. Under **3. Countersign**, press **Countersign this record with both halves of my key**. The page shows
    `Countersigned. Save the file below.`
@@ -115,14 +126,14 @@ Put the folder you received at `~/record/from-operator/J-0412`. Then:
    any file whose name starts `countersigned` and ends `.json`, so a name your browser changed, such as
    `countersigned (1).json`, still works; keep only one such file in the folder.
 
-Without a browser, the same code runs in a terminal (it needs node 20 or later):
+Or, without a browser, the same code runs in a terminal (it needs node 20 or later):
 
     node prep/demos/two-party-v0/countersign/countersign_cli.mjs ~/record/from-operator/J-0412 \
         ~/record/contact-key/device.key
 
 It prints nothing when it worked and writes `countersigned.json` into the folder.
 
-Send `countersigned.json` back to the operator.
+Send `~/record/from-operator/J-0412/countersigned.json` back to the operator.
 
 ### 4. Both sides check
 
@@ -161,8 +172,8 @@ Opening the page a second time on a folder that already holds `countersigned.jso
 
 ### 5. The console
 
-The console does not read this record yet. Started on the folder, it answers that the folder is not a
-hand-over folder. This step is not connected (see `README.md`).
+Not connected yet: there is no command to run here. The console does not read this record; started on
+the folder, it answers that the folder is not a hand-over folder.
 
 ## What the record does not show
 
