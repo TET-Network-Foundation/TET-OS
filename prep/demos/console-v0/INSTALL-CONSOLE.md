@@ -160,10 +160,11 @@ one of two ways, outside the record folder:
 
       node prep/demos/two-party-v0/countersign/countersign_cli.mjs --pin <their key file> > ~/site-device.pin
 
-- **If it made the key in the page** (the page keeps it in the browser, not in a file), from the page:
-  after the key is made or loaded the page shows "Your key ids: ... and ...". Type the two ids into a
-  text file, `~/site-device.pin`, the `tet-ed25519:` one on the first line and the `tet-mldsa44:` one
-  on the second.
+- **If it made the key in the page**, from the page, before it is closed: a key made there is for that
+  visit only and is gone when the page closes. After the key is made the page shows "Your key ids: ...
+  and ...". Type the two ids into a text file, `~/site-device.pin`, the `tet-ed25519:` one on the first
+  line and the `tet-mldsa44:` one on the second. Do not copy them out of `countersigned.json`: that file
+  is part of what is checked, so its ids are not a pin from outside.
 
 Then give `~/site-device.pin` as `--pin-contact`.
 
