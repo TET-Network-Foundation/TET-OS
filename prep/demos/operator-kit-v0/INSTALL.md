@@ -47,7 +47,9 @@ the key's public id:
 
 The genesis hash is written `0x` and 64 digits, as a TET node gives it. A package made by kit v0i or v0j
 wrote it without `0x`: with two-party v0.4d, such a package still checks if the operator signed it alone,
-and is refused, naming its `chain.json`, if the site countersigned it; nobody outside has one.
+and is refused if the site countersigned it; nobody outside has one. The refusal reads `robot-log/chain.json:
+names chain 'kit-demo', not 'kit-demo', ...`: the names are the same, and what differs is the genesis hash
+(without `0x` in the package, with `0x` in the check).
 
 Each side hands the other its **pin**: the file `device.pin` in its folder. A pin is public (two key ids,
 no secret). Keep the pins you receive in a folder of their own, not inside any package:
