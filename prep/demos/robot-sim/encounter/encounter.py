@@ -394,7 +394,8 @@ def simulate(work, seed=3):
 # "/" and "/." are taken off: a link handed in as the folder is refused however it is spelled, and
 # so is a path that ends in "..", with TOP_REFUSED (a pin given inside the folder is refused before
 # that). A file over SNAPSHOT_MAX_FILE bytes, or more than SNAPSHOT_MAX_ENTRIES entries, refuses
-# the folder with that number named. Each entry is copied as it is when it is read. Not judged:
+# the folder with that number named. A folder the copy cannot be built from (one nested deeper than the
+# system allows a path, for one) is refused with COPY_REFUSED. Each entry is copied as it is when it is read. Not judged:
 # changes made to the handed-in folder while it is copied or after.
 SNAPSHOT_MAX_FILE = nb.MAX_FILE
 SNAPSHOT_MAX_ENTRIES = 20000
@@ -407,6 +408,7 @@ class SnapshotRefused(Exception):
 TOP_REFUSED = "the folder handed in is a link, or cannot be opened as a folder by its own name; not checked"
 ENTRY_REFUSED = ("the folder holds an entry that is not a plain folder or a plain regular file with a plain name, "
                  "or an entry that changed while it was copied; not checked")
+COPY_REFUSED = "the folder could not be copied whole (for example, it is nested too deep); not checked"
 # A plain name: lowercase ASCII letters, digits, ".", "_" and "-" (not "." or "..").
 _PLAIN_NAME = re.compile(r"[a-z0-9_.-]+")
 
@@ -498,6 +500,9 @@ def snapshot(src, dst):
     except SnapshotRefused:
         shutil.rmtree(dst, ignore_errors=True)  # nothing of a refused folder is left in the copy
         raise
+    except OSError:
+        shutil.rmtree(dst, ignore_errors=True)
+        raise SnapshotRefused(COPY_REFUSED) from None
     finally:
         os.close(top)
     return dst

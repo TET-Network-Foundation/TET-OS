@@ -132,7 +132,12 @@ def main():
              "test_a_handed_in_path_ending_in_dotdot_is_refused"),
             ("copy-top-one-reason", "    except OSError:\n        raise SnapshotRefused(TOP_REFUSED)",
              '    except OSError as e:\n        raise SnapshotRefused(f"{TOP_REFUSED} ({e.strerror})")',
-             "test_a_handed_in_link_to_a_folder_is_refused_however_it_is_spelled")):
+             "test_a_handed_in_link_to_a_folder_is_refused_however_it_is_spelled"),
+            ("copy-leaves-out-dot-files (generated folders)", "for name in sorted(os.listdir(dfd)):",
+             'for name in [n for n in sorted(os.listdir(dfd)) if not n.startswith(".")]:',
+             "SignedFlight.test_a_folder_the_checker_finds_valid_is_valid_to_verify_on_the_folder_handed_in_with_the_same_record_bytes"),
+            ("copy-cannot-be-built-one-reason", "    except OSError:\n        shutil.rmtree(dst, ignore_errors=True)\n        raise SnapshotRefused(COPY_REFUSED) from None\n", "",
+             "test_a_folder_nested_too_deep_to_copy_is_refused_whole_with_one_reason")):
         # a control that changes several lines gives tuples of texts and replacements
         pairs = list(zip(old, new)) if isinstance(old, tuple) else [(old, new)]
         code = ("import sys, unittest; sys.argv=['x']; sys.path.insert(0, %r); import ulogsign, test_px4; "

@@ -23,6 +23,7 @@ for case in alter:Alter replay:Replay reorder:Reorder alter_alt:DroneAlterAlt ta
   mkdir -p "$copy" "$scratch/$name/tools"
   cp "$here"/robotsim.py "$here"/page.html "$here"/view3d.js "$here"/test_view3d.mjs "$here"/test_robotsim.py "$copy"/
   cp "$here"/../tetcli_path.py "$scratch/$name/prep/demos/"
+  cp "$here"/../local_server.py "$copy"/..  # the request rule the server imports
   ln -s "$repo/tools/machine-notebook" "$scratch/$name/tools/machine-notebook"
   n=$(grep -c "# control:$name\$" "$copy/robotsim.py")
   if [ "$n" -ne 1 ]; then echo "control $name: expected 1 marked line, found $n"; bad=1; continue; fi
@@ -54,6 +55,7 @@ root="$scratch/$name"; copy="$root/prep/demos/robot-sim"
 mkdir -p "$copy" "$root/tools" "$root/bin"
 cp "$here"/robotsim.py "$here"/page.html "$here"/view3d.js "$here"/test_view3d.mjs "$here"/test_robotsim.py "$copy"/
 cp "$here"/../tetcli_path.py "$root/prep/demos/"
+cp "$here"/../local_server.py "$root/prep/demos/"  # the request rule the server imports
 ln -s "$repo/tools/machine-notebook" "$root/tools/machine-notebook"
 ln -s "$TET_CLI" "$root/bin/tet-cli"
 n=$(grep -c "# control:abspath\$" "$root/prep/demos/tetcli_path.py")

@@ -323,6 +323,17 @@ jobs:
         name: demo folders — listed video types, and files over 1 MiB other than the pinned vendored file, are refused
         run: python3 prep/demos/guards/test_demo_files.py
 
+      # Every local demo server under prep/demos (found by the guard itself, not listed here) is
+      # started and must answer its own loopback page, and refuse another Host, a foreign Origin and a
+      # state-changing route asked by any method but POST, each for its own reason. A file that can
+      # serve without the shared rule (prep/demos/local_server.py) fails the guard. Controls:
+      # prep/demos/guards/controls_servers.sh. scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: demo servers — each refuses another site's requests for its reason
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/guards/test_demo_servers.py
+
       # Sign in with TET, the local-only prototype (tools/sign-in): signs and checks only through
       # tet-cli, so it runs here on the same binary. A replayed nonce, another domain and an expired
       # challenge must each be refused for that reason; scripts/run_guards.sh picks this line up too.
@@ -331,6 +342,28 @@ jobs:
         env:
           TET_CLI: target/debug/tet-cli
         run: python3 tools/sign-in/test_signin.py
+
+      # The Sign in with TET demo page (prep/demos/sign-in-with-tet), a prototype on test keys: it
+      # adds an account's two-key pin to the prototype above and checks through tet-cli. A replay, an
+      # expired challenge, another site's challenge, one signature half from another challenge (each
+      # half in turn) and another key (each half in turn) must each be refused for that reason.
+      # Controls: prep/demos/sign-in-with-tet/controls.sh. scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: sign-in demo — each refusal for its own reason, one signature half at a time
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/sign-in-with-tet/test_signin_demo.py
+
+      # The console v0 (prep/demos/console-v0), a local page over the existing tools: answers only its
+      # own Host with this start's token, refuses folders outside its records folder, makes one 0600
+      # key file and never replaces it, shows no phrase in any response, and reports a tampered record
+      # INVALID with notebook.py's own reason. Controls: prep/demos/console-v0/controls.sh.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: console v0 — own page only, one key file, no phrase in any output, the tool's own verdict
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/console-v0/test_console_v0.py
 
       # Node backups (scripts/backup-node-data.sh): a local node, loopback only, is backed up while it
       # runs, and a second node comes back up from the tarball with the same block at that height.

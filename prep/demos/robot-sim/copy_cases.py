@@ -147,13 +147,18 @@ def generate(base, scratch, top, sub, record):
             yield f"{where}: renamed {new!r}", d
 
 
-def record_bytes(d):
-    """The record files notebook.py verify reads in `d` (records/<ASCII digits>.json), by name, read
-    through `d` as given."""
-    rec = os.path.join(d, "records")
+def tree_bytes(d):
+    """Every regular file under `d`, by its path relative to `d`, read through `d` as given: what
+    the checker's copy holds must be byte for byte what the folder handed in holds, not only the
+    record files."""
     out = {}
-    for name in sorted(os.listdir(rec)) if os.path.isdir(rec) else []:
-        if re.fullmatch(r"[0-9]+\.json", name) and os.path.isfile(os.path.join(rec, name)):
-            with open(os.path.join(rec, name), "rb") as f:
-                out[name] = f.read()
+    for root, dirs, files in os.walk(d):
+        dirs.sort()
+        for name in sorted(files):
+            p = os.path.join(root, name)
+            if os.path.isfile(p) and not os.path.islink(p):
+                with open(p, "rb") as f:
+                    out[os.path.relpath(p, d)] = f.read()
     return out
+
+
