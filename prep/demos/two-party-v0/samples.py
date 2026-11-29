@@ -74,11 +74,11 @@ VERDICT = ("SIGNATURES:", "LOGS:", "RECORD:")
 MAX_FOLDERS = 16  # folders check-all reads
 
 
-def is_outside(path, folder):
-    """Whether the file at `path` is not in the folder: notebook.pin_is_inside, the place test the job
-    record check uses, so the two cannot disagree (a path that runs through the folder, a symlink or a
-    hard link into it, is inside)."""
-    return not nb.pin_is_inside(path, folder)
+def is_outside(path, folder, flag):
+    """Whether the file `flag` gives is not in the folder: twoparty.given_inside, the one place test the
+    job record check also calls, so the two cannot disagree (a path that runs through the folder, a
+    symlink or a hard link into it, is inside). Refused when it cannot be told."""
+    return not tp.given_inside(path, folder, flag)
 
 
 class Inputs:
@@ -104,7 +104,12 @@ class Inputs:
                         if os.path.lexists(os.path.join(folder, n))}
 
     def get(self, folder, name, kind, given=None, option=None):
-        out = bool(given) and is_outside(given, folder)
+        try:
+            out = bool(given) and is_outside(given, folder, option)
+        except tp.Refused as e:  # where it is cannot be told: refused, as the job record check does
+            self.outside.append(None)
+            self.unread.append(tp.NotChecked(str(e)))
+            return None
         if option:
             self.outside.append(out)
         if given and not out:
@@ -117,11 +122,14 @@ class Inputs:
             return None
 
     def from_line(self):
+        names = ("pin-1", "pin-2", "the chain id")
+        untold = [n for n, o in zip(names, self.outside) if o is None]
+        if untold:
+            return f"FROM: where {', '.join(untold)} came from cannot be told, so nothing is checked"
         if not any(self.outside):
             return FROM_FOLDER
         if all(self.outside):
             return FROM_OUTSIDE
-        names = ("pin-1", "pin-2", "the chain id")
         inside = [n for n, o in zip(names, self.outside) if not o]
         out = [n for n, o in zip(names, self.outside) if o]
         return (f"FROM: {', '.join(inside)} came from this folder, so for {'it' if len(inside) == 1 else 'them'} the folder "

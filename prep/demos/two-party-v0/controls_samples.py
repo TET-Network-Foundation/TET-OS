@@ -88,7 +88,7 @@ CONTROLS = [
       "test_e_record_number_past_the_next_one_is_a_log_conflict_at_that_side"]),
     # Where a pin came from: the place test and the FROM line, one at a time.
     ("the place test before v0.4f: resolved path, and inodes of the folder's top-level files only", "samples.py",
-     "    return not nb.pin_is_inside(path, folder)\n",
+     "    return not tp.given_inside(path, folder, flag)\n",
      "    real, root = os.path.realpath(path), os.path.realpath(folder)\n"
      "    if os.path.commonpath([real, root]) == root:\n        return False\n"
      "    try:\n        st = os.stat(path)\n    except OSError:\n        return True\n"
@@ -100,8 +100,22 @@ CONTROLS = [
      "            self.outside.append(out)\n", "            self.outside.append(bool(given))\n",
      ['test_a_pin_through_an_absolute_symlink_the_folder_holds_is_from_the_folder', 'test_a_pin_through_a_relative_symlink_the_folder_holds_is_from_the_folder', 'test_a_pin_hard_linked_into_a_subfolder_of_the_folder_is_from_the_folder']),
     ("every file given is called inside the folder", "samples.py",
-     "    return not nb.pin_is_inside(path, folder)\n", "    return False\n",
+     "    return not tp.given_inside(path, folder, flag)\n", "    return False\n",
      ["test_the_same_pins_kept_outside_are_from_outside"]),
+    # One place test for both tools (v0.4g): bypass it in one tool and that tool answers differently again.
+    ("samples.py bypasses the shared place test and asks notebook.pin_is_inside alone", "samples.py",
+     "    return not tp.given_inside(path, folder, flag)\n", "    return not nb.pin_is_inside(path, folder)\n",
+     ["test_both_tools_refuse_a_pin_hard_linked_into_a_subfolder_the_walk_cannot_list_in_one_sentence",
+      "test_both_tools_refuse_a_folder_past_the_walks_bound_in_one_sentence"]),
+    ("the job record check bypasses the shared place test and asks notebook.pin_is_inside alone", "countersign/jobrecord.py",
+     "            if tp.given_inside(path, folder, flag):\n", "            if nb.pin_is_inside(path, folder):\n",
+     ["test_both_tools_refuse_a_pin_hard_linked_into_a_subfolder_the_walk_cannot_list_in_one_sentence",
+      "test_both_tools_refuse_a_folder_past_the_walks_bound_in_one_sentence"]),
+    ("samples.py calls a file whose place cannot be told outside the folder", "samples.py",
+     "            self.outside.append(None)\n            self.unread.append(tp.NotChecked(str(e)))\n            return None\n",
+     "            out = True\n",
+     ["test_both_tools_refuse_a_pin_hard_linked_into_a_subfolder_the_walk_cannot_list_in_one_sentence",
+      "test_both_tools_refuse_a_folder_past_the_walks_bound_in_one_sentence"]),
     ("twoparty: two different Ed25519 keys in key-id order are not required", "twoparty.py",
      'if not rec["a.ed"] < rec["b.ed"]:', "if False:",
      ["test_f_one_key_for_both_parties_is_refused_as_a_record"]),
@@ -134,6 +148,8 @@ def copy_tree(t):
     os.makedirs(d)
     for n in ("twoparty.py", "samples.py", "sample_clock.py", "test_samples.py", "faulty_tet_cli.sh"):
         shutil.copy(os.path.join(HERE, n), d)
+    os.makedirs(os.path.join(d, "countersign"))  # test_samples asks the job record check the same place questions
+    shutil.copy(os.path.join(HERE, "countersign", "jobrecord.py"), os.path.join(d, "countersign"))
     os.symlink(TOOLS, os.path.join(t, "tools"))
     return d
 

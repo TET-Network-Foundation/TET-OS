@@ -64,7 +64,9 @@ Changes in v0.3 (the record bytes and every signature are the same as in v0.2; o
   `CHAIN`, the chain everything is checked under. `--pin-1`, `--pin-2` and `--chain` take them from
   files kept outside the folder. A file given that is in the folder, or reached through it (a symlink
   the folder holds, a hard link into it), is refused by the place test the job record check uses, and
-  `FROM` then says it came from the folder;
+  `FROM` then says it came from the folder. Both tools call that one test (`twoparty.given_inside`), so
+  they give the same answer; a file with a second name, or a folder past the test's bound of 512
+  names, is refused by both with the same sentence, and `FROM` says where it came from cannot be told;
 - the verdict says what was done. `LOGS: not checked` only when the logs were not walked; after a bad
   signature the exports are still walked and the line says `LOGS: not judged, the signatures are not
   valid; ...`. Bytes that are not a v0 record print `RECORD: not a v0 record`, and `SIGNATURES:` then

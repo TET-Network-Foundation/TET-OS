@@ -175,16 +175,7 @@ def pin_from(path, shown):
     return tp.read_input(path, shown, "pin") if path else None
 
 
-MAX_FOLDER_NAMES = 512  # files and folders, at any depth, that the inside-the-folder test walks
-
-
-def walk_bound(folder):
-    """Refused for a folder holding more than MAX_FOLDER_NAMES files and folders (symlinks not followed)."""
-    n = 0
-    for _, dirs, files in os.walk(folder):
-        n += len(dirs) + len(files)
-        if n > MAX_FOLDER_NAMES:
-            raise Refused(f"the folder: holds more than {MAX_FOLDER_NAMES} files and folders, the bound of this check")
+MAX_FOLDER_NAMES = tp.MAX_FOLDER_NAMES  # the place test is twoparty.given_inside, shared with samples.py
 
 
 def check(folder, pin_operator=None, pin_contact=None, chain_path=None):
@@ -193,18 +184,9 @@ def check(folder, pin_operator=None, pin_contact=None, chain_path=None):
     outside = [bool(pin_operator), bool(pin_contact), bool(chain_path)]
     try:
         given = [(f, x) for f, x in (("--pin-operator", pin_operator), ("--pin-contact", pin_contact), ("--chain", chain_path)) if x]
-        if given:
-            walk_bound(folder)
         for flag, path in given:  # where the file is decides FROM, not which flags were given
-            if nb.pin_is_inside(path, folder):
+            if tp.given_inside(path, folder, flag):
                 raise Refused(f"{flag}: is inside the folder being checked; give a copy kept outside it")
-            try:  # a hard link has a second name the walk may not reach (a folder it cannot list, a deep path)
-                links = os.stat(path).st_nlink
-            except OSError:
-                links = 1  # read_input names what is wrong with it
-            if links > 1:
-                raise Refused(f"{flag}: has {links} names (a hard link), so its other name may be inside the folder; "
-                              "give a plain copy kept outside it")
         chain_env = tp.read_input(chain_path or os.path.join(folder, "chain.json"), "--chain" if chain_path else "chain.json", "chain")
         record = tp.read_input(os.path.join(folder, "record.bin"), "record.bin", "record")
         rec = decode(record)
