@@ -43,7 +43,8 @@ ok(made.length === 1 && (watched.match(/^signed: /mg) || []).length === 1, "the 
 const rec = join(t, "outbox", made[0]);
 const filesOf = () => Object.fromEntries(readdirSync(rec).filter((n) => n !== "countersign.html").map((n) => [n, [...readFileSync(join(rec, n))]]));
 
-const con = spawn("python3", [join(HERE, "console.py"), "--work", join(t, "work"), "--port", "0", "--notebook", join(t, "firm")], { env });
+const con = spawn("python3", [join(HERE, "console.py"), "--work", join(t, "work"), "--port", "0", "--notebook", join(t, "firm"),
+  "--live-pin", `site=${join(t, "site", "device.pin")}`], { env });
 let printed = "";
 const url = await new Promise((res, rej) => {
   const timer = setTimeout(() => rej(new Error("console did not print its address")), 60000);
@@ -64,6 +65,10 @@ try {
     ok(!text.includes(w), `the page does not say "${w}"`);
   ok(text.includes("checked as it arrives") || text.includes("checked as they arrive"), 'the page says "checked as it arrives"');
   ok(text.includes("does not reach into a robot"), "the page says it does not reach into a robot");
+  const pinHex = readFileSync(join(t, "site", "device.pin"), "utf8").split("\n")[0].split(":")[1];
+  await page.waitForSelector('#site option[value="site"]', { state: "attached" });
+  ok((await page.textContent("#pins")).includes(`site: ${pinHex.slice(0, 4)} ${pinHex.slice(4, 8)}`), "the pinned key is shown by its short form");
+  await page.selectOption("#site", "site");
   await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
     await window.__liveWatch(await root.getDirectoryHandle("inbox", { create: true }));
@@ -89,6 +94,13 @@ try {
   await drop(made[0], { "countersigned.json": [...readFileSync(join(rec, "countersigned.json"))] });
   ok(await waitState("countersigned"), "the countersign arrives: the row is checked again");
   ok((await page.textContent(`${row} td:nth-child(2)`)) === "VALID", "the row says VALID");
+
+  await page.selectOption("#site", "");
+  ok(await waitState("unpinned"), "with no pinned key chosen, the same folder is checked again");
+  ok((await page.textContent(`${row} td:nth-child(2)`)) === "signatures match; the site's key is not pinned", "the row says the key is not pinned");
+  ok(!(await page.textContent(`${row} td:nth-child(4)`)).includes("VALID"), "and the site's side does not say VALID");
+  await page.selectOption("#site", "site");
+  ok(await waitState("countersigned"), "the pinned key chosen again: VALID again");
 
   const log = [...readFileSync(join(rec, "tank-3.log"))]; log[5] ^= 1;
   await drop(made[0], { "tank-3.log": log });

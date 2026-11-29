@@ -75,8 +75,14 @@ folder in the inbox (at most 50, and at most 16 files and 6 MiB each; it says so
 whenever a folder's bytes differ from the ones last checked, sends them to `POST /api/live/check`. The console
 writes them to a new scratch folder, runs `jobrecord.py check` on that alone against the notebook's pin and
 chain, and removes it. A row shows each side's two signature halves as the checker judged them: VALID, the
-checker's exact reason, or "waiting for countersign" where only the operator signed. The check pins the operator (the notebook) but not the site's contact, so a valid contact side names the
-key that countersigned; compare it with the key the site gave you. An answer is shown only
+checker's exact reason, or "waiting for countersign" where only the operator signed. The operator is pinned by the notebook. The site's contact is pinned per site: start with
+`--live-pin LABEL=FILE` (one per label, the site's two key ids as `device.pin` holds them, kept outside any record
+folder) and choose the site on the page, which lists each pin by its short form. A row says VALID only when the
+countersign was made with the key pinned for the chosen site; another key, even with valid signatures, is refused
+with "signed by <key>, not the key pinned for <label>". With no site chosen, or no pin given, no row says VALID: it
+says the signatures match but the site's key is not pinned. Pins are read once, at start; if a pin file changes
+afterwards, every check for that label is refused with "the pin file for <label> changed after the console
+started" until the console is started again. Choosing another site checks every folder again. An answer is shown only
 for the bytes it was asked about. Records are checked as they arrive.
 
 What it does not do: it does not reach into a robot. It reads the record folders that the watcher

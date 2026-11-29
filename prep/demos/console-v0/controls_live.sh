@@ -41,7 +41,7 @@ control "watcher: rule 2 off (signs on first sight)" $K 's/if before != ident:/i
 control "watcher: scan bound off" $K 's/todo, rest = order\[:self\.max\], /todo, rest = order, /' "$TW"
 control "watcher: truncation said silently" $K 's/if rest:\n\s+self\.out\([^\n]*\n/if rest:\n            pass\n/' "$TW"
 control "watcher: bound not printed at start" $K 's/ \(effective bound \{self\.max\}\)//' "$TW"
-control "server: a cached answer per file set" $C 's/(        scratch = tempfile\.mkdtemp\(prefix="live-check-"\))/        if sorted(files) in getattr(self, "seen_live", []): return self.live_cache\n$1/; s/(        return dict\(row, sides=live_sides\(row, row\.pop\("lines", \[\]\)\)\))/        self.seen_live = getattr(self, "seen_live", []) + [sorted(files)]; self.live_cache = dict(row, sides=live_sides(row, row.get("lines", [])))\n$1/' "$TL"
+control "server: a cached answer per file set" $C 's/(        scratch = tempfile\.mkdtemp\(prefix="live-check-"\))/        if sorted(files) in getattr(self, "seen_live", []): return self.live_cache\n$1/; s/(        return dict\(row, sides=live_sides\(row, row\.pop\("lines", \[\]\), label\)\))/        self.seen_live = getattr(self, "seen_live", []) + [sorted(files)]; self.live_cache = dict(row, sides=live_sides(row, row.get("lines", []), label))\n$1/' "$TL"
 control "server: operator problems not shown on its side" $C 's/(\(who == "operator" and not p\.startswith\(\("contact: ", "log: "\)\)\)\]\n)/$1        if who == "operator": mine = []\n/' "$TL"
 control "server: contact problems not shown on its side" $C 's/(\(who == "operator" and not p\.startswith\(\("contact: ", "log: "\)\)\)\]\n)/$1        if who == "contact": mine = [p for p in mine if "not countersigned" in p]\n/' "$TL"
 control "test: the Ed25519 half swap does nothing" prep/demos/console-v0/test_live.py 's/mine\[part\]\["signatures"\]\[i\] = next\(s for s in other\[part\]\["signatures"\] if s\["keyid"\]\.startswith\(prefix\)\)/mine[part]["signatures"][i] = mine[part]["signatures"][i] if prefix == "tet-ed25519:" else next(s for s in other[part]["signatures"] if s["keyid"].startswith(prefix))/' "$TL"
@@ -49,14 +49,21 @@ control "test: the ML-DSA-44 half swap does nothing" prep/demos/console-v0/test_
 control "watcher: opens through a link (no O_NOFOLLOW, no re-check)" $K 's/ \| os\.O_NOFOLLOW//; s/if not stat\.S_ISREG\(fst\.st_mode\)[^\n]*:/if False:/' "$TW"
 control "watcher: no re-check of what was opened" $K 's/if not stat\.S_ISREG\(fst\.st_mode\)[^\n]*:/if False:/' "$TW"
 control "server: an unprefixed operator reason kept off its side" $C 's/ or\n\s+\(who == "operator" and not p\.startswith\(\("contact: ", "log: "\)\)\)\]/]/' "$TL"
-control "server: the contact's key not named on a valid row" $C 's/\(\[f"signed by \{ok\}; compare it with the key the site gave you"\] if who == "contact" else \[\]\)/[]/' "$TL"
+control "server: the pinned label not named on a valid row" $C 's/\(\[f"countersigned by the key pinned for \{label\} \(\{pin_short\(\(m\.group\(1\), .{2}\)\)\}\)"\] if who == "contact" else \[\]\)/[]/' "$TL"
+control "server: the pin is not passed to the checker" $C 's/row = self\.check_job\(\["record"\], d, keep_lines=True, extra=extra\)/row = self.check_job(["record"], d, keep_lines=True)/' "$TL"
+control "server: an earlier answer for the same files reused whatever the pin" $C 's/(        scratch = tempfile\.mkdtemp\(prefix="live-check-"\))/        if sorted(files) in getattr(self, "seen_live", []): return self.live_cache\n$1/; s/(        return dict\(row, sides=live_sides\(row, row\.pop\("lines", \[\]\), label\)\))/        self.seen_live = getattr(self, "seen_live", []) + [sorted(files)]; self.live_cache = dict(row, sides=live_sides(row, row.get("lines", []), label))\n$1/' "$TL LiveCheck.test_a_correct_countersign_by_another_key_is_refused_by_the_pin_alone"
+control "server: a row with no pin keeps the VALID state" $C 's/        elif row\["state"\] == "countersigned":\n            row\["state"\] = "unpinned"\n//' "$TL LiveCheck.test_without_a_pin_no_row_is_valid_and_the_words_say_why"
+control "server: the contact side is VALID with no pin" $C 's/if ok is not None and who == "contact" and label is None:/if False:/' "$TL LiveCheck.test_without_a_pin_no_row_is_valid_and_the_words_say_why"
+control "server: a changed pin file is picked up silently" $C 's/if read_pin\(path\) != pin:/pin = read_pin(path) or pin\n            if False:/' "$TL LiveCheck.test_a_pin_file_changed_after_start_is_refused_not_used"
 control "watcher: hard links not refused" $K 's/if st\.st_nlink != 1:/if False:/; s/ or fst\.st_nlink != 1//' "$TW"
 if [ -n "${PLAYWRIGHT_DIR:-}" ]; then
   control "page: a folder is checked once, never again when it changes" $J 's/if \(r\.checked !== read\.fp\) await check/if (r.checked === null) await check/' "$TB"
   control "page: an answer for older bytes is shown" $J 's/  r\.checked = read\.fp;\n/  r.checked = read.fp; r.fp = read.fp;\n/; s/if \(r\.fp !== read\.fp\) return;[^\n]*\n//; s/if \(r\.checked !== read\.fp\) await check\(name, r, read\);/if (r.checked !== read.fp) await check(name, r, r.checked ? r.last : (r.last = read));/' "$TB"
+  control "page: the chosen site is not sent" $J 's/, label: \$\("site"\)\.value \|\| null//' "$TB"
+  control "page: choosing another site does not check again" $J 's/\$\("site"\)\.addEventListener\("change", \(\) => \{ if \(inbox\) watch\(inbox\); \}\);//' "$TB"
   control "page: the end-to-end row ignores the server's state" $J 's/cell\(r\.tr, 1, STATE\[ans\.state\] \|\| "cannot be read", "state-" \+ ans\.state\);/cell(r.tr, 1, "VALID", "state-countersigned");/' "$TB"
 else
-  echo "PLAYWRIGHT_DIR not set: the three page controls did not run"; bad=$((bad + 1))
+  echo "PLAYWRIGHT_DIR not set: the five page controls did not run"; bad=$((bad + 1))
 fi
 [ -z "$(git status --porcelain -- prep/demos/console-v0 prep/demos/operator-kit-v0)" ] || { echo "tree not clean after the controls"; bad=$((bad + 1)); }
 echo "$n controls, $bad wrong"

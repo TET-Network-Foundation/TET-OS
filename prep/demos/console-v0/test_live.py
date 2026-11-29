@@ -51,18 +51,27 @@ class LiveCheck(unittest.TestCase):
         cls.cs = files_of(fixtures.job_record(os.path.join(cls.t, "cs"), cls.firm, LOG, "box 7 placed on shelf 3", key))
         cls.other = files_of(fixtures.job_record(os.path.join(cls.t, "other"), cls.firm, LOG + b"3000 again\n", "box 7 placed on shelf 4", key))
         cls.ours = files_of(fixtures.job_record(os.path.join(cls.t, "ours"), cls.firm, LOG, "box 8 placed on shelf 4"))
+        stranger = fixtures.notebook_for_jobs(os.path.join(cls.t, "stranger"))
+        pins = os.path.join(cls.t, "pins")  # kept outside every record folder, as a user keeps them
+        os.makedirs(pins)
+        for label, nb in (("site", cls.site), ("spare", cls.site), ("other", stranger)):
+            shutil.copyfile(os.path.join(nb, "device.pin"), os.path.join(pins, label + ".pin"))
+        cls.pins = pins
+        with open(os.path.join(cls.site, "device.pin")) as f:
+            cls.site_pin = f.read().split()
         work = os.path.join(cls.t, "work")
         os.makedirs(os.path.join(work, "records"))
-        cls.c = v0.Console(work, ("--notebook", cls.firm))
+        cls.c = v0.Console(work, ("--notebook", cls.firm, *[x for label in ("site", "spare", "other")
+                                  for x in ("--live-pin", f"{label}={os.path.join(pins, label + '.pin')}")]))
 
     @classmethod
     def tearDownClass(cls):
         cls.c.stop()
         shutil.rmtree(cls.t, ignore_errors=True)
 
-    def live(self, files):
-        status, j, data = self.c.request("POST", "/api/live/check", json.dumps({"files": files}).encode())
-        self.assertEqual(status, 200, data)
+    def live(self, files, label="site", status=200):
+        got, j, data = self.c.request("POST", "/api/live/check", json.dumps({"files": files, "label": label}).encode())
+        self.assertEqual(got, status, data)
         return j
 
     def test_a_countersigned_record_is_valid_on_both_sides(self):
@@ -70,10 +79,47 @@ class LiveCheck(unittest.TestCase):
         self.assertEqual(j["state"], "countersigned", j)
         self.assertEqual(j["sides"]["operator"]["state"], "valid", j)
         self.assertEqual(j["sides"]["contact"]["state"], "valid", j)
-        with open(os.path.join(self.site, "device.pin")) as f:
-            ed, ml = f.read().split()
+        h = self.site_pin[0].split(":")[1]
         self.assertEqual(j["sides"]["contact"]["why"], ["Ed25519 and ML-DSA-44: both halves checked",
-                         f"signed by {ed} {ml}; compare it with the key the site gave you"], j)
+                         f"countersigned by the key pinned for site ({h[:4]} {h[4:8]})"], j)
+
+    def test_a_correct_countersign_by_another_key_is_refused_by_the_pin_alone(self):
+        # self.cs is countersigned, both halves valid, by the site's key; "other" pins a stranger's key, so only
+        # the pin can refuse it. The same bytes were VALID just before: no earlier answer is reused.
+        self.assertEqual(self.live(self.cs)["state"], "countersigned")
+        j = self.live(self.cs, "other")
+        self.assertEqual(j["state"], "refused", j)
+        why = f"contact: signed by {self.site_pin[0]} {self.site_pin[1]}, not the key pinned for other"
+        self.assertEqual(j["reasons"], [why], j)
+        self.assertEqual(j["sides"]["contact"], {"state": "refused", "why": [why]}, j)
+        self.assertEqual(j["sides"]["operator"]["state"], "valid", j)
+
+    def test_without_a_pin_no_row_is_valid_and_the_words_say_why(self):
+        j = self.live(self.cs, None)
+        self.assertEqual(j["state"], "unpinned", j)
+        h = self.site_pin[0].split(":")[1]
+        self.assertEqual(j["sides"]["contact"], {"state": "unpinned", "why": [
+            "the signatures match the record, but the site contact's key is not pinned, so this does not show "
+            f"that the site you expect countersigned (it was key {h[:4]} {h[4:8]})"]}, j)
+        self.assertEqual(j["sides"]["operator"]["state"], "valid", j)
+        j = self.live(self.cs, "nobody", status=400)
+        self.assertEqual((j["error"], j["detail"]), ("label", "no pin was given at start for that label"), j)
+
+    def test_a_pin_file_changed_after_start_is_refused_not_used(self):
+        path = os.path.join(self.pins, "spare.pin")
+        self.assertEqual(self.live(self.cs, "spare")["state"], "countersigned")
+        shutil.copyfile(os.path.join(self.pins, "other.pin"), path + ".new")
+        os.replace(path + ".new", path)
+        try:
+            j = self.live(self.cs, "spare", status=409)
+            self.assertEqual((j["error"], j["detail"]), ("pin-changed", "the pin file for spare changed after the console "
+                             "started (or cannot be read); it is not used: start the console again to check against the new pin"), j)
+        finally:
+            shutil.copyfile(os.path.join(self.pins, "site.pin"), path)
+        self.assertEqual(self.live(self.cs, "spare")["state"], "countersigned")
+        status, j, _ = self.c.request("POST", "/api/live/pins", b"{}")
+        self.assertEqual((status, [(p["label"], p["ed"]) for p in j["pins"]]), (200, [("site", self.site_pin[0]),
+                         ("spare", self.site_pin[0]), ("other", j["pins"][2]["ed"])]), j)
 
     def test_an_operator_signature_that_cannot_be_read_is_refused_on_the_operator_side(self):
         files = dict(self.cs)

@@ -41,8 +41,8 @@ function row(name) {
   return rows.get(name);
 }
 
-function side(s) { return s.state === "valid" ? "VALID: " + s.why.join("; ") : s.state === "waiting" ? "waiting for countersign" : s.state === "refused" ? "refused: " + s.why.join("; ") : "not checked"; }
-const STATE = { countersigned: "VALID", "ours-only": "waiting for countersign", refused: "refused", unreadable: "cannot be read" };
+function side(s) { return s.state === "valid" ? "VALID: " + s.why.join("; ") : s.state === "unpinned" ? "signed, key not pinned: " + s.why.join("; ") : s.state === "waiting" ? "waiting for countersign" : s.state === "refused" ? "refused: " + s.why.join("; ") : "not checked"; }
+const STATE = { countersigned: "VALID", unpinned: "signatures match; the site's key is not pinned", "ours-only": "waiting for countersign", refused: "refused", unreadable: "cannot be read" };
 
 async function check(name, r, read) {
   cell(r.tr, 1, "checking…"); cell(r.tr, 2, ""); cell(r.tr, 3, ""); cell(r.tr, 4, "");
@@ -50,7 +50,7 @@ async function check(name, r, read) {
   let ans;
   try {
     const res = await fetch("/api/live/check", { method: "POST", headers: { "Content-Type": "application/json", "X-Console-Token": TOKEN },
-      body: JSON.stringify({ files: read.files }) });
+      body: JSON.stringify({ files: read.files, label: $("site").value || null }) });
     ans = await res.json();
     if (!res.ok) ans = { state: "unreadable", reasons: [ans.detail || ans.error] };
   } catch (e) { ans = { state: "unreadable", reasons: [String(e)] }; }
@@ -96,6 +96,16 @@ async function watch(handle) {
   await pass();
 }
 
+// the pins the console read when it started; choosing another site checks every folder again under its pin
+fetch("/api/live/pins", { method: "POST", headers: { "Content-Type": "application/json", "X-Console-Token": TOKEN }, body: "{}" })
+  .then((r) => r.json()).then((j) => {
+    for (const p of j.pins || []) {
+      const o = document.createElement("option"); o.value = p.label; o.textContent = `${p.label} (key ${p.short})`; $("site").appendChild(o);
+      const li = document.createElement("li"); li.textContent = `${p.label}: ${p.short} (the key id's 8 leading characters of 64; whole: ${p.ed})`; $("pins").appendChild(li);
+    }
+    if (!(j.pins || []).length) $("pins").textContent = "No site key was pinned when the console started: no row can say VALID.";
+  });
+$("site").addEventListener("change", () => { if (inbox) watch(inbox); });
 $("pick").addEventListener("click", async () => {
   if (!window.showDirectoryPicker) { $("msg").textContent = "This browser has no folder picker that can watch a folder. Open the page in a Chromium-based browser."; return; }
   try { await watch(await window.showDirectoryPicker({ mode: "read" })); } catch (e) { if (e.name !== "AbortError") $("msg").textContent = "No folder: " + e.message; }

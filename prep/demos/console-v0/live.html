@@ -20,7 +20,12 @@
       whenever one of its files changes. Nothing leaves this computer: the page reads the folder in the
       browser and the console on this computer runs the record checker (jobrecord.py check) on each folder by
       itself, against your notebook's two key ids.</p>
+    <p>A row says VALID only when the site's countersign was made with the key pinned for the site you choose
+      here. The pins were read when the console started; a pin file changed since then is not used, and the row
+      says so.</p>
+    <ul class="quiet" id="pins"></ul>
     <div class="jobbar">
+      <label>Site <select id="site"><option value="">no pinned key</option></select></label>
       <button id="pick">Choose the inbox folder</button>
       <span id="inbox" class="mono-wrap"></span>
     </div>
@@ -30,6 +35,8 @@
     <ul class="quiet">
       <li>It does not reach into a robot. It reads the record folders that the watcher made from log files the
         operator's own software writes.</li>
+      <li>Without a pinned key the row does not say VALID: the signatures match the record, but it cannot tell
+        whose key countersigned.</li>
       <li>A VALID row shows that both keys signed exactly this record, with both halves, and that the log in the
         folder is the one signed. It does not show that the work was done or that the log is true.</li>
       <li>Fleet software writing the record itself is planned (step 3), not built.</li>
