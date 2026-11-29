@@ -15,6 +15,10 @@
 // 5. A malformed poll definition is not a poll.
 // 6. Every poll is registered with the node, open ones too (so its wallet takes only verified
 //    ballots and none can be crowded out). Control: registration only for members-only is caught.
+// 6b. A real createPoll, against a recording fake node, posts one registration for an open and for a
+//    members-only poll, and both signature halves verify over tet-core's pre-image rebuilt from
+//    the posted values. Controls: a pre-image value that differs from the body (registered_at_ms,
+//    an empty mldsa_pk), or registration only for members-only polls → 6b FAILED.
 // 7. The poll box says how anonymous a vote really is: hidden only among the listed members, the
 //    maker chose the list, timing can give a vote away, the node sees IP addresses. Control: a
 //    box missing the maker line is caught.
@@ -142,6 +146,56 @@ await check("every poll is registered, open ones too", () => registersAll(TS));
 await mustThrow("registration only for members-only polls is caught", () =>
   registersAll(TS.replace("  await registerPollRoot(baseUrl, ownerWords", "  if (members) await registerPollRoot(baseUrl, ownerWords")),
 );
+
+// 6b. the registration a real createPoll sends, against a recording fake node: posted for an open
+// poll and a members-only one, and its two signatures verify over tet-core's pre-image built here
+// from the posted values (field list tied to poll.rs above). A pre-image that differs from the
+// posted values in any field, or a skipped registration, fails here.
+{
+  process.env.NEXT_PUBLIC_TET_CHAIN_ID ||= "tet-local-dev";
+  const { expectedChainBinding } = await import("../app/lib/chain_binding.ts");
+  const { verifyTetEd25519 } = await import("../app/lib/ed25519_tet.ts");
+  const { mldsa44Verify } = await import("../app/lib/pqc.ts");
+  const { sha256 } = await import("@noble/hashes/sha2");
+  const hexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  const posted = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, init = {}) => {
+    if (String(u).endsWith("/tmail/poll/root") && init.method === "POST") posted.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true }), { status: 202, headers: { "content-type": "application/json" } });
+  };
+  const BASE = "http://fake-node";
+  const preimage = (c, r) => {
+    const f = {
+      chain_id: c.chainId,
+      genesis_hash: c.genesisHash,
+      poll_wallet_id: String(r.poll_wallet_id).trim().toLowerCase(),
+      members_sha256: hexOf(sha256(new TextEncoder().encode(r.members.map((m) => m.trim().toLowerCase()).join(",")))),
+      bucket_index: r.bucket_index,
+      registered_at_ms: r.registered_at_ms,
+      mldsa_pk: String(r.hybrid_sig.mldsa_pubkey_b64).trim(),
+    };
+    assert.deepEqual(Object.keys(f), rsFields(RS), "this guard's pre-image is not tet-core's field list");
+    return new TextEncoder().encode(`tet tmail poll root v1|${Object.entries(f).map(([k, v]) => `${k}=${v}`).join("|")}`);
+  };
+  const MEMBERS = ["aa", "bb", "cc"].map((x) => x.repeat(32));
+  for (const [what, members] of [["an open poll", null], ["a members-only poll", MEMBERS]]) {
+    await check(`SECURITY: createPoll registers ${what}, signed over tet-core's pre-image of what it posts`, async () => {
+      posted.length = 0;
+      const def = await poll.createPoll(BASE, "q?", ["a", "b"], members);
+      assert.equal(posted.length, 1, `${posted.length} registrations posted`);
+      const r = posted[0];
+      assert.deepEqual(r.members, members ?? [], "the posted member list");
+      assert.equal(r.bucket_index, def.day);
+      assert.equal(r.hybrid_sig.ed25519_pubkey_hex, r.poll_wallet_id, "not signed by the poll's own wallet");
+      const msg = preimage(await expectedChainBinding(BASE), r);
+      const hex2 = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
+      assert.equal(await verifyTetEd25519(hex2(r.poll_wallet_id), msg, new Uint8Array(Buffer.from(r.hybrid_sig.ed25519_sig_b64, "base64"))), true, "the Ed25519 half is not over tet-core's pre-image");
+      assert.equal(await mldsa44Verify(r.hybrid_sig.mldsa_pubkey_b64, r.hybrid_sig.mldsa_sig_b64, msg), true, "the ML-DSA half is not over tet-core's pre-image");
+    });
+  }
+  globalThis.fetch = realFetch;
+}
 
 // 7. honest anonymity
 const LINES = [
