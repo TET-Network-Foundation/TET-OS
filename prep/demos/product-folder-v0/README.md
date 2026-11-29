@@ -28,7 +28,7 @@ It joins three parts of this repository and changes none of them:
     TET_CLI=$PWD/target/release/tet-cli [PLAYWRIGHT_DIR=.../node_modules/playwright] \
       python3 prep/demos/product-folder-v0/run_e2e.py <a new folder>
 
-Today it prints 10 lines `ok` and one `FAIL`, and exits 1:
+Today it prints 11 lines `ok` and one `FAIL`, and exits 1:
 
     FAIL console lists the record as countersigned: the console answered 409 {"error": "not-handover", ...}
 
@@ -48,7 +48,9 @@ that case must then print `FAIL`. Each does.
 1. **The kit's own tests fail with the two-party v0.4 code beside them.** v0.4 refuses a notebook whose
    genesis hash is not written `0x` + 64 hex. The kit's tests and its `INSTALL.md` make notebooks without
    the `0x`; `test_kit.py` stops in its first `make`. With `0x` the kit works, which is why this folder's
-   `INSTALL.md` writes it.
+   `INSTALL.md` writes it. So the kit's `INSTALL.md` and this one give different `export` lines (no `0x`,
+   chain `kit-demo`; `0x`, chain `product-folder-demo`). `notebook.py init` takes the hash either way, and
+   only the two-party code refuses the form without `0x`.
 2. **Two records of one job.** The kit's package and the countersigned record are different formats. The
    kit's hand-over needs a second key on the operator's computer (`--customer-key`); the countersigned
    record does not. This folder runs both, and only the countersigned record goes to the site.

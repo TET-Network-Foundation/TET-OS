@@ -7,7 +7,8 @@ The operator signs the kit's sample job log, the record goes to a second folder 
 the site's contact countersigns it on the countersign page, both sides run the check, and the console is
 asked about the record. Then the same run with one thing wrong at a time, each of which must be refused
 for its own reason. Every step prints one line, `ok` or `FAIL` and why. Exit 0 only if every step did
-what it says; 1 otherwise; 2 when the tools are not there.
+what it says; 1 otherwise; 2 when the tools are not there. Until the console reads this record, its
+step fails and the run exits 1.
 
 With PLAYWRIGHT_DIR the contact uses countersign.html itself, in a headless browser with every network
 request refused. Without it, countersign_cli.mjs runs the page's own code in node, and the line says so.
@@ -183,6 +184,7 @@ def main(argv):
     shutil.copytree(fresh, b)
     other_key, other_pin = init(os.path.join(work, "another-contact"))
     _, r = countersign(b, ct_key if CONTROL == "key" else other_key)
+    say(r.returncode == 0, "wrong: the other key's countersignature is written", (r.stdout + r.stderr).strip())
     other = open(other_pin).read().split()
     r = check(b, os.path.join(pins, "operator.pin"), ct_pin, os.path.join(pins, "chain.json"))
     want = [f"contact: signed by {other[0]} {other[1]}, not --pin-contact"] if len(other) == 2 else None
