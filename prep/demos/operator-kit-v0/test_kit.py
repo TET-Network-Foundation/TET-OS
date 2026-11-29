@@ -645,20 +645,60 @@ class Kit(unittest.TestCase):
 
     def test_each_log_is_verified_once(self):
         """The robot's log is read for its chunks and again by the two-party check: the notebook's chain check
-        runs once per log, two in all, so the worst case measured for the caps is the one that runs."""
+        runs once per log, two in all, so the worst case measured for the caps is the one that runs.
+        Counted apart: every log handed to the chain check (by the kit, and by the two-party check, which
+        verifies a private copy of each export it is given), the exports the two-party check reads, and every
+        tet-cli run. The two-party check is given only the customer's export, and its chain check of that copy
+        is served by the kit's verify, so it adds no tet-cli run of its own."""
         real, calls = kit.nb.check_chain, []
+        real_log_bytes, asked = kit.log_bytes, []
+        # shortcut: two-party before v0.4d verifies the customer's folder itself, not a copy; drop this branch
+        # once the kit's own base carries two-party v0.4e.
+        copies = hasattr(tp, "read_export")
+        real_read_export, exports = getattr(tp, "read_export", None), []
+        real_run, runs = kit.nb.run_cli, []
 
         def counted(d, cli, pin):
             calls.append(os.path.basename(d))
             return real(d, cli, pin)
 
-        kit.nb.check_chain = counted
+        def looked_up(d):  # once per log handed to the chain check, verified or served by the cache
+            asked.append("two-party copy" if os.path.basename(d).startswith("two-party-export-")
+                         else os.path.basename(d))
+            return real_log_bytes(d)
+
+        def read_export(folder, shown, env):
+            exports.append(os.path.basename(folder))
+            return real_read_export(folder, shown, env)
+
+        def run(cli, argv, env=None):
+            runs.append(argv[:2])
+            return real_run(cli, argv, env)
+
+        kit.nb.check_chain, kit.log_bytes, kit.nb.run_cli = counted, looked_up, run
+        if copies:
+            tp.read_export = read_export
         try:
             problems, _ = check(self.pkg)
         finally:
-            kit.nb.check_chain = real
+            kit.nb.check_chain, kit.log_bytes, kit.nb.run_cli = real, real_log_bytes, real_run
+            if copies:
+                tp.read_export = real_read_export
         self.assertEqual(problems, [])
-        self.assertEqual(sorted(calls), ["customer-log", "robot-log"])
+        self.assertEqual(sorted(calls), ["customer-log", "robot-log"])  # the kit's promise: each log verified once
+        self.assertEqual(sorted(asked), sorted(["customer-log", "robot-log",
+                                                "two-party copy" if copies else "customer-log"]))
+        if copies:
+            self.assertEqual(exports, ["customer-log"])  # the robot's log is never a two-party export
+        # One run per record (no reading here cites a permit) and two for the hand-over's signatures.
+        self.assertEqual(len(runs), self.records(self.pkg, "robot-log") + self.records(self.pkg, "customer-log") + 2)
+        self.assertEqual({tuple(r) for r in runs}, {("agent", "verify")})
+        # The two-party check's own bound, were its copy verified again: its export bound, under the kit's cap.
+        theirs = getattr(tp, "MAX_ENTRIES", None)
+        bound = kit.MAX_CUSTOMER_RECORDS if theirs is None else min(kit.MAX_CUSTOMER_RECORDS, theirs)
+        print(f"\ntwo-party check: 1 export (the customer's), verified 0 times more (served by the kit's verify); "
+              f"bound if it were: kit cap {kit.MAX_CUSTOMER_RECORDS}, two-party {theirs or 'none'}, effective "
+              f"{bound} record(s); tet-cli runs in this check: {len(runs)}", file=sys.stderr)
         self.assertIs(kit.nb.check_chain, real)
 
     # ── keys in their files, pins from outside the package ──

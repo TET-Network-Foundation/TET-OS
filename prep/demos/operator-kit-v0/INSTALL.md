@@ -83,7 +83,7 @@ The folder holds `job.log`, `robot-log/`, `pins/robot.pin` and `anchor/`, and no
 with `--robot-pin` alone (step 3); its first line is then
 `VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package`, and under
 `FOR:` the line `customer key: none; this package is signed by the operator only`. Giving `--customer-pin`
-for such a folder is refused: `pins: --customer-pin given, but this package is signed by the operator only`.
+for such a folder is refused with a line that begins `pins: --customer-pin given, but this package is signed by the operator only` (the start of the line, not all of it).
 A folder that once held the site's side and had it removed is refused while the hand-over record is still in
 the robot log (`robot log: record 18 is a hand-over, but the package holds no customer-log and no handover`).
 Cut down further, to its chunks (the hand-over record and its line in `chain.txt` taken off the robot log too),
