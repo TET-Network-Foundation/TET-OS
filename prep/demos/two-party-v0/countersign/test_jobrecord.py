@@ -57,13 +57,13 @@ class JobRecord(unittest.TestCase):
         shutil.rmtree(cls.t, ignore_errors=True)
 
     @classmethod
-    def handover(cls, name, log, summary, countersign=False):
+    def handover(cls, name, log, summary, countersign=False, operator=None):
         d = os.path.join(cls.t, name + "-log")
         os.makedirs(d)
         with open(os.path.join(d, "job.log"), "wb") as f:
             f.write(log)
         out = os.path.join(cls.t, name)
-        jr.make(cls.A, os.path.join(d, "job.log"), summary, out)
+        jr.make(operator or cls.A, os.path.join(d, "job.log"), summary, out)
         if countersign:
             r = node(out, cls.key)
             assert r.returncode == 0, r.stderr
@@ -174,6 +174,32 @@ class JobRecord(unittest.TestCase):
         ct = tp.pin_of(self.B)
         self.assertEqual(problem_lines(text), [f"contact: signed by {ct[0]} {ct[1]}, not --pin-contact"], text)
 
+    def wrong_pin_lines(self, signer, pinned):
+        """The problems a record signed by `signer` gives when --pin-operator holds `pinned`, nothing else wrong."""
+        return ["operator: the record names another operator than --pin-operator",
+                f"operator: the record names {signer[0]} as its operator; this key is not the one you were given by the "
+                f"operator ({pinned[0]} in --pin-operator): stop, ask them",
+                f"operator: signed by {signer[0]}, not the pinned {pinned[0]}"]
+
+    def test_a_record_signed_correctly_by_another_operator_key_is_refused_by_the_pin_alone(self):
+        stranger = self.m.new_notebook("stranger-operator")
+        d = self.handover("stranger", LOG, "box 7 placed on shelf 3", countersign=True, operator=stranger)
+        pins = self.outside_pins()
+        op, ct, chain = (os.path.join(pins, n) for n in ("op", "ct", "chain.json"))
+        shutil.copyfile(os.path.join(stranger, "device.pin"), os.path.join(pins, "stranger"))
+        rc, text = jr.check(d, os.path.join(pins, "stranger"), ct, chain)  # its own signer's pin: every check passes
+        self.assertEqual(rc, 0, text)
+        rc, text = jr.check(d, op, ct, chain)  # the operator the contact was given: only the pin differs
+        self.assertEqual(rc, 1, text)
+        self.assertEqual(problem_lines(text), self.wrong_pin_lines(tp.pin_of(stranger), tp.pin_of(self.A)), text)
+
+    def test_the_contacts_own_pin_given_as_the_operators_names_the_pin_not_the_countersign(self):
+        pins = self.outside_pins()
+        ct, chain = os.path.join(pins, "ct"), os.path.join(pins, "chain.json")
+        rc, text = jr.check(self.honest, ct, ct, chain)
+        self.assertEqual(rc, 1, text)
+        self.assertEqual(problem_lines(text), self.wrong_pin_lines(tp.pin_of(self.A), tp.pin_of(self.B)), text)
+
     def swap_half(self, d, part, prefix):
         """Put into `part` of countersigned.json (and sig-operator.json for the operator) the same key's
         valid signature of one half over the other record."""
@@ -273,6 +299,20 @@ class JobRecord(unittest.TestCase):
         with open(os.path.join(d, "job.log"), "ab") as f:
             f.write(b"t=3 one more line\n")
         self.assertRefused(d, "log: job.log in the folder is not the one signed: its SHA-256 differs")
+
+    def test_a_folder_that_is_not_the_record_folder_names_the_one_expected_and_the_one_given(self):
+        want = "NOT CHECKED: expected the record folder, the one that holds record.bin (as made by jobrecord.py make); got "
+        d = self.copy("J-0412")
+        parent, typo, zipped = os.path.dirname(d), d[:-1] + "3", d + ".zip"
+        shutil.make_archive(d, "zip", parent, "J-0412")
+        pins = self.outside_pins()
+        given = [os.path.join(pins, n) for n in ("op", "ct", "chain.json")]
+        for folder, got in ((parent, f"holds no record.bin; the record folder inside it is {d}"),
+                            (typo, "does not exist"),
+                            (zipped, "is a file, not a folder (unzip it first)"),
+                            (pins, "holds no record.bin")):
+            for args in ((), given):
+                self.assertEqual(jr.check(folder, *args), (1, f"{want}{folder}, which {got}\n"), (folder, args))
 
     def test_a_folder_not_countersigned_yet_is_not_a_pass(self):
         d = self.copy("not-yet")

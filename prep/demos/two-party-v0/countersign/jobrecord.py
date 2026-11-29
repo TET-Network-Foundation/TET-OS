@@ -187,8 +187,32 @@ def walk_bound(folder):
             raise Refused(f"the folder: holds more than {MAX_FOLDER_NAMES} files and folders, the bound of this check")
 
 
+def not_a_record_folder(folder):
+    """None for a folder holding record.bin; else the NOT CHECKED line naming the folder expected and the one given."""
+    if os.path.isdir(folder) and os.path.lexists(os.path.join(folder, "record.bin")):
+        return None  # anything else wrong with record.bin is named by the read below
+    if not os.path.lexists(folder):
+        got = "does not exist"
+    elif not os.path.isdir(folder):
+        got = "is a file, not a folder" + (" (unzip it first)" if folder.lower().endswith(".zip") else "")
+    else:
+        try:  # at most 64 names looked at, the bound list_names uses for the folder itself
+            with os.scandir(folder) as it:
+                names = [e.name for _, e in zip(range(64), it)]
+        except OSError:
+            names = []
+        inside = sorted(n for n in names if os.path.isfile(os.path.join(folder, n, "record.bin")))
+        got = "holds no record.bin" + (f"; the record folder inside it is {os.path.join(folder, inside[0])}"
+                                       if len(inside) == 1 else "")
+    return (f"NOT CHECKED: expected the record folder, the one that holds record.bin (as made by jobrecord.py make); "
+            f"got {folder}, which {got}")
+
+
 def check(folder, pin_operator=None, pin_contact=None, chain_path=None):
     """(exit code, report text)."""
+    wrong = not_a_record_folder(folder)
+    if wrong:
+        return 1, tp.printable(wrong) + "\n"
     lines, problems = [], []
     outside = [bool(pin_operator), bool(pin_contact), bool(chain_path)]
     try:
@@ -221,6 +245,8 @@ def check(folder, pin_operator=None, pin_contact=None, chain_path=None):
 
     if (rec["op.ed"], rec["op.ml"]) != tuple(op_pin):
         problems.append("operator: the record names another operator than --pin-operator")
+        problems.append(f"operator: the record names {rec['op.ed']} as its operator; this key is not the one you were given "
+                        f"by the operator ({op_pin[0]} in --pin-operator): stop, ask them")
     try:
         op_env = tp.read_input(os.path.join(folder, "sig-operator.json"), "sig-operator.json", "envelope")
         why = envelope_problem(record, op_env, JOB_TYPE, op_pin, chain_env, "operator")
@@ -237,7 +263,8 @@ def check(folder, pin_operator=None, pin_contact=None, chain_path=None):
         problems.append(f"contact: the folder holds {len(names)} countersigned files ({', '.join(sorted(names))}); "
                         "one record has one countersign: keep the one the contact gave you")
     else:
-        contact = countersigned_problems(folder, names[0], record, op_env if not why else None, chain_env, ct_pin_given, op_pin)
+        contact = countersigned_problems(folder, names[0], record, op_env if not why else None, chain_env, ct_pin_given,
+                                         (rec["op.ed"], rec["op.ml"]))  # the key the record names, not the pin given
         problems += contact[1]
         lines.append(f"CONTACT: {'countersigned, both halves' if not contact[1] else 'NOT VALID'}: {contact[0][0]} {contact[0][1]}")
     if contact is None:
