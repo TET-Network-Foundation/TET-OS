@@ -6,7 +6,7 @@
 // .wasm (ML-DSA-44; the same copy tet-agent-sdk ships) as base64, and the BIP-39 English word list (from the committed wallet bundle).
 // The glue's loaders that fetch a URL are cut out; the module is instantiated from the inlined bytes.
 // The output is not committed: the operator's tool writes it into each hand-over folder.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -74,7 +74,8 @@ export function buildPage() {
   return out;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// node gives import.meta.url as the real path; argv[1] may go through a symlink (/tmp on macOS).
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length !== 3) {
     console.error("usage: node build_page.mjs <out.html>");
     process.exit(2);

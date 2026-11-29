@@ -79,6 +79,30 @@ CONTROLS = [
     ("a folder with no countersign passes", PY,
      '        problems.append("contact: not countersigned: no countersigned.json in the folder")\n', "        pass\n",
      ["test_a_folder_not_countersigned_yet_is_not_a_pass"]),
+    # A tet-cli that gives no readable answer: exit 2 and no verdict, each part taken out alone.
+    ("any tet-cli result is taken as an answer", "../twoparty.py",
+     '    raise ToolFault(f"tet-cli agent verify gave no readable answer (exit {rc}); nothing was judged")\n', "    return rc, out\n", ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict", "test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_countersign"]),
+    ("exit 0 is taken as valid without the OK line", "../twoparty.py",
+     "    if rc == 0 and any(VERIFY_OK", "    if rc == 0 or any(VERIFY_OK", ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict", "test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_countersign"]),
+    ("a tet-cli that dies or exits 1 silently is taken as a refusal", "../twoparty.py",
+     "    if rc == 1 and (any(", "    if rc != 0 or (any(", ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict"]),
+    ("check reports a tool fault as a refusal, exit 1", PY,
+     "    except tp.ToolFault as e:", "    except ZeroDivisionError as e:", ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict", "test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_countersign"]),
+    # make and the countersign page.
+    ("build_page.mjs compares its path without resolving a symlink", "build_page.mjs",
+     "process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)",
+     "process.argv[1] === fileURLToPath(import.meta.url)", ["test_make_through_a_symlinked_path_writes_the_page"]),
+    ("make does not look for the page it built", PY,
+     "    if r.returncode != 0 or not os.path.isfile(page) or os.path.getsize(page) == 0:\n", "    if r.returncode != 0:\n",
+     ["test_make_refuses_when_the_page_is_not_written"]),
+    ("make leaves a half-made folder behind", PY,
+     "        shutil.rmtree(out)  #", "        pass  #", ["test_make_refuses_when_the_page_is_not_written"]),
+    ("make takes a log named like a file of the folder", PY,
+     'if rec["log.name"].lower() in OWN_FILES or COUNTERSIGNED.fullmatch(rec["log.name"]):', "if False:",
+     ["test_make_refuses_a_log_named_like_a_file_of_the_folder"]),
+    ("make compares the log name with the folder's files by case", PY,
+     'if rec["log.name"].lower() in OWN_FILES', 'if rec["log.name"] in OWN_FILES',
+     ["test_make_refuses_a_log_named_like_a_file_of_the_folder"]),
 ]
 
 
@@ -86,7 +110,7 @@ def scratch(t):
     """A copy of the demo at the same depth, with the repository's other parts linked, not copied."""
     d = os.path.join(t, "prep", "demos", "two-party-v0")
     os.makedirs(d)
-    for n in ("twoparty.py", "samples.py", "sample_clock.py"):
+    for n in ("twoparty.py", "samples.py", "sample_clock.py", "faulty_tet_cli.sh"):
         shutil.copy(os.path.join(DEMO, n), d)
     shutil.copytree(HERE, os.path.join(d, "countersign"), ignore=shutil.ignore_patterns("__pycache__"))
     for n in ("tools", "tet-agent-sdk", "tet-core"):

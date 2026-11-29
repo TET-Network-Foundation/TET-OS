@@ -26,6 +26,7 @@ import samples  # noqa: E402
 import twoparty as tp  # noqa: E402
 
 CLI_JS = os.path.join(HERE, "countersign_cli.mjs")
+FAULTY = os.path.join(os.path.dirname(HERE), "faulty_tet_cli.sh")  # the real tet-cli, failing at one chosen call
 LOG = b"t=0 start job J-7\nt=1 box 7 placed on shelf 3\nt=2 end job J-7\n"
 
 
@@ -218,6 +219,72 @@ class JobRecord(unittest.TestCase):
         os.remove(os.path.join(d, "countersigned.json"))
         text = self.assertRefused(d, "contact: not countersigned: no countersigned.json in the folder")
         self.assertIn("CONTACT: not countersigned\n", text)
+
+    def check_with_faulty_cli(self, d, at, how):
+        """jobrecord.py check d with tet-cli failing `how` at call `at`: (result, calls made)."""
+        sd = tempfile.mkdtemp(dir=self.t)
+        env = dict(os.environ, TET_CLI=FAULTY, REAL_TET_CLI=os.path.abspath(tp.cli()), STUB_DIR=sd,
+                   DIE_AT=str(at), DIE_HOW=how)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "jobrecord.py"), "check", d],
+                           capture_output=True, text=True, env=env)
+        with open(os.path.join(sd, "n")) as f:
+            return r, int(f.read())
+
+    def test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict(self):
+        r, calls = self.check_with_faulty_cli(self.honest, 0, "none")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls, 2, "the operator's and the contact's envelopes are verified")
+        for how in ("signal", "panic", "silent1", "zero"):
+            for at in range(1, calls + 1):
+                with self.subTest(how=how, at=at):
+                    r, _ = self.check_with_faulty_cli(self.honest, at, how)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertNotIn("VERDICT:", r.stdout)
+
+    def test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_countersign(self):
+        d = self.copy("forged")
+        f = self.load(d, "countersigned.json")
+        f["contact"] = self.load(self.other, "countersigned.json")["contact"]  # valid, over other bytes
+        self.save(d, "countersigned.json", f)
+        self.assertEqual(jr.check(d)[0], 1)  # the real tet-cli refuses it
+        r, _ = self.check_with_faulty_cli(d, "every", "zero")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("VERDICT:", r.stdout)
+
+    def make_cli(self, log_name, jobrecord=os.path.join(HERE, "jobrecord.py"), env=None):
+        """jobrecord.py make, run as the operator runs it, for a log named log_name: (result, out folder)."""
+        d = tempfile.mkdtemp(dir=self.t)
+        with open(os.path.join(d, log_name), "wb") as f:
+            f.write(LOG)
+        out = os.path.join(d, "handover")
+        r = subprocess.run([sys.executable, jobrecord, "make", self.A, os.path.join(d, log_name), "--summary", "box 7 placed",
+                            "--out", out], capture_output=True, text=True, env=env)
+        return r, out
+
+    def test_make_through_a_symlinked_path_writes_the_page(self):
+        repo = os.path.join(self.t, "repo-link")
+        os.symlink(os.path.realpath(os.path.join(HERE, "..", "..", "..", "..")), repo)
+        r, out = self.make_cli("job.log", os.path.join(repo, "prep", "demos", "two-party-v0", "countersign", "jobrecord.py"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertGreater(os.path.getsize(os.path.join(out, "countersign.html")), 0)
+
+    def test_make_refuses_when_the_page_is_not_written(self):
+        bin_dir = tempfile.mkdtemp(dir=self.t)
+        with open(os.path.join(bin_dir, "node"), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")  # a node that says it worked and wrote nothing
+        os.chmod(os.path.join(bin_dir, "node"), 0o755)
+        r, out = self.make_cli("job.log", env=dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"]))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("countersign.html was not written", r.stderr)
+        self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
+
+    def test_make_refuses_a_log_named_like_a_file_of_the_folder(self):
+        for name in ("record.bin", "sig-operator.json", "Chain.json", "countersign.html", "countersigned-2.json"):
+            with self.subTest(name=name):
+                r, out = self.make_cli(name)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("is the name of a file the hand-over folder holds itself", r.stderr)
+                self.assertFalse(os.path.lexists(out))
 
     def test_the_countersigned_file_names_its_record_once(self):
         f = self.load(self.honest, "countersigned.json")

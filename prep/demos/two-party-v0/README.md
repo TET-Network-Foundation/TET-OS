@@ -133,7 +133,8 @@ print from its `SIGNATURES:` line to "Shows:". No folder holds a private key.
 
 `check` prints a `FROM` line and a `CHAIN` line, then what `twoparty.check()` finds, through
 `twoparty.report()`, and exits 0 only when there is no problem (1 when there is one; 2 when it could not
-run, for example without tet-cli). `check-all` prints one line per folder (name, expected verdict
+run: without tet-cli, or when tet-cli gives no answer the check can read, such as
+being killed, crashing, or exiting without its OK or FAIL line; then no verdict is printed). `check-all` prints one line per folder (name, expected verdict
 lines, the verdict lines got, MATCH or DIFFERS) and exits 1 on any DIFFERS. It compares the lines from
 `SIGNATURES:` to "Shows:" with lines 2 on of `WHAT.txt`. It opens only folders directly in the set,
 never a symlink, and reads `WHAT.txt` through `read_input()` like every other file.

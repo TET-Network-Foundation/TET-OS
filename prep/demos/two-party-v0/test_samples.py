@@ -28,6 +28,7 @@ import twoparty as tp  # noqa: E402
 
 nb = tp.nb
 SAMPLES = os.path.join(HERE, "samples.py")
+FAULTY = os.path.join(HERE, "faulty_tet_cli.sh")  # the real tet-cli, failing at one chosen call
 # tet-cli agent verify's own words (the first FAIL line), typed out here, not taken from samples.py.
 ED_REFUSAL = "ed25519 signature verification failed: Ed25519Failed"
 ML_REFUSAL = "ml-dsa-44 signature verification failed: invalid ml-dsa signature"
@@ -291,6 +292,32 @@ class Samples(unittest.TestCase):
         # v0.3: both envelopes verify over these bytes; it is the record that is refused, not a signature.
         self.assertEqual(self.assert_refused(name, ["record: parties are not two keys in key-id order"]),
                          ["SIGNATURES: valid", "LOGS: not checked: the record is not a v0 record", "RECORD: not a v0 record"])
+
+    def check_with_faulty_cli(self, name, at, how):
+        """samples.py check <name> with tet-cli failing `how` at call `at`: (result, calls made)."""
+        sd = tempfile.mkdtemp(dir=self.t)
+        env = dict(os.environ, TET_CLI=FAULTY, REAL_TET_CLI=os.path.abspath(tp.cli()), STUB_DIR=sd,
+                   DIE_AT=str(at), DIE_HOW=how)
+        r = subprocess.run([sys.executable, SAMPLES, "check", self.folder(name)], capture_output=True, text=True, env=env)
+        with open(os.path.join(sd, "n")) as f:
+            return r, int(f.read())
+
+    def test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict(self):
+        r, calls = self.check_with_faulty_cli("honest-1", 0, "none")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertGreater(calls, 2, "both signatures and the exports' entries are verified")
+        for how in ("signal", "panic", "silent1", "zero"):
+            for at in range(1, calls + 1):
+                with self.subTest(how=how, at=at):
+                    r, _ = self.check_with_faulty_cli("honest-1", at, how)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertNotIn("SIGNATURES:", r.stdout)
+                    self.assertNotIn("LOGS:", r.stdout)
+
+    def test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_half(self):
+        r, _ = self.check_with_faulty_cli("broken-a-ed25519-half", "every", "zero")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("SIGNATURES:", r.stdout)
 
     def test_make_refuses_an_existing_folder(self):
         rc, out, _ = run("make", self.set)

@@ -18,6 +18,14 @@ TOOLS = os.path.normpath(os.path.join(HERE, "..", "..", "..", "tools"))
 
 # (what the control does, file, old text, new text, tests that must fail)
 CONTROLS = [
+    # A tet-cli that gives no readable answer, one way of reading it back in at a time.
+    ("a tool fault read as an answer: any tet-cli result is taken", "twoparty.py",
+     '    raise ToolFault(f"tet-cli agent verify gave no readable answer (exit {rc}); nothing was judged")\n', "    return rc, out\n",
+     ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict",
+      "test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_half"]),
+    ("a tool fault read as an answer: notebook.check_chain keeps the lax verifier", "twoparty.py",
+     "nb.verify_bytes = verify_bytes\n", "",
+     ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict"]),
     ("(a) made honest: the Ed25519 half is not swapped", "samples.py",
      "sigs_a[pa] = swap_half(sigs_a[pa], other_sig, nb.ED)", "pass",
      ["test_a_ed25519_half_of_another_record_is_refused_for_that_half"]),
@@ -105,7 +113,7 @@ def ending(err, name, rc):
 def copy_tree(t):
     d = os.path.join(t, "prep", "demos", "two-party-v0")
     os.makedirs(d)
-    for n in ("twoparty.py", "samples.py", "sample_clock.py", "test_samples.py"):
+    for n in ("twoparty.py", "samples.py", "sample_clock.py", "test_samples.py", "faulty_tet_cli.sh"):
         shutil.copy(os.path.join(HERE, n), d)
     os.symlink(TOOLS, os.path.join(t, "tools"))
     return d

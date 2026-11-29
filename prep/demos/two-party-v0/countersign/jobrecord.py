@@ -51,6 +51,7 @@ LOG_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 MAX_LOG = 64 << 20
 MAX_COUNTERSIGNED = 3 * tp.MAX_ENVELOPE
 COUNTERSIGNED = re.compile(r"countersigned.*\.json", re.IGNORECASE)
+OWN_FILES = {"record.bin", "sig-operator.json", "operator.pin", "chain.json", "countersign.html"}
 # The countersigned file, read through twoparty's one bounded reader under its own size bound.
 tp.KINDS["countersigned"] = (MAX_COUNTERSIGNED, tp.strict_json)
 
@@ -111,8 +112,23 @@ def make(d, log, summary, out):
     why = record_problem(rec)
     if why:
         raise Refused(f"record: {why}")
+    if rec["log.name"].lower() in OWN_FILES or COUNTERSIGNED.fullmatch(rec["log.name"]):
+        raise Refused(f"log: {rec['log.name']} is the name of a file the hand-over folder holds itself; rename the log")
     record = encode(rec)
     os.makedirs(out)
+    try:
+        write_folder(d, log, rec, record, env, ed, ml, out)
+    except BaseException:
+        shutil.rmtree(out)  # made by this call just above: no half-made folder is left to hand over
+        raise
+    return record
+
+
+def write_folder(d, log, rec, record, env, ed, ml, out):
+    page = os.path.join(out, "countersign.html")
+    r = subprocess.run(["node", os.path.join(HERE, "build_page.mjs"), page], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.isfile(page) or os.path.getsize(page) == 0:
+        raise Refused(f"countersign.html was not written: {r.stderr.strip()[-200:]}")
     with open(os.path.join(out, "record.bin"), "wb") as f:
         f.write(record)
     nb.sign(tp.cli(), d, os.path.join(out, "record.bin"), JOB_TYPE, out=os.path.join(out, "sig-operator.json"))
@@ -121,11 +137,6 @@ def make(d, log, summary, out):
     with open(os.path.join(out, "chain.json"), "w") as f:
         json.dump({"chain_id": env["TET_CHAIN_ID"], "genesis_hash": env["TET_GENESIS_HASH"]}, f)
     shutil.copyfile(log, os.path.join(out, rec["log.name"]))
-    r = subprocess.run(["node", os.path.join(HERE, "build_page.mjs"), os.path.join(out, "countersign.html")],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        raise Refused(f"countersign.html was not written: {r.stderr.strip()[-200:]}")
-    return record
 
 
 def envelope_problem(record, env_bytes, payload_type, pin, chain_env, who):
@@ -134,7 +145,7 @@ def envelope_problem(record, env_bytes, payload_type, pin, chain_env, who):
         tp.parse_envelope(env_bytes, who)
     except Refused as e:
         return str(e)
-    rc, out = nb.verify_bytes(tp.cli(), chain_env, env_bytes, record, "record")
+    rc, out = tp.verify_bytes(tp.cli(), chain_env, env_bytes, record, "record")
     if rc != 0:
         return f"{who}: {nb.refusal(out)}"
     env = nb.parse_env(env_bytes)
@@ -269,6 +280,9 @@ def main(argv=None):
         rc, text = check(a.folder, a.pin_operator, a.pin_contact, a.chain)
         sys.stdout.write(text)
         return rc
+    except tp.ToolFault as e:  # tet-cli gave no readable answer: no verdict, exit 2
+        print(f"the check could not run: {e}", file=sys.stderr)
+        return 2
     except (Refused, nb.Fail) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1

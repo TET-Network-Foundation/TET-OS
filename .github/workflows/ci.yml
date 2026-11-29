@@ -304,7 +304,7 @@ jobs:
         name: two-party checker — every handed-over file refused for its own reason, every check bounded
         env:
           TET_CLI: target/debug/tet-cli
-        run: python3 -m unittest discover -s prep/demos/two-party-v0/hunt -p 'test_hunt_*.py'
+        run: python3 prep/demos/two-party-v0/hunt/test_hunt.py
 
       # The demo folders: a file of a listed video type, a flight log outside a
       # fixtures/ folder or over 300 KiB, and any file over 1 MiB (except a vendored file whose sha256 its
@@ -360,7 +360,7 @@ jobs:
       # second countersign must each be refused for its own reason; the page must name no network address.
       - if: needs.gate.outputs.code == 'true'
         name: countersign page — each half checked on its own, a changed record and a second countersign refused
-        run: node --test prep/demos/two-party-v0/countersign/test_countersign.mjs
+        run: node prep/demos/two-party-v0/countersign/test_countersign.mjs
 
       # The job record end to end: the operator's notebook signs through tet-cli, the contact countersigns
       # with the page's own code, and the check verifies both through tet-cli and names both sides.

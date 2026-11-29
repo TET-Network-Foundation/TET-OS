@@ -20,7 +20,7 @@ case "$TET_CLI" in /*) ;; *) TET_CLI="$PWD/$TET_CLI" ;; esac
 # name | file (repo-relative) | exact line to replace | replacement | test
 controls=(
   'permit-reuse|tools/machine-notebook/notebook.py|            raise Fail(f"not recorded: {why}")|            pass|Scene.test_second_request_with_the_same_permit_is_refused_by_h_for_reuse'
-  'signature|prep/demos/two-party-v0/twoparty.py|    rc, out = nb.verify_bytes(cli(), chain_env, env_bytes, record, "record")|    rc, out = 0, ""|Scene.test_tamper_summary_resigned_by_n_is_refused_on_h_signature'
+  'signature|prep/demos/two-party-v0/twoparty.py|    rc, out = verify_bytes(cli(), chain_env, env_bytes, record, "record")|    rc, out = 0, ""|Scene.test_tamper_summary_resigned_by_n_is_refused_on_h_signature'
   'log-end|prep/demos/two-party-v0/twoparty.py|        return [LogConflict(f"{p}: log ends at record {max(bodies)}, before record {seq}")]|        return []|Scene.test_dropped_record_at_h_is_a_log_conflict_at_h_not_a_bad_signature'
   'banner|prep/demos/home-permit/page.html|<p id="banner" role="status">simulation: no robot moved</p>|<p id="banner" role="status"></p>|Page.test_banner_is_on_screen_outside_every_step'
   'permit-label|prep/demos/home-permit/scene.py|                  list(shown) + [cited_line(cited)], permit=self.used)|                  list(shown) + [cited_line(cited)])|Scene.test_every_step_shows_the_permit_and_after_the_second_request_it_reads_used'

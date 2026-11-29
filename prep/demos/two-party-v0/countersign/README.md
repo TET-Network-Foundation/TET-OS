@@ -22,7 +22,7 @@ Three steps, one folder:
    and `countersign.html`. Give the operator's two key ids (`operator.pin`) to the site another way too,
    for example on paper.
 2. **The site's contact** opens `countersign.html` from the folder in a browser. The page is built to
-   work offline (no network address, a policy that allows no connection) and asks for no account. It shows what was agreed (the summary), what the machine logged (the log
+   work offline (no network address, a policy that allows no connection) and asks for no account. It shows what was agreed (the summary), the log the operator handed over (the log
    file and whether the copy in the folder is the one signed), and checks the operator's signature, each
    half on its own (Ed25519 and ML-DSA-44). The contact makes a key in the page, or loads a key file of
    12 words, and countersigns with both halves. The page saves `countersigned.json`; the contact puts it
@@ -34,7 +34,9 @@ Three steps, one folder:
    Exit 0 and `VERDICT: both keys signed this record (the operator's and the contact's)` only when
    both keys signed this exact record
    with both halves and the log in the folder is the one signed. The `OPERATOR:` and `CONTACT:` lines
-   name both keys. Anything else is exit 1, each problem on its own line.
+   name both keys. A problem found is exit 1, each problem on its own line. When tet-cli gives no answer
+   the check can read (it is missing, killed or crashes, or exits without its OK or FAIL line), the check
+   prints no verdict and exits 2: that is a fault of this machine, not of the folder.
 
 A terminal works too: `node countersign_cli.mjs <folder> <key file>` runs the page's own code.
 

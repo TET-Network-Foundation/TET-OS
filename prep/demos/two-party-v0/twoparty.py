@@ -507,6 +507,40 @@ def cli():
     return os.environ.get("TET_CLI") or "target/release/tet-cli"
 
 
+class ToolFault(nb.Fail):
+    """tet-cli gave no answer this check can read: it was killed, crashed, said nothing, or exited 0
+    without its OK line. A fault of this machine, never a verdict: every caller lets it through to exit 2."""
+
+
+VERIFY_OK = re.compile(r"OK +: ed25519 \+ ML-DSA-44 both verify")
+
+
+def verify_bytes(cli, cenv, sig_bytes, payload_bytes, shown):
+    """notebook.verify_bytes, but an answer counts only in one of two shapes: exit 0 with the OK line and
+    the payload line for exactly these bytes (valid), or exit 1 with a FAIL line or tet-cli's own
+    "not a TET agent envelope" (refused). Anything else raises ToolFault."""
+    with tempfile.TemporaryDirectory() as t:
+        p = os.path.join(t, "payload")
+        with open(p, "wb") as f:
+            f.write(payload_bytes)
+        with open(p + ".sig.json", "wb") as f:
+            f.write(sig_bytes)
+        rc, out, err = nb.run_cli(cli, ["agent", "verify", "--sig", p + ".sig.json", "--payload", p], cenv)
+    out = out.replace(p, shown)
+    lines = re.sub(r"\x1b\[[0-9;]*m", "", out).splitlines()
+    if rc == 0 and any(VERIFY_OK.fullmatch(ln) for ln in lines) \
+            and f"payload    : {shown} matches ({len(payload_bytes)} bytes)" in lines:
+        return rc, out
+    if rc == 1 and (any(ln.startswith("FAIL") for ln in lines) or "is not a TET agent envelope" in err):
+        return rc, out
+    raise ToolFault(f"tet-cli agent verify gave no readable answer (exit {rc}); nothing was judged")
+
+
+# shortcut: replaces notebook's verifier for every call in this process (check_chain takes no verifier),
+# remove once notebook.py classifies tool faults itself.
+nb.verify_bytes = verify_bytes
+
+
 # ── encoding ──────────────────────────────────────────────────────────────────────────────────
 
 
@@ -749,7 +783,7 @@ def signature_problem(record, env_bytes, pin, chain_env, shown="envelope"):
         parse_envelope(env_bytes, shown)
     except Refused as e:
         return f"signature: {e}"
-    rc, out = nb.verify_bytes(cli(), chain_env, env_bytes, record, "record")
+    rc, out = verify_bytes(cli(), chain_env, env_bytes, record, "record")
     if rc != 0:
         return f"signature: {nb.refusal(out)}"
     env = nb.parse_env(env_bytes)

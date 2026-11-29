@@ -83,7 +83,7 @@ CONTROLS = [
      "        if p is None:\n            return [PinMismatch(f\"record: does not name the pinned party {pin[0]}\")], []\n", "",
      ["Threats.test_replayed_to_another_counterparty_is_refused_by_the_check"]),
     ("tet-cli verify not called (key ids compared only)",
-     '    rc, out = nb.verify_bytes(cli(), chain_env, env_bytes, record, "record")\n', "    rc, out = 0, ''\n",
+     '    rc, out = verify_bytes(cli(), chain_env, env_bytes, record, "record")\n', "    rc, out = 0, ''\n",
      ["OneHalf.test_ml_dsa_half_from_another_record_is_refused", "OneHalf.test_ed25519_half_from_another_record_is_refused"]),
     ("key ids not compared with the pin",
      "    why = key_problem(nb.half_keyids(env), pin)\n", "    why = None\n",

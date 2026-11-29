@@ -31,7 +31,7 @@
 <h2>What the record says</h2>
 <dl>
   <dt>What was agreed, in the operator's words</dt><dd id="summary"></dd>
-  <dt>What the machine logged</dt><dd id="log"></dd>
+  <dt>The log the operator handed over</dt><dd id="log"></dd>
   <dt>Who signed it first</dt><dd>The operator, with the key <code id="op-ed"></code> and <code id="op-ml"></code>. Check these key ids against the ones the operator gave you another way, for example on paper.</dd>
   <dt>Chain the signatures are bound to</dt><dd id="chain"></dd>
   <dt>The operator's signature, each half on its own</dt>
@@ -51,7 +51,7 @@
 <p><button id="sign" type="button" disabled>Countersign this record with both halves of my key</button></p>
 <p id="sign-status" role="status"></p>
 <p><a id="save" hidden download="countersigned.json">Save countersigned.json</a></p>
-<p>Put <code>countersigned.json</code> back into the hand-over folder. The check (<code>python3 jobrecord.py check &lt;folder&gt;</code>) then names both of you: the operator and you.</p>
+<p>Put <code>countersigned.json</code> back into the hand-over folder. The check (<code>python3 jobrecord.py check &lt;folder&gt;</code>) then names both keys: the operator's and yours.</p>
 
 <h2>What a signature does not show</h2>
 <ul>
@@ -106,7 +106,8 @@
         ? `The file ${r["log.name"]}. The copy you opened is the one the operator signed (its SHA-256 matches).`
         : `The file ${r["log.name"]}. The copy you opened is NOT the one the operator signed: its SHA-256 differs.`;
       $("log").className = same ? "ok" : "bad";
-      $("log-text").textContent = new TextDecoder("utf-8", { fatal: false }).decode(log.subarray(0, 64 << 10));
+      $("log-text").textContent = new TextDecoder("utf-8", { fatal: false }).decode(log.subarray(0, 64 << 10))
+        + (log.length > 64 << 10 ? `\n\n(only the first 64 KiB of ${log.length} bytes are shown here; the check above covers the whole file)` : "");
     }
     $("record").hidden = false;
     say("files-status", "Files read.");
