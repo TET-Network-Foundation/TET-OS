@@ -52,8 +52,11 @@ check("control: a guard that spaces every post is caught", () => {
 
 const BOARD = readFileSync(new URL("../app/try/BoardPanel.tsx", import.meta.url), "utf8");
 const VISIBLE_LIMIT = /per minute|a minute|every \d+ seconds|分に\d|毎分|每分鐘|每分钟/i;
+// Comments are removed first, so text in a comment cannot stand in for the code.
+const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
+const ASKS_AND_WAITS = /const wait = delayBeforeNext\(sentTimes\.current, Date\.now\(\)\);\s*if \(wait > 0\) await new Promise\(\(r\) => setTimeout\(r, wait\)\);\s*const msgId = await postNamed\(/;
 function boardOk(src) {
-  assert.match(src, /delayBeforeNext\(sentTimes\.current, Date\.now\(\)\)[\s\S]{0,200}postNamed\(/, "the board doesn't ask the guard before a named post");
+  assert.match(code(src), ASKS_AND_WAITS, "the board doesn't ask the guard, and wait, before a named post");
   const shown = [...src.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]).filter((x) => VISIBLE_LIMIT.test(x));
   assert.deepEqual(shown, [], "the board shows a per-minute limit");
 }
@@ -61,6 +64,8 @@ check("the board uses the guard and shows no per-minute limit", () => boardOk(BO
 check("control: a visible limit, or no guard, is caught", () => {
   assert.throws(() => boardOk(BOARD.replace('t("Post")', 't("1 post per minute")')));
   assert.throws(() => boardOk(BOARD.replace("delayBeforeNext(sentTimes.current, Date.now())", "0")));
+  assert.throws(() => boardOk(BOARD.replace("const wait = delayBeforeNext(sentTimes.current, Date.now());", "const wait = 0; // delayBeforeNext(sentTimes.current, Date.now());")), "a call kept only in a comment passed");
+  assert.throws(() => boardOk(BOARD.replace("if (wait > 0) await new Promise((r) => setTimeout(r, wait));\n        const msgId", "const msgId")), "a wait that is computed but never awaited passed");
 });
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");
