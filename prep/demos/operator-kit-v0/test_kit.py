@@ -306,6 +306,28 @@ class Kit(unittest.TestCase):
                            "handover; a package signed by the operator only holds the chunks and nothing else"], None))
         self.assertEqual(kit.check(self.pkg, robot_pin, customer_pin), ([CUSTOMER_PIN_FOR_ALONE], None))
 
+    def test_a_package_cut_down_to_its_chunks_checks_as_the_operators_alone_and_says_so(self):
+        """The two-sided package cut down further: the customer side, the hand-over record and its chain.txt line
+        removed. The chunks are signed the same either way, so it checks VALID as the operator's alone, and the
+        line under the verdict says that this does not mean the site never countersigned (INSTALL.md, 2a)."""
+        shutil.rmtree(self.path("customer-log"))
+        shutil.rmtree(self.path("handover"))
+        os.remove(self.path("pins", "customer.pin"))
+        rec_dir = self.path("robot-log", "records")
+        last = max(int(n.split(".")[0]) for n in os.listdir(rec_dir) if n.endswith(".json") and not n.endswith(".sig.json"))
+        os.remove(os.path.join(rec_dir, f"{last}.json"))
+        os.remove(os.path.join(rec_dir, f"{last}.json.sig.json"))
+        with open(self.path("robot-log", "chain.txt"), "rb") as f:
+            kept = f.read().splitlines(keepends=True)[:-1]
+        with open(self.path("robot-log", "chain.txt"), "wb") as f:
+            f.write(b"".join(kept))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = kit.main(["check", self.pkg, "--robot-pin", pins_for(self.pkg)[0]])
+        lines = out.getvalue().splitlines()
+        self.assertEqual((rc, lines[:2]), (0, [kit.ALONE_VERDICT, "  no countersign in this package does not mean the "
+                                              "site never countersigned: " + kit.NOT_NEVER]))
+
     def test_handover_naming_another_job_than_the_log_is_refused(self):
         """Both sides correctly sign a hand-over whose document names a job the log does not: every
         signature is valid and the agreed hash opens to the document, so only the job binding can
@@ -1823,6 +1845,15 @@ class OperatorOnly(unittest.TestCase):
         self.assertIn("  customer key: none; this package is signed by the operator only", lines)
         self.assertNotIn("  - " + kit.SHOWS[1], lines)  # the two-sided hand-over line is not claimed
         self.assertIn("  - " + kit.DOES_NOT_SHOW_ALONE[0], lines)
+
+    def test_its_check_names_the_one_pin_file_it_was_given(self):
+        """A check with --robot-pin alone reads one pin file: its list says so, and never 'both pin files'."""
+        rc, lines = self.run_main("--robot-pin", self.pin)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("  - that the pin handed to the check is the right one: it takes the robot's pin from the file "
+                      "given with --robot-pin, outside the package, and trusts that file; here one person made that "
+                      "pin file and handed it over", lines)
+        self.assertEqual([x for x in lines if "both pin files" in x or "each side's pin" in x], [])
 
     def test_a_customer_pin_for_it_is_refused(self):
         _, other_pin = new_robot(self.t, "a-customer")  # a real pin of another key, kept outside the package

@@ -705,11 +705,38 @@ def exact_files_problem(pkg, side):
     return None
 
 
-def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
+def robot_place_problems(p, rec, h, bodies):
+    """What the robot's verified log (`bodies`) says about the hand-over record `rec` (sha `h`) at party p's place,
+    as two-party's own log check words it: the record is at the seq the record names, follows the prev it names,
+    is `two-party <h>`, and cites the permit the record names for p, and no other."""
+    seq = int(rec[p + ".seq"])
+    if seq not in bodies:
+        return [f"{p}: log ends at record {max(bodies)}, before record {seq}"]
+    entry = json.loads(bodies[seq])
+    if entry.get("prev") != rec[p + ".prev"]:
+        return [f"{p}: record {seq} follows {str(entry.get('prev'))[:16]}, not the {rec[p + '.prev'][:16]} the record names"]
+    reading = entry.get("reading")
+    if not isinstance(reading, dict) or reading.get("value") != f"two-party {h}" or reading.get("unit") != tp.UNIT:
+        return [f"{p}: record {seq} is not this record"]
+    if rec["permit.party"] == p and entry.get("permit") != rec["permit.id"]:
+        return [f"{p}: record {seq} does not cite permit {rec['permit.id']}"]
+    if rec["permit.party"] != p and "permit" in entry:
+        return [f"{p}: record {seq} cites permit {entry['permit']}, which the record does not name for {p}"]
+    return []
+
+
+def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv, bodies):
     record = read(pkg, "handover", "record.bin")
     sigs = {p: read(pkg, "handover", f"sig.{p}.json") for p in ("a", "b")}
-    problems, notes = tp.check(record, sigs, [robot_pin, customer_pin], cenv,
-                               {0: os.path.join(pkg, "robot-log"), 1: os.path.join(pkg, "customer-log")})
+    # The robot's log goes to tp.check as no export: the kit verified all of it already (up to MAX_ROBOT_RECORDS,
+    # more than a two-party export may hold), and robot_place_problems judges the hand-over's place in it.
+    problems, notes = tp.check(record, sigs, [robot_pin, customer_pin], cenv, {1: os.path.join(pkg, "customer-log")})
+    problems, notes = [str(x) for x in problems], [str(x) for x in notes]
+    p = tp.party_of(tp.decode(record), robot_pin) if notes else None
+    if p is not None:  # tp.check reached the logs: the robot's place goes after the signatures, before the customer's
+        notes.remove(f"{p}: no export, so nothing here shows that {p} kept this record")
+        at = sum(1 for x in problems if x.startswith(("a: signature", "b: signature")))
+        problems[at:at] = robot_place_problems(p, tp.decode(record), tp.sha(record), bodies)
     problems = [f"handover: {x}" for x in problems] + [f"handover: {x}" for x in notes]
     if problems:
         return problems
@@ -791,17 +818,29 @@ def too_many_records(pkg, side):
     return None
 
 
+def log_bytes(d):
+    """Every file under log folder d, by name, with its bytes: a copy of a log is the same log. Two-party v0.4d
+    checks a private copy it makes of each export, so a key by path would verify the customer's log twice."""
+    out = []
+    for root, dirs, files in os.walk(d):
+        dirs.sort()
+        for n in sorted(files):
+            q = os.path.join(root, n)
+            out.append((os.path.relpath(q, d), nb.read_file(q)))
+    return tuple(out)
+
+
 @contextlib.contextmanager
 def each_log_verified_once():
-    """While the check runs, a log handed to nb.check_chain a second time with the same signer is not
-    verified again: the earlier result is reused. The kit checks the robot's log for its chunks, and the
-    two-party check (tp.check) checks the same log, with the same pin, for the hand-over's place in it;
-    both calls judge the same thing (every record's signatures, pin, chain and permits), so one verify
-    serves both. The customer's log is checked only by tp.check, once."""
+    """While the check runs, a log handed to nb.check_chain a second time with the same bytes and signer is
+    not verified again: the earlier result is reused. The kit verifies the robot's log (only the kit does) and
+    the customer's log, to read its record's form; the two-party check (tp.check) verifies the customer's log
+    again, the folder itself or a copy of it, with the same pin, for the hand-over's place in it. Both calls
+    judge the same thing (every record's signatures, pin, chain and permits), so one verify serves both."""
     real, seen = nb.check_chain, {}
 
     def once(d, cli, pin):
-        key = (os.path.realpath(d), cli, tuple(pin))
+        key = (log_bytes(d), cli, tuple(pin))
         if key not in seen:
             seen[key] = real(d, cli, pin)
         return seen[key]
@@ -1126,7 +1165,7 @@ def check(pkg, robot_pin=None, customer_pin=None, expect_job=None, expect_log_sh
                 log_job, why = job_and_reason(log)
                 problems = [] if log_job else [f"job.log does not name one job from its start to its end: {why}"]
             else:
-                problems = handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv)
+                problems = handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv, bodies)
             if problems:
                 return problems, None
             step = "anchor/anchor.json"
@@ -1221,6 +1260,9 @@ DOES_NOT_SHOW = [
     "that this is a format: it is a sketch",
 ]
 
+NOT_NEVER = ("a two-sided package cut down to its chunks (its customer-log, handover and customer.pin removed, and"
+             " the hand-over record and its chain.txt line taken off the robot log) checks VALID the same way")
+
 # For a package signed by the operator only (make without --customer-key): what of SHOWS holds, and what
 # of DOES_NOT_SHOW, each picked by position, with the lines that say what such a package is.
 SHOWS_ALONE = [SHOWS[0],
@@ -1235,8 +1277,16 @@ DOES_NOT_SHOW_ALONE = [
     "compare the job and the job.log SHA-256 printed under FOR with your own record; a package of another job "
     "signed by the same robot key also checks VALID",
     "who holds the robot's key: compare its key ids with ones you got another way",
-] + [DOES_NOT_SHOW[i] for i in (0, 1, 2, 7, 9, 11, 12, 13, 16, 17, 19)]
+    "that the site never countersigned: " + NOT_NEVER,
+] + [DOES_NOT_SHOW[i] for i in (0, 1, 2, 7, 9, 11, 12, 13, 16)] + [
+    "that the pin handed to the check is the right one: it takes the robot's pin from the file given with "
+    "--robot-pin, outside the package, and trusts that file; here one person made that pin file and handed it over",
+    DOES_NOT_SHOW[19]]
 ALONE_VERDICT = "VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package"
+# Printed under ALONE_VERDICT: make signs the chunks the same with or without a countersign, so no byte left in
+# a cut-down package can show that one was made.
+ALONE_NOT_NEVER = ("no countersign in this package does not mean the site never countersigned: "
+                   + NOT_NEVER)
 
 
 ESCAPED = ("Zl", "Zp")  # line and paragraph separators; every C category is escaped as well
@@ -1279,7 +1329,8 @@ def report(problems, chain, facts=None, alone=False):
     through shown(): a reason may quote bytes from the package, and the lists hold words the stream's encoding
     may not have. `alone`: the package holds no customer side, and the verdict and lists say so."""
     verdict = "INVALID" if problems else ALONE_VERDICT if alone else "VALID"
-    lines = [verdict] + ["  " + p for p in problems] + ([chain] if chain else [])
+    lines = [verdict] + (["  " + ALONE_NOT_NEVER] if alone and not problems else [])
+    lines += ["  " + p for p in problems] + ([chain] if chain else [])
     lines += facts_lines(facts) if facts and not problems else []
     lines += ["What a VALID would show (this package is INVALID, so it shows none of it):" if problems else
               "What this shows:"] + ["  - " + s for s in (SHOWS_ALONE if alone else SHOWS)]

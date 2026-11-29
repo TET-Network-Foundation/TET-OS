@@ -84,8 +84,12 @@ with `--robot-pin` alone (step 3); its first line is then
 `VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package`, and under
 `FOR:` the line `customer key: none; this package is signed by the operator only`. Giving `--customer-pin`
 for such a folder is refused: `pins: --customer-pin given, but this package is signed by the operator only`.
-A folder that once held the site's side and had it removed is refused too (`robot log: record 18 is a
-hand-over, but the package holds no customer-log and no handover`).
+A folder that once held the site's side and had it removed is refused while the hand-over record is still in
+the robot log (`robot log: record 18 is a hand-over, but the package holds no customer-log and no handover`).
+Cut down further, to its chunks (the hand-over record and its line in `chain.txt` taken off the robot log too),
+it checks VALID as signed by the operator only: the chunks are signed the same with or without a countersign.
+So "no countersign in this package" does not mean the site never countersigned; the check prints that under
+its first line. To know whether the site countersigned, ask the site.
 
 **2b. Make the record, both sides at once** (the site's key file is on the operator's machine):
 

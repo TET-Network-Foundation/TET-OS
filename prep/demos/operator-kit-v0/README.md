@@ -29,7 +29,9 @@ An inspection robot writes a job log. The kit does three things with it:
    no customer-log, no handover and no customer.pin. Its check takes `--robot-pin` alone, says
    `VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package` and names no
    customer key; it refuses a `--customer-pin`, and refuses a robot log holding anything but the chunks (a
-   two-sided package with its customer side removed). The customer's key enters later, when the customer
+   two-sided package with its customer side removed is refused while its hand-over record is still in the robot
+   log; cut down to its chunks, it checks VALID as the operator's alone, so "no countersign in this package" does
+   not mean the customer never countersigned). The customer's key enters later, when the customer
    countersigns a record of `job.log`; that countersign is made and checked outside this kit.
 3. **Writes one folder** that anyone can check offline with `tet-cli` built: no key, no account and
    no server, but the check runs `tet-cli agent verify`, so it needs `tet-cli`.
