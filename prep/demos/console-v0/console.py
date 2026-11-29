@@ -89,7 +89,7 @@ MAX_RECORDS = 1000
 RECORD_FILE = re.compile(r"[0-9]+\.json")  # notebook.py's own name for a record
 FINISHED = re.compile(r"^(AGREE|MISMATCH)  ", re.M)
 TOOL_S = 300
-NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,128}")  # no separator and no control character
+NAME = re.compile(r"[^/\\\x00-\x1f\x7f-\x9f\u2028\u2029]{1,128}")  # no separator, no control or line-breaking character
 ENC_HEADER = re.compile(r"record [0-9]+: encounter [0-9a-f?]+( checked)?")
 KEYID = re.compile(r"tet-ed25519:([0-9a-f]{64})")
 LAST_NAME = "last.json"
@@ -625,8 +625,9 @@ class Console:
             todo = [(n, p) for n, p in self.job_folders() if n[0].casefold() != FILED]
             for names, path in todo[:MAX_JOBS]:
                 row = self.check_job(names, path)
-                if row["state"] != "countersigned":
-                    left.append({"path": names, "state": row["state"]})
+                if row["state"] != "countersigned":  # refused or unreadable: the checker's (or the console's) reason goes with it
+                    left.append({"path": names, "state": row["state"], **({"why": "; ".join(row["reasons"])}
+                                                                         if row["state"] in ("refused", "unreadable") and row["reasons"] else {})})
                     continue
                 try:
                     cs = [n for n in os.listdir(path) if COUNTERSIGNED_NAME.fullmatch(n)]
@@ -722,7 +723,10 @@ class Console:
             with os.fdopen(fd, "w") as f:
                 f.write(key + "\n")
         except OSError:  # a partial .site-key, or a label folder without one, would lock this label out for good
-            os.unlink(q)
+            try:
+                os.unlink(q)
+            except OSError:
+                pass
             d = os.path.dirname(q)  # made by this press (an older one holds .site-key): remove its empty folders
             for n in os.listdir(d) + [os.curdir]:
                 try:

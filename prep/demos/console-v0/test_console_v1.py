@@ -233,7 +233,8 @@ class JobRecords(unittest.TestCase):
         self.change_log(cs)
         st, j, _ = self.c.post("/api/jobs/file")
         self.assertEqual((st, j["moved"]), (200, []))
-        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "refused"}])
+        # the record left carries the checker's own reason (its problem lines, run here by the test)
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "refused", "why": "; ".join(self.checker(cs)[1])}])
         self.assertTrue(os.path.isdir(cs))
 
     def test_filing_never_replaces_a_folder_already_filed(self):
@@ -433,7 +434,7 @@ class JobRecords(unittest.TestCase):
         self.assertIn(OTHER_OPERATOR, j["reasons"])
 
     def test_without_pins_the_receivers_page_says_the_folder_vouches_for_its_own_keys(self):
-        for src in (self.cs, self.alien):  # without outside pins another firm's record checks too: hence the flag
+        for src in (self.cs, self.alien):  # without outside pins another firm's record checks too: the checker's FROM line says so
             st, j = self.receive(src)
             self.assertEqual((st, j.get("kind"), j.get("state")), (200, "job", "countersigned"), j)
             # the console shows the checker's FROM line as the checker printed it, and no line of its own
@@ -669,10 +670,18 @@ process.stdout.write(JSON.stringify(ctx.filingLines(JSON.parse(fs.readFileSync(0
     def test_a_folder_name_over_128_characters_is_named_for_its_length(self):
         self.put(self.ours, "M" * 129)
         self.put(self.ours, "L" * 128)
+        for n in ("x\u2028moved a", "y\u0085"):  # a line break inside a name would let it pose as another line
+            self.put(self.ours, n)
         self.start()
         _, by = self.rows()
         self.assertEqual((by["M" * 129]["state"], by["M" * 129]["reasons"]), ("unreadable", ["a folder name is longer than 128 characters"]))
         self.assertEqual(by["L" * 128]["state"], "ours-only")
+        for n in ("x\u2028moved a", "y\u0085"):
+            self.assertEqual((by[n]["state"], by[n]["reasons"]), ("unreadable", ["a folder name holds a control character"]), repr(n))
+        # the filing press names the same reason for each record it leaves
+        left = {tuple(x["path"]): x.get("why") for x in self.c.post("/api/jobs/file")[1]["left"]}
+        self.assertEqual(left[("M" * 129,)], "a folder name is longer than 128 characters")
+        self.assertIsNone(left[("L" * 128,)])
 
     def test_a_countersigned_file_gone_after_the_check_leaves_the_record_and_filing_goes_on(self):
         import console as C
