@@ -98,3 +98,20 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 .lists[open]>summary::before{transform:rotate(90deg)}
 .wrap{align-content:start}
 body.receive .wrap{grid-template-columns:minmax(0,620px);justify-content:center}
+.navlink{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
+.jobbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:8px 0}
+.jobfilter{display:inline-flex;align-items:center;gap:6px;min-height:44px}
+.jobfilter input{width:20px;height:20px}
+.jobfiled{font-family:var(--mono);font-size:13px;white-space:pre-wrap;background:var(--edit);padding:8px;border-radius:8px}
+.jobwrap{overflow-x:auto}
+.jobs{border-collapse:collapse;width:100%;font-size:14px}
+.jobs th,.jobs td{border-bottom:1px solid var(--rule);padding:6px 8px;text-align:left;vertical-align:top}
+.jobs .mono,.jobs .why{font-family:var(--mono);font-size:13px;white-space:pre-wrap;word-break:break-all}
+.jobs .st.ok{color:var(--ok);font-weight:600}.jobs .st.wait{color:var(--wait);font-weight:600}.jobs .st.bad{color:var(--bad);font-weight:600}
+.sheet{background:#fff;color:#000}
+.sheet-page{max-width:720px;margin:24px auto;padding:0 16px}
+.sheet-keys{font-family:var(--mono);font-size:15px;border:2px solid #000;padding:12px;white-space:pre-wrap;word-break:break-all}
+.sheet-say{font-size:18px}
+@media print{.top,.foot{display:none}.sheet-page{margin:0}}
+.wrap.office{grid-template-columns:1fr}
+.mono-wrap{font-family:var(--mono);font-size:13px;word-break:break-all}

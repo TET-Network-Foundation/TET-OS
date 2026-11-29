@@ -44,6 +44,7 @@ existing --work folder keeps its own mode; the key file in it is 0600.
 
 import argparse
 import errno
+import hashlib
 import fcntl
 import hmac
 import json
@@ -69,6 +70,7 @@ import local_server  # noqa: E402
 SIGNIN = os.path.join(ROOT, "tools", "sign-in", "signin.py")
 NOTEBOOK = os.path.join(ROOT, "tools", "machine-notebook", "notebook.py")
 ENCOUNTER = os.path.join(DEMOS, "robot-sim", "encounter", "encounter.py")
+JOBRECORD = os.path.join(DEMOS, "two-party-v0", "countersign", "jobrecord.py")
 KEY_NAME = "my.key"
 KEYID_NAME = "my.keyid"
 MAX_BODY = 4096
@@ -93,7 +95,19 @@ LOCK_NOW = fcntl.LOCK_EX | fcntl.LOCK_NB  # one console per folder holds .consol
 TEMP_DIR = ".console-temp"  # where console v0b's practice steps ran; only their leftovers are ever removed
 PRACTICE_TMP = re.compile(r"(device|flight)-[a-z0-9_]{8}")
 PAGE_FILES = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
-              "/app.css": ("app.css", "text/css; charset=utf-8")}
+              "/app.css": ("app.css", "text/css; charset=utf-8"),
+              "/office.js": ("office.js", "text/javascript; charset=utf-8")}
+# ── job records (v1): the list, the filing, the key sheet ──
+PIN_RE = re.compile(r"(tet-ed25519:[0-9a-f]{64})\n(tet-mldsa44:[0-9a-f]{64})\n?")  # notebook.py's own pin form
+MAX_JOBS = 200  # rows checked and shown at once, oldest first; the answer names the bound and the total
+JOB_DEPTH = 4  # records/filed/<site>/<month>/<job>
+FILED = "filed"
+NOT_COUNTERSIGNED = "contact: not countersigned: no countersigned.json in the folder"  # jobrecord.py's words
+CONTACT_OK = re.compile(r"CONTACT: countersigned, both halves: (tet-ed25519:([0-9a-f]{64})) (tet-mldsa44:[0-9a-f]{64})")
+COUNTERSIGNED_NAME = re.compile(r"countersigned.*\.json", re.IGNORECASE)  # the name jobrecord.py reads
+SHEET_SAY = ("On the countersign page, under \u201cWho signed it first\u201d, you see two key ids. Compare them "
+             "with the two lines on this sheet, every character. If any character differs, do not countersign; "
+             "call us on a number you already have.")
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 NOTICE = (b"<!doctype html><meta charset=utf-8><title>TET console</title>"
@@ -119,8 +133,16 @@ def tool_env(extra=None):
 
 
 class Console:
-    def __init__(self, work, records, tet_cli, receive=None):
+    def __init__(self, work, records, tet_cli, receive=None, notebook=None):
         self.tet_cli = os.path.abspath(tet_cli)
+        self.notebook = None
+        if notebook is not None:
+            # the firm's own pin and chain, read from its notebook folder (never its device.key) and handed
+            # to the checker, so a record folder never vouches for the key it is checked against
+            nbk = os.path.abspath(notebook)
+            self.notebook = (os.path.join(nbk, "device.pin"), os.path.join(nbk, "chain.json"))
+            if self.firm_pin() is None or not plain_file(self.notebook[1]):
+                raise StartRefused(f"--notebook {nbk}: needs device.pin and chain.json, plain files (the notebook folder the kit made)")
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.receive = None
@@ -488,6 +510,189 @@ class Console:
             raise Refused(409, "too-many-records", f"{n} records; this console checks at most {MAX_RECORDS} at once")
 
 
+    # ── job records (v1) ──────────────────────────────────────────────────────────────────
+
+    def firm_pin(self):
+        """The firm's two key ids, as the pin file holds them, or None."""
+        raw = read_small(self.notebook[0]) if self.notebook else None
+        try:
+            m = PIN_RE.fullmatch(raw.decode("ascii")) if raw is not None else None
+        except UnicodeDecodeError:
+            return None
+        return (m.group(1), m.group(2)) if m else None
+
+    def need_notebook(self):
+        if self.notebook is None:
+            raise Refused(409, "no-notebook", "start the console with --notebook <your notebook folder>")
+
+    def job_folders(self):
+        """Every folder under the records folder that holds record.bin, without following a link, at most
+        JOB_DEPTH deep: (names, path). A job folder is not searched further."""
+        found, stack = [], [([], self.records)]
+        while stack:
+            names, p = stack.pop()
+            try:
+                with os.scandir(p) as it:
+                    entries = sorted(it, key=lambda e: e.name)
+            except OSError:
+                continue
+            for e in entries:
+                if e.name.startswith(".") or not e.is_dir(follow_symlinks=False):
+                    continue
+                sub = names + [e.name]
+                if os.path.lexists(os.path.join(e.path, "record.bin")):
+                    found.append((sub, e.path))
+                elif len(sub) < JOB_DEPTH:
+                    stack.append((sub, e.path))
+        return found
+
+    def check_job(self, names, path):
+        """One row, its state worked out by jobrecord.py check alone: countersigned, ours-only, refused or
+        unreadable, with the checker's own lines."""
+        row = {"path": names, "name": names[-1], "filed": names[0] == FILED and len(names) > 1}
+        try:
+            row["date"] = time.strftime("%Y-%m-%d", time.localtime(os.lstat(os.path.join(path, "record.bin")).st_mtime))
+        except OSError:
+            row["date"] = None
+        if not all(NAME.fullmatch(n) for n in names):
+            return dict(row, state="unreadable", reasons=["a folder name holds a control character"])
+        try:
+            rc, out, err = self.run([JOBRECORD, "check", path, "--pin-operator", self.notebook[0], "--chain", self.notebook[1]],
+                                    {"TET_CLI": self.tet_cli})
+        except subprocess.TimeoutExpired:
+            return dict(row, state="unreadable", reasons=["the check took too long and was stopped"])
+        return dict(row, **classify_job(rc, out, err))
+
+    def jobs(self):
+        self.need_notebook()
+        found = self.job_folders()
+        # oldest first, by the date this computer gives record.bin (the record itself holds no date)
+        def when(f):
+            try:
+                return os.lstat(os.path.join(f[1], "record.bin")).st_mtime
+            except OSError:
+                return 0
+        found.sort(key=lambda f: (when(f), f[0]))
+        rows = [self.check_job(n, p) for n, p in found[:MAX_JOBS]]
+        waiting = [r for r in rows if r["state"] == "ours-only"]
+        return {"rows": rows, "total": len(found), "max": MAX_JOBS, "waiting": len(waiting), "pin": self.firm_pin()}
+
+    def file_jobs(self):
+        """Move each countersigned job folder that is not filed yet to filed/<site>/<YYYY-MM>/<name>. Each is
+        checked again now; nothing the checker does not read as countersigned moves. A move is a rename on
+        the same disk: no byte is rewritten, and every file's SHA-256 is compared before and after."""
+        self.need_notebook()
+        moved, left = [], []
+        with self.lock:
+            for names, path in self.job_folders():
+                if names[0] == FILED:
+                    continue
+                row = self.check_job(names, path)
+                if row["state"] != "countersigned":
+                    left.append({"path": names, "state": row["state"]})
+                    continue
+                cs = [n for n in os.listdir(path) if COUNTERSIGNED_NAME.fullmatch(n)]
+                month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, cs[0])).st_mtime))
+                dest_names = [FILED, "site-" + row["site_hex"][:16], month, names[-1]]
+                dest = os.path.join(self.records, *dest_names)
+                if os.path.lexists(dest):
+                    left.append({"path": names, "state": "countersigned", "why": "a folder of that name is already filed there"})
+                    continue
+                before = tree_sha256(path)
+                os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
+                os.rename(path, dest)
+                after = tree_sha256(dest)
+                moved.append({"from": names, "to": dest_names, "files": len(after), "same": before == after})
+                print(f"filed {'/'.join(names)} -> {'/'.join(dest_names)} ({len(after)} files, "
+                      f"{'every SHA-256 the same' if before == after else 'A FILE CHANGED'})", flush=True)
+        return {"moved": moved, "left": left}
+
+    def key_sheet(self):
+        self.need_notebook()
+        pin = self.firm_pin()
+        if pin is None:
+            raise Refused(409, "no-pin", "device.pin is not two key ids")
+        made = time.strftime("%Y-%m-%d")
+        e = lambda x: x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return ("<!doctype html><html lang=en><meta charset=utf-8><title>Our public keys</title>"
+                f"<link rel=stylesheet href=\"/app.css?t={self.token}\"><body class=sheet><main class=sheet-page>"
+                "<h1>Our public keys</h1>"
+                f"<p>This sheet was made on <b>{made}</b>.</p>"
+                "<p>These are the two key ids our records are signed with:</p>"
+                f"<pre class=sheet-keys>{e(pin[0])}\n{e(pin[1])}</pre>"
+                f"<p class=sheet-say>{e(SHEET_SAY)}</p>"
+                "<p class=sheet-note>This sheet holds public key ids only: no private key, no words, nothing that can "
+                "sign. Print it with your browser (File, Print) and hand it to the site.</p>"
+                "</main></body></html>").encode()
+
+
+def read_small(path, limit=4096):
+    """A small plain file's bytes, read without following a link; None otherwise."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        raw = os.read(fd, limit + 1)
+    finally:
+        os.close(fd)
+    return raw if len(raw) <= limit else None
+
+
+def plain_file(path):
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def tree_sha256(d):
+    """{relative path: SHA-256} of every file under d, links named as links and never followed."""
+    out = {}
+    for top, dirs, files in os.walk(d):
+        for n in sorted(files + [x for x in dirs if os.path.islink(os.path.join(top, x))]):
+            q = os.path.join(top, n)
+            rel = os.path.relpath(q, d)
+            if os.path.islink(q):
+                out[rel] = "link:" + os.readlink(q)
+                continue
+            h = hashlib.sha256()
+            with open(q, "rb") as f:
+                while chunk := f.read(1 << 20):
+                    h.update(chunk)
+            out[rel] = h.hexdigest()
+    return out
+
+
+def classify_job(rc, out, err):
+    """jobrecord.py check's exit and lines -> the row's state and the checker's own reasons."""
+    lines = out.splitlines()
+    summary = next((ln[len("RECORD: "):] for ln in lines if ln.startswith("RECORD: ")), None)
+    if rc == 1 and lines[:1] and lines[0].startswith("NOT CHECKED: "):
+        return {"state": "unreadable", "reasons": [lines[0][len("NOT CHECKED: "):]], "summary": None}
+    verdict = next((i for i, ln in enumerate(lines) if ln.startswith("VERDICT: ")), None)
+    if rc not in (0, 1) or verdict is None:
+        return {"state": "unreadable", "reasons": [(err.strip().splitlines() or ["the check gave no verdict"])[-1][:300]],
+                "summary": None}
+    problems = []
+    for ln in lines[verdict + 1:]:
+        if not ln.startswith("  ") or ln.startswith("  - "):
+            break
+        problems.append(ln[2:])
+    contact = next((CONTACT_OK.fullmatch(ln) for ln in lines if CONTACT_OK.fullmatch(ln)), None)
+    if rc == 0 and not problems and lines[verdict] == "VERDICT: both keys signed this record (the operator's and the contact's)" and contact:
+        return {"state": "countersigned", "reasons": [], "summary": summary, "site": [contact.group(1), contact.group(3)],
+                "site_hex": contact.group(2)}
+    operator_ok = any(ln.startswith("OPERATOR: signed, both halves: ") for ln in lines)
+    if rc == 1 and problems == [NOT_COUNTERSIGNED] and operator_ok:
+        return {"state": "ours-only", "reasons": [], "summary": summary}
+    if rc == 1 and problems:
+        return {"state": "refused", "reasons": problems, "summary": summary}
+    return {"state": "unreadable", "reasons": ["the check gave no reason it could name"], "summary": summary}
+
+
 def parse_verify(rc, out):
     lines = out.splitlines()
     verdict = "VALID" if rc == 0 and lines[:1] == ["VALID"] else "INVALID"
@@ -565,6 +770,18 @@ def make_handler(console):
                 with open(os.path.join(page_dir, "page.html"), "rb") as f:
                     body = f.read().replace(b"__TOKEN__", console.token.encode())
                 return self.send(200, body, "text/html; charset=utf-8")
+            if url.path in ("/office", "/keysheet"):
+                if not self.token_ok(given):  # the job pages answer as the bare page does without the token
+                    return self.send(200, NOTICE, "text/html; charset=utf-8")
+                if console.receive is not None:
+                    return self.send_json(404, {"error": "receive-only"})
+                if url.path == "/office":
+                    with open(os.path.join(page_dir, "office.html"), "rb") as f:
+                        return self.send(200, f.read().replace(b"__TOKEN__", console.token.encode()), "text/html; charset=utf-8")
+                try:
+                    return self.send(200, console.key_sheet(), "text/html; charset=utf-8")
+                except Refused as e:
+                    return self.send_json(e.status, {"error": e.why, "detail": e.detail})
             if url.path in PAGE_FILES:
                 if not self.token_ok(given):
                     return self.send_json(401, {"error": "token"})
@@ -607,6 +824,8 @@ def make_handler(console):
                 "/api/folders": lambda: console.list_folder(body.get("path", [])),
                 "/api/record/check": lambda: console.check_record(body.get("path")),
                 "/api/handover/check": lambda: console.check_handover(body.get("path")),
+                "/api/jobs": lambda: console.jobs(),
+                "/api/jobs/file": lambda: console.file_jobs(),
             }
             if self.path in ("/api/machine/add", "/api/job/send"):
                 return self.send_json(409, {"error": "not-connected"})
@@ -639,6 +858,9 @@ def main():
     ap.add_argument("--records", help="the folder the record picker shows (default <work>/records)")
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--tet-cli", default=default_tet_cli())
+    ap.add_argument("--notebook", metavar="FOLDER",
+                    help="your notebook folder (the kit made it): its device.pin and chain.json are what job records are "
+                         "checked against; its device.key is never opened")
     ap.add_argument("--receive", metavar="FOLDER",
                     help="only check FOLDER, a hand-over folder you were given; makes and writes nothing")
     a = ap.parse_args()
@@ -648,7 +870,7 @@ def main():
                                   or not NAME.fullmatch(os.path.basename(os.path.realpath(a.receive)))):
         sys.exit("--receive: give a folder (not a link, and a name with no control character)")
     try:
-        console = Console(a.work, a.records or os.path.join(a.work, "records"), a.tet_cli, a.receive)
+        console = Console(a.work, a.records or os.path.join(a.work, "records"), a.tet_cli, a.receive, a.notebook)
     except StartRefused as e:
         sys.exit(str(e))
     try:

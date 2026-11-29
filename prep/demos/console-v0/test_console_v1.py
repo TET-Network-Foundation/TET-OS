@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""The console v1: the job-record list, the filing and the key sheet, on real records.
+
+Every record here is made by the real tools: a notebook (notebook.py init), the operator's record
+(jobrecord.py make, signed through tet-cli) and the site's countersign (countersign_cli.mjs, the
+countersign page's own code). The console is started as a user starts it (console.py --notebook ...).
+
+  - each state is the checker's: countersigned, signed by us only, refused with the checker's own
+    reasons, cannot be read; a record signed by another firm's key is refused for its operator; a record
+    not countersigned AND with a changed log is refused, not "waiting"; a check that cannot run is
+    "cannot be read";
+  - the list is oldest first, counts the records waiting for the site, and names its bound;
+  - filing moves only countersigned records, to filed/site-<16 hex of the site's key>/<YYYY-MM>/, keeps
+    every file's bytes (SHA-256 before and after, computed by the test), prints each move, checks each
+    record again at filing time, and never replaces a folder already filed;
+  - the key sheet holds the notebook's two pin lines, today's date and the sentence to compare, and none
+    of the words of the key file; the pages need this start's token; without --notebook the routes
+    say so; a notebook folder without its pin is refused at start; the receiver's page has none of this.
+
+    TET_CLI=path/to/tet-cli python3 prep/demos/console-v0/test_console_v1.py
+"""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_console_v0 as v0  # noqa: E402  (its Console class starts console.py as a user does)
+import fixtures  # noqa: E402
+
+JOBRECORD = fixtures.JOBRECORD
+LOG = b"t=0 start job J-7\nt=1 box 7 placed on shelf 3\nt=2 end job J-7\n"
+CHANGED_LOG = "log: job.log in the folder is not the one signed: its SHA-256 differs"
+OTHER_OPERATOR = "operator: the record names another operator than --pin-operator"
+NOT_COUNTERSIGNED = "contact: not countersigned: no countersigned.json in the folder"
+
+
+def sha_tree(d):
+    out = {}
+    for top, _, files in os.walk(d):
+        for n in files:
+            with open(os.path.join(top, n), "rb") as f:
+                out[os.path.relpath(os.path.join(top, n), d)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+def stamp(path, y, m, d):
+    t = time.mktime((y, m, d, 12, 0, 0, 0, 0, -1))
+    os.utime(path, (t, t))
+
+
+@unittest.skipUnless(os.path.isfile(v0.TET_CLI) and shutil.which("node"), "set TET_CLI and put node on PATH")
+class JobRecords(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.t = tempfile.mkdtemp(prefix="console-v1-test-")
+        cls.firm = fixtures.notebook_for_jobs(os.path.join(cls.t, "firm"))
+        cls.site = fixtures.notebook_for_jobs(os.path.join(cls.t, "site"))
+        cls.other = fixtures.notebook_for_jobs(os.path.join(cls.t, "other-firm"))
+        cls.key = os.path.join(cls.site, "device.key")  # the site contact's key file: 12 words
+        made = os.path.join(cls.t, "made")
+        os.makedirs(made)
+        cls.cs = fixtures.job_record(os.path.join(made, "cs"), cls.firm, LOG, "box 7 placed on shelf 3", cls.key)
+        cls.ours = fixtures.job_record(os.path.join(made, "ours"), cls.firm, LOG, "box 8 placed on shelf 4")
+        cls.alien = fixtures.job_record(os.path.join(made, "alien"), cls.other, LOG, "box 9 placed on shelf 5", cls.key)
+        with open(os.path.join(cls.site, "device.pin")) as f:
+            cls.site_ed = f.read().split()[0]
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.t, ignore_errors=True)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(dir=self.t)
+        self.work = os.path.join(self.tmp, "work")
+        self.records = os.path.join(self.work, "records")
+        os.makedirs(self.records)
+        self.c = None
+
+    def tearDown(self):
+        if self.c:
+            self.c.stop()
+
+    def start(self, *extra):
+        self.c = v0.Console(self.work, ("--notebook", self.firm) + extra)
+        return self.c
+
+    def put(self, src, name, date=None):
+        d = os.path.join(self.records, name)
+        shutil.copytree(src, d)
+        if date:
+            stamp(os.path.join(d, "record.bin"), *date)
+        return d
+
+    def change_log(self, d):
+        with open(os.path.join(d, "job.log"), "ab") as f:
+            f.write(b"t=3 a line added later\n")
+
+    def checker(self, d):
+        """The checker's own problem lines, run here by the test, as the console runs it."""
+        r = subprocess.run([sys.executable, JOBRECORD, "check", d, "--pin-operator", os.path.join(self.firm, "device.pin"),
+                            "--chain", os.path.join(self.firm, "chain.json")], capture_output=True, text=True,
+                           env=dict(os.environ, TET_CLI=v0.TET_CLI), timeout=300)
+        lines = r.stdout.splitlines()
+        if lines and lines[0].startswith("NOT CHECKED: "):
+            return r.returncode, [lines[0][len("NOT CHECKED: "):]]
+        i = next(i for i, ln in enumerate(lines) if ln.startswith("VERDICT: "))
+        probs = []
+        for ln in lines[i + 1:]:
+            if not ln.startswith("  ") or ln.startswith("  - "):
+                break
+            probs.append(ln[2:])
+        return r.returncode, probs
+
+    def rows(self):
+        st, j, _ = self.c.post("/api/jobs")
+        self.assertEqual(st, 200, j)
+        return j, {r["name"]: r for r in j["rows"]}
+
+    # ── the list ─────────────────────────────────────────────────────────────────────────
+
+    def test_each_state_is_the_checkers_own(self):
+        self.put(self.cs, "a-countersigned")
+        self.put(self.ours, "b-ours")
+        bad = self.put(self.cs, "c-refused")
+        self.change_log(bad)
+        unread = self.put(self.ours, "d-unreadable")
+        with open(os.path.join(unread, "record.bin"), "wb") as f:
+            f.write(b"not a record")
+        self.start()
+        _, by = self.rows()
+        self.assertEqual(by["a-countersigned"]["state"], "countersigned")
+        self.assertEqual(by["a-countersigned"]["site"][0], self.site_ed)
+        self.assertEqual(by["a-countersigned"]["summary"], "box 7 placed on shelf 3")
+        self.assertEqual(by["b-ours"]["state"], "ours-only")
+        self.assertEqual(by["c-refused"]["state"], "refused")
+        self.assertEqual(by["c-refused"]["reasons"], [CHANGED_LOG])
+        self.assertEqual(by["c-refused"]["reasons"], self.checker(bad)[1])
+        self.assertEqual(by["d-unreadable"]["state"], "unreadable")
+        rc, why = self.checker(unread)
+        self.assertEqual((rc, by["d-unreadable"]["reasons"]), (1, why))
+
+    def test_a_record_signed_by_another_firms_key_is_refused_for_its_operator(self):
+        self.put(self.alien, "alien")
+        self.start()
+        _, by = self.rows()
+        self.assertEqual(by["alien"]["state"], "refused")
+        self.assertEqual(by["alien"]["reasons"][0], OTHER_OPERATOR)
+
+    def test_not_countersigned_with_a_changed_log_is_refused_not_waiting(self):
+        self.change_log(self.put(self.ours, "ours-changed"))
+        self.start()
+        j, by = self.rows()
+        self.assertEqual(by["ours-changed"]["state"], "refused")
+        self.assertEqual(by["ours-changed"]["reasons"], [NOT_COUNTERSIGNED, CHANGED_LOG])
+        self.assertEqual(j["waiting"], 0)
+
+    def test_a_check_that_cannot_run_is_cannot_be_read(self):
+        self.put(self.cs, "cs")
+        broken = os.path.join(self.tmp, "tet-cli-that-fails")
+        with open(broken, "w") as f:
+            f.write("#!/bin/sh\nexit 3\n")
+        os.chmod(broken, 0o755)
+        self.start("--tet-cli", broken)
+        _, by = self.rows()
+        self.assertEqual(by["cs"]["state"], "unreadable")
+        self.assertTrue(by["cs"]["reasons"][0].startswith("the check could not run: "), by["cs"]["reasons"])
+
+    def test_the_list_is_oldest_first_and_counts_the_records_waiting(self):
+        self.put(self.ours, "w-newest", (2026, 9, 3))
+        self.put(self.cs, "c-middle", (2026, 6, 1))
+        self.put(self.ours, "w-oldest", (2026, 1, 20))
+        self.put(self.ours, "w-second", (2026, 2, 5))
+        self.start()
+        j, _ = self.rows()
+        self.assertEqual([r["name"] for r in j["rows"]], ["w-oldest", "w-second", "c-middle", "w-newest"])
+        self.assertEqual([r["date"] for r in j["rows"]][:1], ["2026-01-20"])
+        self.assertEqual(j["waiting"], 3)
+        self.assertEqual((j["total"], j["max"]), (4, 200))
+
+    def test_the_list_names_its_bound_and_keeps_the_oldest(self):
+        import console as C
+        self.put(self.ours, "newer", (2026, 5, 1))
+        self.put(self.ours, "older", (2026, 4, 1))
+        keep, C.MAX_JOBS = C.MAX_JOBS, 1
+        try:
+            con = C.Console(self.work, self.records, v0.TET_CLI, notebook=self.firm)
+            j = con.jobs()
+        finally:
+            C.MAX_JOBS = keep
+        self.assertEqual(([r["name"] for r in j["rows"]], j["total"], j["max"]), (["older"], 2, 1))
+
+    # ── filing ───────────────────────────────────────────────────────────────────────────
+
+    def test_filing_moves_only_countersigned_records_and_keeps_every_byte(self):
+        cs = self.put(self.cs, "cs1")
+        stamp(os.path.join(cs, "countersigned.json"), 2026, 3, 15)
+        stay = {"ours": self.put(self.ours, "ours")}
+        stay["refused"] = self.put(self.cs, "refused")
+        self.change_log(stay["refused"])
+        stay["alien"] = self.put(self.alien, "alien")
+        before = {n: sha_tree(d) for n, d in dict(stay, cs1=cs).items()}
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual(st, 200, j)
+        to = ["filed", "site-" + self.site_ed.split(":")[1][:16], "2026-03", "cs1"]
+        self.assertEqual([(m["from"], m["to"], m["same"]) for m in j["moved"]], [(["cs1"], to, True)])
+        self.assertFalse(os.path.exists(cs))
+        self.assertEqual(sha_tree(os.path.join(self.records, *to)), before["cs1"])
+        for n, d in stay.items():
+            self.assertEqual(sha_tree(d), before[n], n)
+        self.assertEqual(sorted(x["state"] for x in j["left"]), ["ours-only", "refused", "refused"])
+        st, j2, _ = self.c.post("/api/jobs/file")
+        self.assertEqual(j2["moved"], [])
+        _, by = self.rows()
+        self.assertEqual((by["cs1"]["state"], by["cs1"]["filed"], by["cs1"]["path"]), ("countersigned", True, to))
+        self.c.stop()
+        self.assertIn(f"filed cs1 -> {'/'.join(to)} (7 files, every SHA-256 the same)".encode(), self.c.out)
+
+    def test_filing_checks_each_record_again_and_leaves_one_changed_since_the_list(self):
+        cs = self.put(self.cs, "cs1")
+        self.start()
+        _, by = self.rows()
+        self.assertEqual(by["cs1"]["state"], "countersigned")
+        self.change_log(cs)
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j["moved"]), (200, []))
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "refused"}])
+        self.assertTrue(os.path.isdir(cs))
+
+    def test_filing_never_replaces_a_folder_already_filed(self):
+        cs = self.put(self.cs, "cs1")
+        stamp(os.path.join(cs, "countersigned.json"), 2026, 3, 15)
+        there = os.path.join(self.records, "filed", "site-" + self.site_ed.split(":")[1][:16], "2026-03", "cs1")
+        os.makedirs(there)  # an empty folder of the same name: a plain rename would replace it
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j["moved"]), (200, []))
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": "a folder of that name is already filed there"}])
+        self.assertTrue(os.path.isfile(os.path.join(cs, "record.bin")))
+        self.assertEqual(os.listdir(there), [])
+
+    # ── the key sheet and the pages ────────────────────────────────────────────────────────
+
+    def test_the_key_sheet_holds_the_pin_lines_the_date_and_the_sentence_and_no_words(self):
+        import console as C
+        self.start()
+        st, _, body = self.c.request("GET", f"/keysheet?t={self.c.token}")
+        self.assertEqual(st, 200)
+        text = body.decode()
+        with open(os.path.join(self.firm, "device.pin")) as f:
+            pin = f.read().split()
+        self.assertIn(f"<pre class=sheet-keys>{pin[0]}\n{pin[1]}</pre>", text)
+        self.assertIn(f"made on <b>{time.strftime('%Y-%m-%d')}</b>", text)
+        self.assertIn(C.SHEET_SAY, text)
+        self.assertNotIn("<script", text)
+        with open(os.path.join(self.firm, "device.key")) as f:
+            words = f.read().split()
+        self.assertEqual(len(words), 12)
+        low = text.lower()
+        for i in range(len(words) - 2):
+            self.assertFalse(" ".join(words[i:i + 3]).lower() in low, "three words of the key file in a row are on the sheet")
+        # the sentence names the label the countersign page shows above the operator's key ids
+        with open(os.path.join(os.path.dirname(JOBRECORD), "page.html")) as f:
+            self.assertIn("<dt>Who signed it first</dt>", f.read())
+
+    def test_the_job_pages_need_this_starts_token(self):
+        self.start()
+        for path in ("/office", "/keysheet"):
+            st, _, body = self.c.request("GET", path)
+            self.assertEqual((st, body), (200, v0_notice()), path)
+        st, _, body = self.c.request("GET", f"/office?t={self.c.token}")
+        self.assertEqual(st, 200)
+        self.assertIn(b"Job records", body)
+        for path in ("/api/jobs", "/api/jobs/file"):
+            st, j, _ = self.c.post(path, token=False)
+            self.assertEqual((st, j), (401, {"error": "token"}), path)
+
+    def test_without_a_notebook_the_job_routes_say_so(self):
+        self.put(self.cs, "cs1")
+        self.c = v0.Console(self.work)
+        for path in ("/api/jobs", "/api/jobs/file"):
+            st, j, _ = self.c.post(path)
+            self.assertEqual((st, (j or {}).get("error")), (409, "no-notebook"), path)
+        st, _, body = self.c.request("GET", f"/keysheet?t={self.c.token}")
+        self.assertEqual(st, 409)
+        self.assertTrue(os.path.isdir(os.path.join(self.records, "cs1")))
+
+    def test_a_notebook_folder_without_its_pin_is_refused_at_start(self):
+        empty = os.path.join(self.tmp, "not-a-notebook")
+        os.makedirs(empty)
+        shutil.copyfile(os.path.join(self.firm, "chain.json"), os.path.join(empty, "chain.json"))
+        p = subprocess.Popen([sys.executable, v0.CONSOLE, "--work", self.work, "--port", "0", "--notebook", empty],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, TET_CLI=v0.TET_CLI))
+        try:
+            _, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            self.fail("the console started on a notebook folder that holds no device.pin")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("needs device.pin and chain.json", err)
+
+    def test_the_receivers_page_has_no_job_routes(self):
+        folder = os.path.join(self.tmp, "given")
+        os.makedirs(folder)
+        self.c = v0.Console(self.work, ("--receive", folder, "--notebook", self.firm))
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j), (404, {"error": "receive-only"}))
+        st, _, _ = self.c.request("GET", f"/keysheet?t={self.c.token}")
+        self.assertEqual(st, 404)
+
+
+def v0_notice():
+    import console as C
+    return C.NOTICE
+
+
+if __name__ == "__main__":
+    unittest.main()

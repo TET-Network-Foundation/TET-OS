@@ -71,6 +71,40 @@ def handover(records, name):
     return out
 
 
+# job records (console v1): the chain is written as tet-core binds it, 0x + 64 lowercase hex, which
+# jobrecord.py make requires of a notebook
+JOB_CHAIN = {"TET_CHAIN_ID": "tet-console-test",
+             "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"tet console test chain").hexdigest()}
+JOBRECORD = os.path.join(ROOT, "prep", "demos", "two-party-v0", "countersign", "jobrecord.py")
+COUNTERSIGN_CLI = os.path.join(ROOT, "prep", "demos", "two-party-v0", "countersign", "countersign_cli.mjs")
+
+
+def notebook_for_jobs(d):
+    """A notebook as the kit makes one (init, one record), bound to JOB_CHAIN; its device.key is 12 words."""
+    cli = tet_cli()
+    run([NOTEBOOK, "--tet-cli", cli, "init", "--dir", d], JOB_CHAIN)
+    run([NOTEBOOK, "--tet-cli", cli, "record", "--dir", d, "--source", "stdin-json"], JOB_CHAIN, '{"value": "start", "unit": "note"}')
+    return d
+
+
+def job_record(out, notebook, log, summary, contact_key=None, log_name="job.log"):
+    """out/: jobrecord.py make over a log of these bytes; countersigned with contact_key (a file of 12 words)
+    through the countersign page's own code when it is given."""
+    tmp = tempfile.mkdtemp(prefix="console-fixture-")
+    try:
+        lp = os.path.join(tmp, log_name)
+        with open(lp, "wb") as f:
+            f.write(log)
+        run([JOBRECORD, "make", notebook, lp, "--summary", summary, "--out", out], dict(JOB_CHAIN, TET_CLI=tet_cli()))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if contact_key:
+        r = subprocess.run(["node", COUNTERSIGN_CLI, out, contact_key], capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise RuntimeError(f"countersign_cli.mjs: {(r.stderr.strip().splitlines() or ['no answer'])[-1]}")
+    return out
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__.strip().splitlines()[-1].strip())

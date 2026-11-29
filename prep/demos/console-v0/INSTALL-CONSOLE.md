@@ -1,0 +1,91 @@
+# The console for your office: job records
+
+This page is for the person in the office who keeps the job records. You do not need to be an engineer.
+Someone who set up the kit for you can do steps 1 and 2 once; after that you only do step 3.
+
+The console runs on your own computer. It listens only on this computer (127.0.0.1), needs no account
+and no internet, and loads nothing from any other place.
+
+## What you need (once)
+
+1. **This folder of programs** (a copy of the TET repository) on the computer, with `python3` on it. A Mac
+   has it.
+2. **tet-cli**, the program that checks signatures. Whoever set up your kit has it; note where it is.
+3. **Your notebook folder**: the folder your kit made (`notebook.py init`). The console reads only two
+   files in it, `device.pin` (your two key ids, which are public) and `chain.json`. It never opens
+   `device.key`, which is your private key.
+
+## Start it (every day, one command)
+
+Open Terminal, go to the top of this folder, and type (with your own paths):
+
+    TET_CLI=/path/to/tet-cli python3 prep/demos/console-v0/console.py --notebook /path/to/your-notebook
+
+It prints one line starting `open http://127.0.0.1:8770/?t=`. Open that whole address in a browser on
+the same computer, then click **Job records** at the top. To stop the console, press Ctrl-C in Terminal.
+
+Put the record folders the kit made (`jobrecord.py make ... --out <folder>`) into
+`~/TET-console/records/`. When the site sends back `countersigned.json`, put it into that job's folder.
+
+## The list
+
+Every job record folder is one row, oldest first. The state in each row comes from the record checker
+(`jobrecord.py check`), run on this computer when the page loads, against **your** two key ids. The
+console does not read a record itself.
+
+| State | What it means | What to do |
+|---|---|---|
+| **Countersigned by the site** | Your key and the site's key both signed this record, and the log in the folder is the one signed. | Nothing. You can file it. |
+| **Signed by us only: waiting for the site** | Your key signed it. There is no `countersigned.json` in the folder yet. | Send the folder to the site's contact again, or ask them for `countersigned.json` and put it in the folder. |
+| **Refused** | The checker found a problem. Its own words are in the **Why** column (for example: the log was changed after signing, or the record was signed by a key that is not yours). | Do not hand this folder to anyone as proof. Find the original folder the kit made. If you cannot tell why, ask whoever set up the kit, and show them the **Why** text. |
+| **Cannot be read** | The checker could not read the record (a file is missing or damaged), or it could not run at all (for example, tet-cli is missing). The reason is in **Why**. | If the reason names a file, the folder is damaged: find the original. If it says the check could not run, the problem is on this computer, not in the folder: check the tet-cli path in your start command. |
+
+Tick **Not yet countersigned** to see only the records waiting for the site. The number next to it is
+how many there are. Press **Look again** after you add or change folders.
+
+The **Date** column is the date this computer gives the record file. The record itself holds no date, so
+this date is not signed and not checked.
+
+The list shows at most 200 records at a time (the oldest ones) and says so when there are more.
+
+## Filing
+
+**File the countersigned records** moves each countersigned record that is not filed yet into
+
+    records/filed/site-<the first 16 characters of the site's key>/<year-month>/<the folder's name>
+
+- Each record is checked again at the moment it is filed. Only records the checker reads as
+  countersigned move. Records in any other state stay where they are.
+- A move does not open or change any file. The console takes the SHA-256 of every file before and after
+  and prints the result. You will see a line such as
+  `moved job-12 -> filed/site-2ed86b9a8eabdec1/2026-11/job-12 (7 files, every SHA-256 the same)`.
+  The same line appears in the Terminal window.
+- If a folder of the same name is already filed there, nothing is moved, and the page says so.
+- "Site" is the site contact's key, not the site's name: the record holds no place. Each contact's key
+  gets its own folder.
+- "Month" is the date this computer gives `countersigned.json` (usually the day you put it in the
+  folder). It is not signed.
+
+## The key sheet
+
+Click **Key sheet** at the top. You get one page to print (File, Print in your browser) and hand to each
+site. It shows your two key ids, exactly as the tools write them, the date the page was made, and this
+sentence for the site:
+
+> On the countersign page, under "Who signed it first", you see two key ids. Compare them with the two
+> lines on this sheet, every character. If any character differs, do not countersign; call us on a
+> number you already have.
+
+The sheet holds public key ids only: no private key, no words, nothing that can sign.
+
+## What the console does not show
+
+- That the work was done, or that the log is complete or true.
+- Who holds a key: a key id is a number. That it belongs to the site's contact is something you know
+  because you gave them the folder and they gave it back.
+- When anything was signed: the record holds no date.
+
+## Not done yet
+
+- The job records page is in English only.
+- The console runs from a copy of the repository with tet-cli; there is no installer.

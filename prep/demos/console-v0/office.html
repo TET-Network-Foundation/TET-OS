@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="console-token" content="__TOKEN__">
+<title>TET console: job records</title>
+<link rel="stylesheet" href="/app.css?t=__TOKEN__">
+</head>
+<body>
+<header class="top">
+  <span class="brand">TET · Job records</span>
+  <a class="tbtn navlink" href="/keysheet?t=__TOKEN__" target="_blank" rel="noopener" id="sheet">Key sheet</a>
+  <a class="tbtn navlink" href="/?t=__TOKEN__">Console</a>
+</header>
+<main class="wrap office">
+  <section class="card" aria-live="polite">
+    <h1>Job records</h1>
+    <p id="where" class="mono-wrap"></p>
+    <div class="jobbar">
+      <button class="secondary" id="look">Look again</button>
+      <label class="jobfilter"><input type="checkbox" id="waiting"> <span id="waitlabel">Not yet countersigned</span></label>
+      <button class="secondary" id="file">File the countersigned records</button>
+    </div>
+    <p id="msg" class="jobmsg"></p>
+    <pre id="filed" class="jobfiled" hidden></pre>
+    <div class="jobwrap"><table class="jobs" id="jobs"><thead><tr><th>State</th><th>Date</th><th>What was agreed</th><th>Folder</th><th>Why</th></tr></thead><tbody></tbody></table></div>
+    <p class="quiet">Every state is the answer of the record checker (jobrecord.py check), run on this computer now, against your notebook's
+      own two key ids. The console does not read a record itself. The date is the date this computer gives the record file; the record holds no date.</p>
+  </section>
+</main>
+<script src="/office.js?t=__TOKEN__"></script>
+</body>
+</html>
