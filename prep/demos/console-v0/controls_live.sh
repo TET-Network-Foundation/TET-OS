@@ -71,7 +71,7 @@ control "watcher: a second watcher may share the outbox" $K 's/            fcntl
 control "watcher: a name not taken is skipped with no line" $K 's/                self\.tell_once\(n, "a log name/                (lambda *a: None)(n, "a log name/' "$TW Watch.test_a_log_under_a_name_not_taken_or_a_link_gets_one_line_each"
 control "watcher: a link is skipped with no line" $K 's/            self\.tell_once\(name, "is a link/            (lambda *a: None)(name, "is a link/' "$TW Watch.test_a_log_under_a_name_not_taken_or_a_link_gets_one_line_each"
 control "watcher: the line for a skipped name is given every pass" $K 's/        if name not in self\.told:/        if True:/' "$TW Watch.test_a_log_under_a_name_not_taken_or_a_link_gets_one_line_each"
-control "watcher: a half folder that cannot be moved aside stops the start" $K 's/                except OSError as e:\n(                    out\(f"outbox: \{n\} is a half made)/                except ZeroDivisionError as e:\n$1/' "$TW Watch.test_a_half_made_folder_that_cannot_be_moved_aside_is_named_and_the_watcher_starts"
+control "watcher: a half folder that cannot be moved aside stops the start" $K 's/                except OSError as e:\n(                    out\(f"outbox: \{n!r\} is a half made)/                except ZeroDivisionError as e:\n$1/' "$TW Watch.test_a_half_made_folder_that_cannot_be_moved_aside_is_named_and_the_watcher_starts"
 control "watcher: hard links not refused" $K 's/if st\.st_nlink != 1:/if False:/; s/ or fst\.st_nlink != 1//' "$TW"
 if [ -n "${PLAYWRIGHT_DIR:-}" ]; then
   control "page: a folder is checked once, never again when it changes" $J 's/if \(r\.checked !== read\.fp\) await check/if (r.checked === null) await check/' "$TB"
