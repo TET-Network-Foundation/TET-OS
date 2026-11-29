@@ -413,6 +413,16 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/two-party-v0/countersign/test_jobrecord.py
 
+      # The console v1's job records (prep/demos/console-v0): every row's state is jobrecord.py check's,
+      # run against the notebook's own pin; filing moves only countersigned records and keeps every byte;
+      # the key sheet holds the two pin lines and no key words. Controls: prep/demos/console-v0/controls_v1.sh.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: console v1 — job records, each state the checker's, filing keeps every byte, the key sheet
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/console-v0/test_console_v1.py
+
       # The whole point of GET /chain: an agent cannot DERIVE the genesis hash, because tet-core
       # computes it from treasury configuration. This starts a real node, lets the SDK discover the
       # binding with TET_CHAIN_ID and TET_GENESIS_HASH UNSET — the signing step refuses to run if

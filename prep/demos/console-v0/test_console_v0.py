@@ -89,6 +89,9 @@ class Console:
         env.update(TET_CLI=TET_CLI, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
         self.p = subprocess.Popen([sys.executable, CONSOLE, "--work", work, "--port", "0", *extra], stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, env=env)
+        if os.environ.get("CONSOLE_TEST_PIDS"):  # a controls run accounts for every console it started
+            with open(os.environ["CONSOLE_TEST_PIDS"], "a") as f:
+                f.write(f"{self.p.pid}\n")
         self.out, end = b"", time.time() + 60
         self.port = self.token = None
         while self.port is None and time.time() < end and self.p.poll() is None:
