@@ -58,16 +58,29 @@ lines), cannot be read (NOT CHECKED, no verdict, exit 2, or too slow). **File th
 checks each record again and renames only countersigned ones to `filed/site-<16 hex of the contact's
 Ed25519 key>/<YYYY-MM of countersigned.json's file date>/<name>`, comparing every file's SHA-256 before and
 after; it never replaces a folder already there. **Key sheet** (`/keysheet`) is one printable page with
-`device.pin`'s two lines, the date it was made and the sentence a site reads to compare. The console never
-opens `device.key`. At most 200 records are checked per list, oldest first; the answer names the bound and
+`device.pin`'s two lines, the date it was made and the sentence a site reads to compare; with `?name=` it
+also prints the firm's name as typed, below the key ids and marked as not signed; with `?lang=ja` it is
+in Japanese. The console never opens `device.key`. A contact key may get the firm's own label
+(`POST /api/labels/set`, kept in `<work>/labels.json`, never signed): its records are then filed under
+the label instead of `site-<hex>`, and the row keeps the signed key and the label apart. Labels are
+unique (folded for case), may not be `filed` or start with `site-`, and hold no `/`, `\` or `:`. At most 200 records are checked per list, oldest first; the answer names the bound and
 the total.
 
 ## The receiver's page
 
     TET_CLI=path/to/tet-cli python3 prep/demos/console-v0/console.py --receive path/to/the-folder
 
-For the customer who was given a hand-over folder. The page has one control, **Check this folder**. It
-runs `encounter.py check` on that folder and shows VALID or INVALID with the tool's reason. Shows / Does
+For the customer who was given a hand-over folder or a job-record folder. The page has one control,
+**Check this folder**.
+
+A folder that holds `record.bin` is a job record. It is checked with `jobrecord.py check`, against
+`--pin-operator`, `--pin-contact` and `--chain` when they are given at start (files kept outside the
+folder). The answer is the checker's state (countersigned, signed by the operator only, refused with the
+checker's reasons, cannot be read), its full output, and whether the keys came from outside. Without
+those three files the checker uses the keys inside the folder, and the page says the folder then vouches
+for its own keys.
+
+Any other folder is a hand-over. The page runs `encounter.py check` on that folder and shows VALID or INVALID with the tool's reason. Shows / Does
 not show are one tap down. Under the result, always: the folder does not yet show who made it, because
 the keys it is checked against travel inside it.
 

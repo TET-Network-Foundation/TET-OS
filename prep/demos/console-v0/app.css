@@ -115,3 +115,7 @@ body.receive .wrap{grid-template-columns:minmax(0,620px);justify-content:center}
 @media print{.top,.foot{display:none}.sheet-page{margin:0}}
 .wrap.office{grid-template-columns:1fr}
 .mono-wrap{font-family:var(--mono);font-size:13px;word-break:break-all}
+.ownlabel{font-style:italic;margin-top:.2rem}
+.sheetname{margin-top:1rem;display:grid;gap:.3rem}
+.sheetname input{font:inherit;padding:.4rem;max-width:28rem}
+.sheet-holder{margin-top:1.2rem;padding-top:.6rem;border-top:1px solid currentColor}

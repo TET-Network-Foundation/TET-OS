@@ -9,24 +9,29 @@
 </head>
 <body>
 <header class="top">
-  <span class="brand">TET · Job records</span>
-  <a class="tbtn navlink" href="/keysheet?t=__TOKEN__" target="_blank" rel="noopener" id="sheet">Key sheet</a>
-  <a class="tbtn navlink" href="/?t=__TOKEN__">Console</a>
+  <span class="brand" data-t="brand">TET · Job records</span>
+  <a class="tbtn navlink" href="/keysheet?t=__TOKEN__" target="_blank" rel="noopener" id="sheet" data-t="sheet">Key sheet</a>
+  <a class="tbtn navlink" href="/?t=__TOKEN__" data-t="console">Console</a>
+  <button class="tbtn" id="lang" aria-label="Language">日本語</button>
 </header>
 <main class="wrap office">
   <section class="card" aria-live="polite">
-    <h1>Job records</h1>
+    <h1 data-t="h1">Job records</h1>
     <p id="where" class="mono-wrap"></p>
     <div class="jobbar">
-      <button class="secondary" id="look">Look again</button>
-      <label class="jobfilter"><input type="checkbox" id="waiting"> <span id="waitlabel">Not yet countersigned</span></label>
-      <button class="secondary" id="file">File the countersigned records</button>
+      <button class="secondary" id="look" data-t="look">Look again</button>
+      <label class="jobfilter"><input type="checkbox" id="waiting"> <span id="waitlabel" data-t="waiting">Not yet countersigned</span></label>
+      <button class="secondary" id="file" data-t="file">File the countersigned records</button>
     </div>
     <p id="msg" class="jobmsg"></p>
     <pre id="filed" class="jobfiled" hidden></pre>
-    <div class="jobwrap"><table class="jobs" id="jobs"><thead><tr><th>State</th><th>Date</th><th>What was agreed</th><th>Folder</th><th>Why</th></tr></thead><tbody></tbody></table></div>
-    <p class="quiet">Every state is the answer of the record checker (jobrecord.py check), run on this computer now, against your notebook's
-      own two key ids. The console does not read a record itself. The date is the date this computer gives the record file; the record holds no date.</p>
+    <div class="jobwrap"><table class="jobs" id="jobs"><thead><tr><th data-t="thState">State</th><th data-t="thDate">Date</th><th data-t="thWhat">What was agreed</th><th data-t="thFolder">Folder</th><th data-t="thWhy">Why</th></tr></thead><tbody></tbody></table></div>
+    <p class="quiet" data-t="quiet">Every state is the answer of the record checker (jobrecord.py check), run on this computer now, against your notebook's own two key ids. The console does not read a record itself. The date is the date this computer gives the record file; the record holds no date.</p>
+    <p class="quiet" data-t="filing">Filing is a convenience of this computer, not part of the record. A record is filed by the site contact's key (or by your own label for that key) and by the month its countersigned file arrived on this computer. The record holds no place and no date, and a copy or a restore changes a file's date. Records filed before a label was given or changed stay where they are.</p>
+    <div class="sheetname">
+      <label for="holder" data-t="holderL">Your firm's name on the key sheet (optional, as you write it; it is printed apart from the key ids and is not signed)</label>
+      <input id="holder" maxlength="80" autocomplete="organization">
+    </div>
   </section>
 </main>
 <script src="/office.js?t=__TOKEN__"></script>

@@ -18,7 +18,18 @@ repo="$(cd "$here/../../.." && pwd)"
 export TET_CLI="${TET_CLI:-$repo/target/release/tet-cli}"
 [ -x "$TET_CLI" ] || { echo "tet-cli not found: set TET_CLI"; exit 2; }
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/console-v1-controls.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
+# every console a test starts writes its pid here (test_console_v0.Console); the run stops, by pid, any that
+# is still running at the end, says how many there were, and counts that as a failure
+export CONSOLE_TEST_PIDS="$scratch/console.pids"
+left_running() {
+  [ -f "$CONSOLE_TEST_PIDS" ] || return 0
+  while read -r p; do
+    case "$(ps -o command= -p "$p" 2>/dev/null)" in *"$scratch"*console.py*) echo "$p";; esac
+  done < "$CONSOLE_TEST_PIDS"
+}
+cleanup() { for p in $(left_running); do kill "$p" 2>/dev/null; done; rm -rf "$scratch"; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 export PYTHONDONTWRITEBYTECODE=1
 
 bad=0
@@ -63,7 +74,7 @@ PY
     fi
   done
 done <<'CONTROLS'
-pin-operator|prep/demos/console-v0/console.py|            rc, out, err = self.run([JOBRECORD, "check", path, "--pin-operator", self.notebook[0], "--chain", self.notebook[1]],|            rc, out, err = self.run([JOBRECORD, "check", path, "--chain", self.notebook[1]],|JobRecords.test_a_record_signed_by_another_firms_key_is_refused_for_its_operator JobRecords.test_filing_moves_only_countersigned_records_and_keeps_every_byte
+pin-operator|prep/demos/console-v0/console.py|            pins = self.receive_pins if self.receive is not None else ["--pin-operator", self.notebook[0], "--chain", self.notebook[1]]|            pins = self.receive_pins if self.receive is not None else ["--chain", self.notebook[1]]|JobRecords.test_a_record_signed_by_another_firms_key_is_refused_for_its_operator JobRecords.test_filing_moves_only_countersigned_records_and_keeps_every_byte
 ours-exact|prep/demos/console-v0/console.py|    if rc == 1 and problems == [NOT_COUNTERSIGNED] and operator_ok:|    if rc == 1 and NOT_COUNTERSIGNED in problems and operator_ok:|JobRecords.test_not_countersigned_with_a_changed_log_is_refused_not_waiting
 countersigned-exact|prep/demos/console-v0/console.py|    if rc == 0 and not problems and lines[verdict] == "VERDICT: both keys signed this record (the operator's and the contact's)" and contact:|    if contact:|JobRecords.test_each_state_is_the_checkers_own JobRecords.test_filing_moves_only_countersigned_records_and_keeps_every_byte
 not-checked|prep/demos/console-v0/console.py|        return {"state": "unreadable", "reasons": [lines[0][len("NOT CHECKED: "):]], "summary": None}|        return {"state": "refused", "reasons": [lines[0][len("NOT CHECKED: "):]], "summary": None}|JobRecords.test_each_state_is_the_checkers_own
@@ -77,7 +88,7 @@ bytes|prep/demos/console-v0/console.py|                        os.rename(path, d
 bytes-claim|prep/demos/console-v0/console.py|                        os.rename(path, dest) §§                     after = tree_sha256(dest)|                        os.rename(path, dest); open(os.path.join(dest, "job.log"), "ab").write(b"x") §§                     after = before|JobRecords.test_filing_moves_only_countersigned_records_and_keeps_every_byte
 month|prep/demos/console-v0/console.py|                    month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, cs[0])).st_mtime))|                    month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, "record.bin")).st_mtime))|JobRecords.test_filing_moves_only_countersigned_records_and_keeps_every_byte
 sheet-date|prep/demos/console-v0/console.py|        made = time.strftime("%Y-%m-%d")|        made = "2000-01-01"|JobRecords.test_the_key_sheet_holds_the_pin_lines_the_date_and_the_sentence_and_no_words
-sheet-words|prep/demos/console-v0/console.py|                f"<p class=sheet-say>{e(SHEET_SAY)}</p>"|                f"<p class=sheet-say>{e(SHEET_SAY)}</p>{open(os.path.join(os.path.dirname(self.notebook[0]), 'device.key')).read()}"|JobRecords.test_the_key_sheet_holds_the_pin_lines_the_date_and_the_sentence_and_no_words
+sheet-words|prep/demos/console-v0/console.py|                f"<p class=sheet-say>{e(SHEET_SAY_JA if ja else SHEET_SAY)}</p>"|                f"<p class=sheet-say>{e(SHEET_SAY_JA if ja else SHEET_SAY)}</p>{open(os.path.join(os.path.dirname(self.notebook[0]), 'device.key')).read()}"|JobRecords.test_the_key_sheet_holds_the_pin_lines_the_date_and_the_sentence_and_no_words
 sheet-pin|prep/demos/console-v0/console.py|                f"<pre class=sheet-keys>{e(pin[0])}\n{e(pin[1])}</pre>"|                f"<pre class=sheet-keys>{e(pin[0])}</pre>"|JobRecords.test_the_key_sheet_holds_the_pin_lines_the_date_and_the_sentence_and_no_words
 page-token|prep/demos/console-v0/console.py|                if not self.token_ok(given):  # the job pages answer as the bare page does without the token|                if False:|JobRecords.test_the_job_pages_need_this_starts_token
 no-notebook|prep/demos/console-v0/console.py|        if self.notebook is None:|        if False:|JobRecords.test_without_a_notebook_the_job_routes_say_so
@@ -88,6 +99,24 @@ record-in-path|prep/demos/console-v0/console.py|            if os.path.lexists(o
 special-file|prep/demos/console-v0/console.py|                raise ValueError(f"holds {rel}, which is not a plain file; not filed")|                pass|JobRecords.test_a_record_holding_a_special_file_stays_and_filing_goes_on
 filing-bound|prep/demos/console-v0/console.py|            for names, path in todo[:MAX_JOBS]:|            for names, path in todo:|JobRecords.test_filing_names_its_bound
 walk-errors|prep/demos/console-v0/console.py|    for top, dirs, files in os.walk(d, onerror=unreadable):|    for top, dirs, files in os.walk(d):|JobRecords.test_a_record_holding_a_folder_that_cannot_be_read_stays
+receive-job|prep/demos/console-v0/console.py|        if not os.path.lexists(os.path.join(d, "record.bin")):|        if True:|JobRecords.test_the_receivers_page_reads_a_job_record_against_the_pins_given JobRecords.test_without_pins_the_receivers_page_says_the_folder_vouches_for_its_own_keys
+receive-pins|prep/demos/console-v0/console.py|            pins = self.receive_pins if self.receive is not None else ["--pin-operator", self.notebook[0], "--chain", self.notebook[1]]|            pins = [] if self.receive is not None else ["--pin-operator", self.notebook[0], "--chain", self.notebook[1]]|JobRecords.test_the_receivers_page_reads_a_job_record_against_the_pins_given
+receive-outside|prep/demos/console-v0/console.py|            row["outside"] = "FROM: the pins and the chain came from outside this folder" in row["lines"]|            row["outside"] = True|JobRecords.test_without_pins_the_receivers_page_says_the_folder_vouches_for_its_own_keys
+label-dest|prep/demos/console-v0/console.py|                    dest_names = [FILED, label if label else "site-" + row["site_hex"][:16], month, names[-1]]|                    dest_names = [FILED, "site-" + row["site_hex"][:16], month, names[-1]]|JobRecords.test_a_label_names_the_filing_folder_and_is_never_shown_as_the_signed_key
+label-own-names|prep/demos/console-v0/console.py|    if fold_name(label) == FILED or fold_name(label).startswith("site-"):|    if False:|JobRecords.test_a_label_like_the_consoles_own_names_or_another_sites_is_refused
+label-chars|prep/demos/console-v0/console.py|    if not LABEL.fullmatch(label) or label.strip() != label or label.startswith("."):|    if not label:|JobRecords.test_a_label_like_the_consoles_own_names_or_another_sites_is_refused
+label-taken|prep/demos/console-v0/console.py|                if any(fold_name(v) == fold_name(label) for k, v in labels.items() if k != key):|                if False:|JobRecords.test_a_label_like_the_consoles_own_names_or_another_sites_is_refused
+labels-file|prep/demos/console-v0/console.py|                raise Refused(409, "labels", f"{LABELS_NAME} in the console folder cannot be read; nothing was filed")|                labels = {}|JobRecords.test_an_unreadable_labels_file_stops_filing_and_is_never_written_over
+labels-keep|prep/demos/console-v0/console.py|                raise Refused(409, "labels", f"{LABELS_NAME} in the console folder cannot be read; nothing was changed")|                labels = {}|JobRecords.test_an_unreadable_labels_file_stops_filing_and_is_never_written_over
+holder-escape|prep/demos/console-v0/console.py|        e = lambda x: x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")|        e = lambda x: x|JobRecords.test_the_key_sheet_prints_the_name_as_written_apart_from_the_key_ids
+holder-check|prep/demos/console-v0/console.py|        if holder is not None and (not HOLDER_NAME.fullmatch(holder) or holder.strip() != holder):|        if False:|JobRecords.test_the_key_sheet_prints_the_name_as_written_apart_from_the_key_ids
+sheet-ja|prep/demos/console-v0/console.py|        ja = lang == "ja"|        ja = False|JobRecords.test_the_key_sheet_prints_the_name_as_written_apart_from_the_key_ids
+ja-filing|prep/demos/console-v0/office.js| filing:"整理は、このパソコンでの便宜で、記録の一部ではありません。記録は、現場の担当者の鍵(またはその鍵にあなたがつけた呼び名)と、確認の署名のファイルがこのパソコンに届いた月で分けられます。記録には場所も日付もありません。写しや復元をすると、ファイルの日付は変わります。呼び名をつける前や変える前に整理した記録は、そのままの場所に残ります。",| filing2x:"",|JobRecords.test_every_sentence_of_the_job_pages_is_there_in_japanese_and_english
+ja-receive|prep/demos/console-v0/app.js| rjin:"コンソールを始めるときにピンのファイルが渡されなかったので、鍵はこのフォルダの中から取りました。つまり、このフォルダが自分の鍵を自分で保証しています。手元の鍵と照らすには、--pin-operator、--pin-contact、--chain をつけてコンソールを始めてください。",||JobRecords.test_every_sentence_of_the_job_pages_is_there_in_japanese_and_english
 CONTROLS
 echo "controls: $n"
+sleep 1
+stray="$(left_running | wc -l | tr -d ' ')"
+echo "consoles still running after the tests: $stray"
+[ "$stray" = 0 ] || bad=1
 exit $bad

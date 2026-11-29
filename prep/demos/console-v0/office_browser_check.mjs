@@ -77,6 +77,30 @@ try {
       ok(/^moved job-cs -> filed\/site-[0-9a-f]{16}\/\d{4}-\d{2}\/job-cs \(7 files, every SHA-256 the same\)$/.test(filed), `the filing says what it moved: ${filed}`);
       await page.waitForFunction(() => [...document.querySelectorAll("#jobs tbody tr td.mono")].some((td) => td.textContent.startsWith("filed/")));
       await page.screenshot({ path: join(out, `office-${name}-filed.png`), fullPage: true });
+      // the firm's own label: asked in the browser's own prompt, shown apart from the signed key
+      page.once("dialog", (d) => d.accept("Harbour Bay 3"));
+      await page.click('#jobs tbody tr[data-state="countersigned"] td.why button');
+      await page.waitForSelector('#jobs tbody tr[data-state="countersigned"] .ownlabel[data-label="Harbour Bay 3"]');
+      const signed = await page.textContent('#jobs tbody tr[data-state="countersigned"] [data-signed]');
+      const own = await page.textContent('#jobs tbody tr[data-state="countersigned"] .ownlabel');
+      ok(/^Site key \(signed\): tet-ed25519:[0-9a-f]{64}$/.test(signed) && own === "Your own label (not signed): Harbour Bay 3",
+        `the label is shown apart from the signed key: ${signed} / ${own}`);
+      // Japanese
+      await page.click("#lang");
+      ok((await page.textContent("h1")) === "仕事の記録" && (await page.getAttribute("html", "lang")) === "ja", "the page turns Japanese");
+      const st = await page.textContent('#jobs tbody tr[data-state="refused"] td.st');
+      ok(st === "確認が通りません", `a state in Japanese: ${st}`);
+      const reason = await page.textContent('#jobs tbody tr[data-state="refused"] td.why');
+      ok(reason.includes("log: job.log in the folder is not the one signed"), "the checker's own reason stays as the checker wrote it");
+      await page.fill("#holder", "加藤工業");
+      const href = await page.getAttribute("#sheet", "href");
+      await page.screenshot({ path: join(out, `office-${name}-ja.png`), fullPage: true });
+      const ja = await browser.newPage({ viewport: vp });
+      await ja.goto(url.base + href);
+      ok((await ja.textContent("p.sheet-holder")).startsWith("この鍵を持つ者が書いた名前: 加藤工業"), "the Japanese key sheet prints the name as written");
+      await ja.screenshot({ path: join(out, "keysheet-ja.png"), fullPage: true });
+      await ja.close();
+      await page.click("#lang");
       const sheet = await browser.newPage({ viewport: vp });
       await sheet.goto(`${url.base}/keysheet?t=${url.token}`);
       const pin = readFileSync(join(t, "firm", "device.pin"), "utf8").trim();

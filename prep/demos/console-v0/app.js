@@ -43,6 +43,11 @@ en:{foot:"Prototype. Test keys only.",
  rwho:"This folder does not yet show who made it: the keys it is checked against travel inside it.",
  scope:"VALID covers only the signed records in this folder; any other file in it is not checked. It does not show that the job was done.",
  rlists:"What this check shows, and what it does not",
+ rj:{"countersigned":"Both keys signed this record: the operator's and the site contact's.","ours-only":"Signed by the operator only. The site's contact has not countersigned it yet.","refused":"This record does not check.","unreadable":"This record could not be read."},
+ rjout:"The keys were checked against the pin and chain files you gave when the console started, kept outside this folder. Compare the key ids with ones you got another way.",
+ rjin:"No pin files were given when the console started, so the keys were taken from inside this folder: the folder vouches for its own keys. To check against keys you hold, start the console with --pin-operator, --pin-contact and --chain.",
+ rjscope:"This shows that the two keys signed exactly this record, and that the log in the folder is the one signed. It does not show that the work was done, who holds either key, or when anything was signed: the record holds no date.",
+ rjtool:"The checker's own answer (jobrecord.py check)",
  rf:{"not-handover":["This is not a hand-over folder.","Check again"],"too-many-records":["These logs hold more records than the console checks at once.","Check again"],"tool":["The check could not run.","Check again"],"unreadable":["This folder cannot be read.","Check again"],"missing":["The folder is no longer there.","Check again"],"path":["This folder cannot be checked here.","Check again"],"too-big":["This folder is too large to check here (more than 20000 files or 64 MiB).","Check again"],"timeout":["The check took longer than five minutes and was stopped. A folder with fewer records checks faster.","Check again"],"not-record":["The records in this folder are not in a plain folder.","Check again"]},
  pick:"Records folder", up:"Up", kinds:{record:"record",handover:"hand-over",folder:"folder"},
  lists:"What this check shows, and what it does not", shows:"Shows", noshow:"Does not show", reason:"Reason (the tool's words)",
@@ -88,6 +93,11 @@ ja:{foot:"試作です。テスト用の鍵だけを使います。",
  rwho:"このフォルダは、誰が作ったかをまだ示せません。確認に使う鍵がフォルダの中にあるからです。",
  scope:"VALID が示すのは、このフォルダの中の署名された記録だけです。ほかのファイルは確かめていません。仕事が本当に行われたことまでは示しません。",
  rlists:"この確認で分かること、分からないこと",
+ rj:{"countersigned":"この記録には2つの鍵が署名しています。作業した側の鍵と、現場の担当者の鍵です。","ours-only":"作業した側だけが署名しています。現場の担当者はまだ確認の署名をしていません。","refused":"この記録は確認が通りません。","unreadable":"この記録は読めませんでした。"},
+ rjout:"鍵は、コンソールを始めるときに渡したピンとチェーンのファイル(このフォルダの外に置いたもの)と照らしました。鍵の番号は、別の方法で受け取った番号とも見比べてください。",
+ rjin:"コンソールを始めるときにピンのファイルが渡されなかったので、鍵はこのフォルダの中から取りました。つまり、このフォルダが自分の鍵を自分で保証しています。手元の鍵と照らすには、--pin-operator、--pin-contact、--chain をつけてコンソールを始めてください。",
+ rjscope:"分かるのは、2つの鍵がこの記録そのものに署名したことと、フォルダの中のログが署名されたログであることです。仕事が本当に行われたこと、それぞれの鍵を誰が持っているか、いつ署名したかは分かりません。記録には日付がありません。",
+ rjtool:"確認ツールそのものの答え(jobrecord.py check、英語のまま)",
  rf:{"not-handover":["これは引き渡しフォルダではありません。","もう一度確かめる"],"too-many-records":["このログの記録は、コンソールが一度に確かめる数より多いです。","もう一度確かめる"],"tool":["確認を実行できませんでした。","もう一度確かめる"],"unreadable":["このフォルダは読めません。","もう一度確かめる"],"missing":["フォルダがもうありません。","もう一度確かめる"],"path":["このフォルダはここでは確かめられません。","もう一度確かめる"],"too-big":["このフォルダは大きすぎて、ここでは確かめられません(20000 個または 64 MiB を超えています)。","もう一度確かめる"],"timeout":["確認が5分を超えたので止めました。記録の少ないフォルダなら早く終わります。","もう一度確かめる"],"not-record":["このフォルダの記録は、普通のフォルダに入っていません。","もう一度確かめる"]},
  pick:"記録のフォルダ", up:"上へ", kinds:{record:"記録",handover:"引き渡し",folder:"フォルダ"},
  lists:"この確認で分かること、分からないこと(英語のまま)", shows:"分かること", noshow:"分からないこと", reason:"理由(ツールの言葉)",
@@ -176,6 +186,15 @@ function renderReceive(){
   if (S.busy) h += `<div class="waitbox" role="status">${esc(t("busy"))}</div>`;
   else if (S.fail) h += failBox(t("rf"));
   else if (!S.result) h += `<button class="primary" data-a="rcheck">${esc(t("rb"))}</button>`;
+  else if (S.result.kind === "job") {
+    const r = S.result, ok = r.state === "countersigned";
+    h += `<div class="${ok ? "okbox" : "fail"}" role="${ok ? "status" : "alert"}" data-state="${esc(r.state)}"><p>${esc((t("rj")[r.state]) || t("rj").unreadable)}</p>`
+      + (r.reasons.length ? `<p>${esc(t("reason"))}: <span class="tool">${esc(r.reasons.join("\n"))}</span></p>` : "") + `</div>`;
+    h += `<p class="warn" data-from="${r.outside ? "outside" : "folder"}">${esc(t(r.outside ? "rjout" : "rjin"))}</p>`;
+    h += `<p class="warn" data-scope>${esc(t("rjscope"))}</p>`;
+    h += `<details class="lists"><summary>${esc(t("rjtool"))}</summary><p class="tool">${esc((r.lines || []).join("\n"))}</p></details>`;
+    $("#card").innerHTML = h; return;
+  }
   else {
     const r = S.result;
     h += r.verdict === "VALID"

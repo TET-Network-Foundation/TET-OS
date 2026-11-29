@@ -18,7 +18,18 @@ repo="$(cd "$here/../../.." && pwd)"
 export TET_CLI="${TET_CLI:-$repo/target/release/tet-cli}"
 [ -x "$TET_CLI" ] || { echo "tet-cli not found: set TET_CLI"; exit 2; }
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/console-v0-controls.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
+# every console a test starts writes its pid here (test_console_v0.Console); the run stops, by pid, any that
+# is still running at the end, says how many there were, and counts that as a failure
+export CONSOLE_TEST_PIDS="$scratch/console.pids"
+left_running() {
+  [ -f "$CONSOLE_TEST_PIDS" ] || return 0
+  while read -r p; do
+    case "$(ps -o command= -p "$p" 2>/dev/null)" in *"$scratch"*console.py*) echo "$p";; esac
+  done < "$CONSOLE_TEST_PIDS"
+}
+cleanup() { for p in $(left_running); do kill "$p" 2>/dev/null; done; rm -rf "$scratch"; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 export PYTHONDONTWRITEBYTECODE=1
 
 bad=0
@@ -86,7 +97,7 @@ day2-first-run|prep/demos/console-v0/console.py|        start = "existing" if ha
 day2-problem|prep/demos/console-v0/console.py|            return "link" §§         return "mode" if st.st_mode & 0o7177 else None|            return None §§         return None|DayTwo.test_a_moved_linked_or_wider_key_file_is_reported_and_left_as_it_is
 receive-earlier-result|prep/demos/console-v0/console.py|        res = parse_encounter(rc, out)|        res = self.__dict__.setdefault("_last", parse_encounter(rc, out))|Receive.test_the_receivers_page_reads_invalid_with_the_tools_own_reason
 receive-reason|prep/demos/console-v0/console.py|        ln.strip() for ln in rest if ln.startswith("  ") and not ENC_HEADER.fullmatch(ln.strip()) and ": agree: " not in ln]|        ln.strip() for ln in rest if ln.startswith("  ") and not ln.strip().endswith(" checked") and ": agree: " not in ln]|Receive.test_the_receivers_page_reads_invalid_with_the_tools_own_reason
-receive-writes|prep/demos/console-v0/console.py|                      "/api/receive/check": lambda: console.check_handover(console.receive)}.get(self.path)|                      "/api/receive/check": lambda: console.check_handover(console.receive), "/api/practice/record": lambda: open(os.path.join(console.records, "note.txt"), "w").close() or {}}.get(self.path)|Receive.test_the_receivers_page_answers_only_its_check_and_writes_nothing
+receive-writes|prep/demos/console-v0/console.py|                      "/api/receive/check": lambda: console.check_received()}.get(self.path)|                      "/api/receive/check": lambda: console.check_received(), "/api/practice/record": lambda: open(os.path.join(console.records, "note.txt"), "w").close() or {}}.get(self.path)|Receive.test_the_receivers_page_answers_only_its_check_and_writes_nothing
 records-in-temp|prep/demos/console-v0/console.py|        if os.path.commonpath([rt, tt]) in (rt, tt):|        if False:|StartRefusals.test_a_records_folder_in_or_around_the_temp_folder_is_refused_and_kept
 port-taken|prep/demos/console-v0/console.py|    except OSError as e:|    except ZeroDivisionError as e:|StartRefusals.test_a_port_that_is_taken_is_named_in_one_line
 key-unchecked|prep/demos/console-v0/console.py|        checked = k is not None and has_file and (k, self.key_identity()) == self.checked|        checked = k is not None and has_file|KeyFiles.test_a_swapped_key_file_is_not_shown_as_your_key
@@ -113,4 +124,8 @@ records-shape|prep/demos/console-v0/console.py|            if not stat.S_ISDIR(s
 page-timeout|prep/demos/console-v0/app.js| s4f:{"no-pin":["This folder has no pin file next to it.","Choose another record"],"too-many-records":["This folder holds more records than the console checks at once.","Choose another record"],"path":["This folder's name cannot be checked here.","Choose another record"],"tool":["The check could not run.","Try again"],"unreadable":["This folder cannot be read.","Choose another folder"],"timeout":["The check took longer than five minutes and was stopped. A folder with fewer records checks faster.","Choose another record"],"not-record":["The records in this folder are not in a plain folder.","Choose another record"]},| s4f:{"no-pin":["This folder has no pin file next to it.","Choose another record"],"too-many-records":["This folder holds more records than the console checks at once.","Choose another record"],"path":["This folder's name cannot be checked here.","Choose another record"],"tool":["The check could not run.","Try again"],"unreadable":["This folder cannot be read.","Choose another folder"],"not-record":["The records in this folder are not in a plain folder.","Choose another record"]},|PageMessages.test_every_check_refusal_has_its_own_message_in_english_and_japanese
 EOF
 echo "controls: $n"
+sleep 1
+stray="$(left_running | wc -l | tr -d ' ')"
+echo "consoles still running after the tests: $stray"
+[ "$stray" = 0 ] || bad=1
 exit $bad
