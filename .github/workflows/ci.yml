@@ -182,6 +182,14 @@ jobs:
         with:
           key: rust-${{ hashFiles('**/Cargo.lock') }}
 
+      # risc0-circuit-recursion's build script downloads its zkr archive from a bucket the vendor has
+      # retired (HTTP 403). The script fetches the same file from the current host, checks the pinned
+      # sha256, and the build script copies it from RECURSION_SRC_PATH instead (it re-checks the hash).
+      # tools/risc0-zkr/test_zkr_pin.py keeps the pin and this step in every workspace job.
+      - if: needs.gate.outputs.code == 'true'
+        name: risc0 recursion zkr (pinned by hash)
+        run: p=$(bash scripts/ci/fetch_risc0_zkr.sh) && echo "RECURSION_SRC_PATH=$p" >> "$GITHUB_ENV"
+
       # Release-build only the binary that actually ships. The full
       # `--workspace --release` compiled every crate a second time in a second
       # profile for no coverage the debug test build does not already give, and
@@ -335,6 +343,13 @@ jobs:
       - if: needs.gate.outputs.code == 'true'
         name: TLS — no OpenSSL or native-tls in the tree
         run: python3 tools/deps/test_no_openssl.py
+
+      # The zkr pin equals the hash the locked risc0-circuit-recursion expects, every workflow job
+      # that runs cargo on the workspace fetches it first, and the fetch refuses a wrong archive.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: risc0 zkr pin matches the locked crate
+        run: python3 tools/risc0-zkr/test_zkr_pin.py
 
       # Node lives in this job rather than a new one: the end-to-end check below needs BOTH the Rust
       # binaries and the SDK, and installing Node here is far cheaper than installing Rust in the ui

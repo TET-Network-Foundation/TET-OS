@@ -60,6 +60,10 @@ jobs:
         with:
           key: nightly-${{ hashFiles('**/Cargo.lock') }}
 
+      # Same as ci.yml: the crate's own download host is retired; fetch the pinned zkr archive.
+      - name: risc0 recursion zkr (pinned by hash)
+        run: p=$(bash scripts/ci/fetch_risc0_zkr.sh) && echo "RECURSION_SRC_PATH=$p" >> "$GITHUB_ENV"
+
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
