@@ -1,4 +1,4 @@
-**DRAFT, not for hand-over. Gates: two-party record v0.4e (cec432b2) passed its gate; this folder uses v0.4f (83eee43c), which contains it and has not been gated. The operator kit v0m (5b9437d6) has not been gated. The console v1d (2cfc636b) did not pass its gate: its receiver's page draws the line "This shows that the two keys signed exactly this record ..." under every state, also under a refused or unchecked record (`app.js:195`). That fault is open here; it is being fixed in the console, not in this folder.**
+**DRAFT, not for hand-over. Gates: two-party record v0.4e (cec432b2) passed its gate; this folder uses v0.4f (83eee43c), which contains it and has not been gated, with two changes to `jobrecord.py check` made in this folder (below). The operator kit v0n (af733c08) has not been gated. The console v1d (2cfc636b) did not pass its gate: its receiver's page draws the line "This shows that the two keys signed exactly this record ..." under every state, also under a refused or unchecked record (`app.js:195`). Given the folder above the record folder, it says "This is not a hand-over folder." and does not name the folder it wanted. Both faults are open here; they are being fixed in the console (v1f), not in this folder.**
 
 # Product folder v0: the record beside the job
 
@@ -6,12 +6,14 @@ One folder a firm could be given. An operator signs the log of a finished job; t
 countersigns the record in a browser, offline; either side checks it later. Test keys, a made-up job, no
 chain. A firm starts with `START-HERE.md`.
 
-It joins three parts of this repository and changes none of them:
+It joins three parts of this repository. It changes one of them, `jobrecord.py check` of the two-party record, in two
+places: a wrong `--pin-operator` and a folder that is not the record folder each end in one plain line
+that says what to do (see the table below). The kit and the console are as at the commits named:
 
 | Part | Where | What it does here |
 |---|---|---|
-| Operator kit v0m, 5b9437d6 | `prep/demos/operator-kit-v0/` | signs the kit's sample job log in one-second chunks, the operator alone |
-| Two-party record v0.4f, 83eee43c, countersign page | `prep/demos/two-party-v0/countersign/` | the operator's record of the log, the contact's page, the check |
+| Operator kit v0n, af733c08 | `prep/demos/operator-kit-v0/` | signs the kit's sample job log in one-second chunks, the operator alone |
+| Two-party record v0.4f, 83eee43c, countersign page, `jobrecord.py check` changed here | `prep/demos/two-party-v0/countersign/` | the operator's record of the log, the contact's page, the check |
 | Console v1d, 2cfc636b | `prep/demos/console-v0/` | its receiver's page checks the countersigned record against the pins kept outside it |
 
 ## Files
@@ -29,21 +31,24 @@ It joins three parts of this repository and changes none of them:
     TET_CLI=$PWD/target/release/tet-cli [PLAYWRIGHT_DIR=.../node_modules/playwright] \
       python3 prep/demos/product-folder-v0/run_e2e.py <a new folder>
 
-Today it prints 14 lines `ok`, then `every step did what it says`, and exits 0.
+Today it prints 18 lines `ok`, then `every step did what it says`, and exits 0.
 
-The four wrong cases, each refused for its own reason and no other:
+The seven wrong cases, each refused for its own reason and no other:
 
 | Wrong | Refused by | Reason printed |
 |---|---|---|
 | a line of `job.log` changed after signing | `jobrecord.py check` | `log: job.log in the folder is not the one signed: its SHA-256 differs` |
 | countersigned by another key | `jobrecord.py check --pin-contact` | `contact: signed by <that key>, not --pin-contact` |
 | the record sent to be countersigned twice | the page (or `countersign_cli.mjs`) | `this record is already countersigned by <key>; it is not signed twice` |
+| `INSTALL.md`'s folder check run in the folder of this page | the check line of INSTALL item 1 | `wrong folder: be in the repository, the folder that holds prep and tools (this window is in <folder>)` |
+| the check given the folder above the record folder | `jobrecord.py check` | `NOT CHECKED: expected the record folder, the one that holds record.bin (as made by jobrecord.py make); got <folder>, which holds no record.bin; the record folder inside it is <folder>/J-0412` |
+| the contact's own pin given as `--pin-operator` | `jobrecord.py check` | `operator: the record names <id> as its operator; this key is not the one you were given by the operator (<id> in --pin-operator): stop, ask them`, beside the two operator lines it printed before; no line about the countersign |
 | the operator's pin given from inside the record folder | `jobrecord.py check`, and the console before it starts | `NOT CHECKED: --pin-operator: is inside the folder being checked; give a copy kept outside it`; the console: `<path>: a pin or chain file given with --receive must be kept outside the folder it checks` |
 
-Negative controls: `PF_CONTROL=log`, `key` or `twice` leaves the wrong thing out of that one case, and
-`PF_CONTROL=pins` starts the console without the pins kept outside the folder; that one step must then
-print `FAIL`, and the other 13 `ok`. `PF_CONTROL=inside` gives the operator's pin from outside the folder in the
-last case; its two steps must then print `FAIL`, and the other 12 `ok`. Each does.
+Negative controls: `PF_CONTROL=log`, `key`, `twice`, `folder`, `recordfolder` or `ownpin` leaves the wrong
+thing out of that one case, and `PF_CONTROL=pins` starts the console without the pins kept outside the
+folder; that one step must then print `FAIL`, and the other 17 `ok`. `PF_CONTROL=inside` gives the operator's
+pin from outside the folder in that case; its two steps must then print `FAIL`, and the other 16 `ok`. Each does.
 
 **Where the pins come from.** The check's `FROM:` line says `the pins and the chain came from outside this
 folder` only when all three files were given and none of them is inside the folder (by its real path, a
@@ -56,7 +61,8 @@ the message in the table above; the console will not start with one.
    operator signs the kit's package alone and keeps it; only the countersigned record goes to the site.
 2. **Two `export` lines.** The kit's `INSTALL.md` uses chain `kit-demo` and this folder's uses
    `product-folder-demo`. Both write the genesis hash `0x` + 64 hex, as a TET node gives it.
-3. **The kit's own tests beside two-party v0.4f: 128 of 128 pass** (1868 s, on this folder's tip). v0.4e
+3. **The kit's own tests beside two-party v0.4f: 128 of 128 passed** (1868 s) with kit v0m, at the folder's
+   v0c commit 867b68b5; they have not been re-run with kit v0n and the changed `jobrecord.py check`. v0.4e
    raised the two-party bound to the kit's cap of 54 records in a robot log, and kit v0m reads each log's
    chain once. The two kit tests that failed beside v0.4d now pass.
 4. **The page has run in a browser only under a test.** `countersign_in_page.mjs` ran it in headless

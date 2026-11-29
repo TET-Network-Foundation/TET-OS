@@ -15,6 +15,9 @@ request refused. Without it, countersign_cli.mjs runs the page's own code in nod
 PF_CONTROL=log|key|twice leaves the wrong thing out of that one case, and PF_CONTROL=pins starts the console
 without the pins kept outside the folder (negative controls only): that step must then FAIL. PF_CONTROL=inside
 gives the operator's pin from outside the folder in the pin-inside case: its two steps must then FAIL.
+PF_CONTROL=folder runs INSTALL's folder check in the repository for its wrong-folder case, PF_CONTROL=recordfolder
+gives the record folder itself for its wrong-folder case, and PF_CONTROL=ownpin gives the operator's real pin for
+the contact's-own-pin case: that one step must then FAIL.
 """
 import json
 import os
@@ -121,6 +124,18 @@ def main(argv):
         return 2
     os.environ["TET_CLI"] = os.path.abspath(cli)
     os.makedirs(work)  # refuses a folder that exists
+
+    # 0. INSTALL item 1's own line, run where a reader would be: the folder of this page, and the repository.
+    line = next((ln.strip() for ln in open(os.path.join(HERE, "INSTALL.md")) if ln.strip().startswith("test -f ")), "")
+    sh = shutil.which("zsh") or "/bin/sh"  # a Mac's Terminal runs zsh
+    wrong = ROOT if CONTROL == "folder" else HERE
+    r = subprocess.run([sh, "-c", line], capture_output=True, text=True, cwd=wrong, timeout=30)
+    want = f"wrong folder: be in the repository, the folder that holds prep and tools (this window is in {wrong})"
+    say(line != "" and r.stdout.strip() == want, "wrong: INSTALL's folder check, run in this page's folder, names the "
+        "folder to be in", f"{r.stdout.strip()[:300]!r}")
+    r = subprocess.run([sh, "-c", line], capture_output=True, text=True, cwd=ROOT, timeout=30)
+    say(line != "" and r.stdout.strip() == "right folder", "INSTALL's folder check, run in the repository, says right folder",
+        f"{r.stdout.strip()[:300]!r}")
     op, site = os.path.join(work, "operator"), os.path.join(work, "site")
     for d in (op, site, os.path.join(site, "from-operator")):
         os.makedirs(d)
@@ -229,6 +244,25 @@ def main(argv):
     want = f"{os.path.abspath(inside_pin)}: a pin or chain file given with --receive must be kept outside the folder it checks"
     say(code == 1 and said == want, "wrong: the console will not start with an operator pin inside the folder",
         f"exit {code}, {re.sub(r't=[^ ]+', 't=<token>', said)[:300]}")
+
+    # The check given the folder above the record folder: it names the one it got and the one inside it.
+    given = s_rec if CONTROL == "recordfolder" else os.path.dirname(s_rec)
+    r = check(given, os.path.join(pins, "operator.pin"), ct_pin, os.path.join(pins, "chain.json"))
+    want = ("NOT CHECKED: expected the record folder, the one that holds record.bin (as made by jobrecord.py make); "
+            f"got {given}, which holds no record.bin; the record folder inside it is {s_rec}")
+    say(r.returncode == 1 and r.stdout.strip() == want, "wrong: jobrecord check on the folder above the record names both",
+        f"exit {r.returncode}, {r.stdout.strip()[:300]}")
+
+    # The contact gives their own pin as the operator's: the pin is named, and no line claims a fact it did not check.
+    given = os.path.join(pins, "operator.pin") if CONTROL == "ownpin" else ct_pin
+    r = check(s_rec, given, ct_pin, os.path.join(pins, "chain.json"))
+    rec_op, own = open(op_pin).read().split(), open(ct_pin).read().split()
+    want = ["operator: the record names another operator than --pin-operator",
+            f"operator: the record names {rec_op[0]} as its operator; this key is not the one you were given by the "
+            f"operator ({own[0]} in --pin-operator): stop, ask them",
+            f"operator: signed by {rec_op[0]}, not the pinned {own[0]}"]
+    say(r.returncode == 1 and problems(r.stdout) == want, "wrong: the contact's own pin given as the operator's is "
+        "named as the wrong pin", f"exit {r.returncode}, problems {problems(r.stdout)}")
 
     print(f"{len(failed)} step(s) failed: {', '.join(failed)}" if failed else "every step did what it says")
     print(f"folders kept in {work}")

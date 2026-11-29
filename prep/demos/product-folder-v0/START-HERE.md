@@ -28,7 +28,8 @@ A way for two people to sign the record of one finished job:
 Each person needs a Mac with the app **Terminal**, this repository as one folder on it, and someone who
 can type the commands in `INSTALL.md` exactly as they are written. The steps have been run on a Mac only;
 Linux and Windows have not been tried. The repository comes as one folder from whoever gave you this
-page; put it anywhere in your home folder, and keep it whole. `INSTALL.md` begins with the words it uses
+page: the folder that holds the folders `prep` and `tools`, not the one holding this page. Put it
+anywhere in your home folder, and keep it whole; the first step of `INSTALL.md` checks that you are in it. `INSTALL.md` begins with the words it uses
 (terminal, key, pin, `~`).
 
 ## What to read, in order
@@ -45,4 +46,5 @@ page; put it anywhere in your home folder, and keep it whole. `INSTALL.md` begin
 
 The console's page (step 5 of `INSTALL.md`) shows the sentence "This shows that the two keys signed
 exactly this record ..." under every answer, even when the record was refused. Read the answer above it.
-This is not fixed in this version.
+This is not fixed in this version. If you give it the wrong folder, it says "This is not a hand-over
+folder." without saying which folder it wanted: give it the folder that holds `record.bin`, as in step 5.

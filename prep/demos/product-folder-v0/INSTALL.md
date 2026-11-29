@@ -10,7 +10,8 @@ shows what the screen prints when it worked.
 ## What each computer needs
 
 **Words used here.** A *terminal* is the Mac app **Terminal**, where you type a command and press Return.
-The *repository* is the folder you were given that holds this page. `~` means your home folder (on a Mac,
+The *repository* is the folder you were given that holds the folders `prep` and `tools`; this page
+is three folders inside it, at `prep/demos/product-folder-v0`. `~` means your home folder (on a Mac,
 `/Users/<your name>`), so `~/record` is a folder called `record` in it. A *key* is a pair of files made
 for you: `device.key` is secret and never leaves your computer; `device.pin` (the *pin*) holds your public
 key ids, like a name tag, and is not secret. A line ending in `\` goes on to the next line: copy and paste
@@ -21,8 +22,14 @@ folder.
 Both computers:
 
 1. **This repository**, as one folder. Open Terminal, type `cd` and a space, drag the repository folder onto
-   the Terminal window, and press Return. Every command below is typed in that window. If you open a new
-   window or tab, do this again there, and type the two `export` lines of items 3 and 4 again too.
+   the Terminal window, and press Return. Then type this line, which checks where the window is:
+
+       test -f tools/machine-notebook/notebook.py && echo "right folder" || echo "wrong folder: be in the repository, the folder that holds prep and tools (this window is in $PWD)"
+
+   It must print `right folder`. If it prints `wrong folder`, do this item again with the folder that
+   holds `prep` and `tools`, not the one holding this page. Every command below is typed in that window.
+   If you open a new window or tab, do this again there, and type the two `export` lines of items 3 and 4
+   again too.
 2. **Python 3.** Type `python3 --version`. It must print `Python 3.` and a number. Nothing is installed
    with `pip`.
 3. **`tet-cli`**, the program that makes and checks signatures. No ready-made copy comes with this folder.
@@ -201,8 +208,18 @@ usual ones:
   countersigned.
 - `contact: not countersigned: no countersigned.json in the folder`: the saved file is missing or has
   another name.
+- `operator: the record names tet-ed25519:... as its operator; this key is not the one you were given by
+  the operator (tet-ed25519:... in --pin-operator): stop, ask them`: the record's operator is not the one
+  in the pin you gave. Either the pin is the wrong one (for example your own `device.pin` instead of
+  `~/record/pins/operator.pin`) or someone else made the record. Check that you gave the right file; if
+  you did, do not use the record, and ask the operator, by the way you got their pin.
 
-If the top line is `NOT CHECKED:`, nothing was checked. The usual one is
+If the top line is `NOT CHECKED:`, nothing was checked. If it reads `NOT CHECKED: expected the record
+folder, the one that holds record.bin ...; got <folder>, which ...`, the folder you gave is not the record
+folder: it names the folder you gave and what is wrong with it (it does not exist, it is the zip file,
+or it holds no `record.bin`), and, when the record folder is one level inside it, names that one. Give
+the folder that holds `record.bin`: for the contact `~/record/from-operator/J-0412`, for the operator
+`~/record/out/J-0412`. The other usual one is
 `NOT CHECKED: --pin-operator: is inside the folder being checked; give a copy kept outside it`: a pin or
 `chain.json` you gave is in the record folder itself, so the folder would be vouching for itself. Give the
 copy in `~/record/pins` (the contact) or `~/record/operator-key` (the operator), as in the commands above.
@@ -227,7 +244,9 @@ it worked, the page shows "Both keys signed this record: the operator's and the 
 shows the line "This shows that the two keys signed exactly this record, and that the log in the folder is
 the one signed". Read the answer above it, not that line. If the console stops at once with
 `... must be kept outside the folder it checks`, a pin or `chain.json` you gave is inside the record
-folder; give the copies in `~/record/pins`. The
+folder; give the copies in `~/record/pins`. If the page says "This is not a hand-over folder.", the
+folder you gave is not the record folder (the console does not yet say which one it wanted): give the one
+that holds `record.bin`, `~/record/from-operator/J-0412`. The
 terminal stays busy while the console runs; when you are done, click the Terminal window and press Ctrl+C (hold the Control key and press C) to stop
 the console. To type other commands while it runs, open a new window and do item 1 again there.
 
