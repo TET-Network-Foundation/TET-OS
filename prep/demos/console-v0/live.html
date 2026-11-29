@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="console-token" content="__TOKEN__">
+<title>TET console: live check</title>
+<link rel="stylesheet" href="/app.css?t=__TOKEN__">
+</head>
+<body>
+<header class="top">
+  <span class="brand">TET · Live check</span>
+  <a class="tbtn navlink" href="/office?t=__TOKEN__">Job records</a>
+  <a class="tbtn navlink" href="/?t=__TOKEN__">Console</a>
+</header>
+<main class="wrap office">
+  <section class="card" aria-live="polite">
+    <h1>Live check</h1>
+    <p>Choose one inbox folder on this computer. Each record folder in it is checked as it arrives, and again
+      whenever one of its files changes. Nothing leaves this computer: the page reads the folder in the
+      browser and the console on this computer runs the record checker (jobrecord.py check) on each folder by
+      itself, against your notebook's two key ids.</p>
+    <div class="jobbar">
+      <button id="pick">Choose the inbox folder</button>
+      <span id="inbox" class="mono-wrap"></span>
+    </div>
+    <p id="msg" class="jobmsg"></p>
+    <div class="jobwrap"><table class="jobs" id="rows"><thead><tr><th>Folder</th><th>State</th><th>Operator (both halves)</th><th>Site contact (both halves)</th><th>Why</th></tr></thead><tbody></tbody></table></div>
+    <h2>What this does not do</h2>
+    <ul class="quiet">
+      <li>It does not reach into a robot. It reads the record folders that the watcher made from log files the
+        operator's own software writes.</li>
+      <li>A VALID row shows that both keys signed exactly this record, with both halves, and that the log in the
+        folder is the one signed. It does not show that the work was done or that the log is true.</li>
+      <li>Fleet software writing the record itself is planned (step 3), not built.</li>
+      <li>It looks at the folder every two seconds and at most 50 record folders; when there are more, it says so.
+        A folder larger than 8 MiB, or with more than 16 files, is not checked, and the row says so.</li>
+      <li>The folder picker it needs is in Chromium-based browsers.</li>
+    </ul>
+  </section>
+</main>
+<script src="/live.js?t=__TOKEN__"></script>
+</body>
+</html>

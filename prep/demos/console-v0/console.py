@@ -46,6 +46,7 @@ existing --work folder keeps its own mode; the key file in it is 0600.
 """
 
 import argparse
+import base64
 import errno
 import hashlib
 import fcntl
@@ -56,6 +57,7 @@ import re
 import secrets
 import select
 import shutil
+import tempfile
 import stat
 import subprocess
 import sys
@@ -99,7 +101,12 @@ TEMP_DIR = ".console-temp"  # where console v0b's practice steps ran; only their
 PRACTICE_TMP = re.compile(r"(device|flight)-[a-z0-9_]{8}")
 PAGE_FILES = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
               "/app.css": ("app.css", "text/css; charset=utf-8"),
-              "/office.js": ("office.js", "text/javascript; charset=utf-8")}
+              "/office.js": ("office.js", "text/javascript; charset=utf-8"),
+              "/live.js": ("live.js", "text/javascript; charset=utf-8")}
+# ── the live check: one arriving record folder, sent by the page, checked by itself ──
+LIVE_MAX_BODY = 8 << 20  # one folder's files, base64 in JSON; the page says so when a folder is larger
+LIVE_MAX_FILES = 16
+LIVE_SKIP = "countersign.html"  # the page the contact opens; jobrecord.py check does not read it
 # ── job records (v1): the list, the filing, the key sheet ──
 PIN_RE = re.compile(r"(tet-ed25519:[0-9a-f]{64})\n(tet-mldsa44:[0-9a-f]{64})\n?")  # notebook.py's own pin form
 MAX_JOBS = 200  # rows checked and shown at once, oldest first; the answer names the bound and the total
@@ -559,7 +566,7 @@ class Console:
                     stack.append((sub, e.path))
         return found
 
-    def check_job(self, names, path):
+    def check_job(self, names, path, keep_lines=False):
         """One row, its state worked out by jobrecord.py check alone: countersigned, ours-only, refused or
         unreadable, with the checker's own lines."""
         row = {"path": names, "name": names[-1], "filed": names[0].casefold() == FILED and len(names) > 1}
@@ -577,6 +584,8 @@ class Console:
         except subprocess.TimeoutExpired:
             return dict(row, state="unreadable", reasons=["the check took too long and was stopped"])
         row.update(classify_job(rc, out, err))
+        if keep_lines and self.receive is None:  # the live check reads each side's line from the checker's answer
+            row["lines"] = out.splitlines()[:80]
         if self.receive is not None:  # the receiver's page shows the checker's whole answer
             row["lines"] = out.splitlines()[:80]
             row["from"] = [ln for ln in row["lines"] if ln.startswith("FROM:")]  # the checker's words, never the console's
@@ -590,6 +599,33 @@ class Console:
         if not os.path.lexists(os.path.join(d, "record.bin")):
             return self.check_handover(self.receive)
         return dict(self.check_job(self.receive, d), kind="job")
+
+    def live_check(self, files):
+        """One record folder the page read from its inbox, checked by itself: its files are written to a new
+        scratch folder, jobrecord.py check runs on that alone, and the folder is removed. Nothing is kept
+        between two checks, so a row's state is never an earlier answer."""
+        self.need_notebook()
+        if not isinstance(files, dict) or not files:
+            raise Refused(400, "body", "no files")
+        if len(files) > LIVE_MAX_FILES:
+            raise Refused(413, "too-many-files", f"the folder holds {len(files)} files; at most {LIVE_MAX_FILES} are read")
+        scratch = tempfile.mkdtemp(prefix="live-check-")
+        try:
+            d = os.path.join(scratch, "record")
+            os.mkdir(d)
+            for name, b64 in files.items():
+                if not isinstance(name, str) or not NAME.fullmatch(name) or name.startswith(".") or not isinstance(b64, str):
+                    raise Refused(400, "name", "a file name the check does not take")
+                try:
+                    data = base64.b64decode(b64, validate=True)
+                except ValueError:
+                    raise Refused(400, "body", "a file that is not base64")
+                with open(os.path.join(d, name), "xb") as f:
+                    f.write(data)
+            row = self.check_job(["record"], d, keep_lines=True)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return dict(row, sides=live_sides(row, row.pop("lines", [])))
 
     def jobs(self):
         self.need_notebook()
@@ -911,6 +947,25 @@ def classify_job(rc, out, err):
     return {"state": "unreadable", "reasons": ["the check gave no reason it could name"], "summary": summary}
 
 
+def live_sides(row, lines):
+    """Each side's two signature halves as the checker judged them: (state, the checker's words). A side
+    is "valid" only from the checker's own "signed, both halves" / "countersigned, both halves" line."""
+    problems = row.get("reasons", []) if row["state"] in ("refused", "ours-only") else []
+    def side(who, ok_line):
+        mine = [p for p in problems if p.startswith(who + ": ")]
+        if who == "contact" and (row["state"] == "ours-only" or NOT_COUNTERSIGNED in mine):
+            return {"state": "waiting", "why": ["waiting for countersign"]}
+        if mine:
+            return {"state": "refused", "why": mine}
+        if any(ln.startswith(ok_line) for ln in lines):
+            return {"state": "valid", "why": ["Ed25519 and ML-DSA-44: both halves checked"]}
+        return {"state": "unknown", "why": ["not checked"]}
+    if row["state"] == "unreadable":
+        return {"operator": {"state": "unknown", "why": ["not checked"]}, "contact": {"state": "unknown", "why": ["not checked"]}}
+    return {"operator": side("operator", "OPERATOR: signed, both halves: "),
+            "contact": side("contact", "CONTACT: countersigned, both halves: ")}
+
+
 def parse_verify(rc, out):
     lines = out.splitlines()
     verdict = "VALID" if rc == 0 and lines[:1] == ["VALID"] else "INVALID"
@@ -988,13 +1043,13 @@ def make_handler(console):
                 with open(os.path.join(page_dir, "page.html"), "rb") as f:
                     body = f.read().replace(b"__TOKEN__", console.token.encode())
                 return self.send(200, body, "text/html; charset=utf-8")
-            if url.path in ("/office", "/keysheet"):
+            if url.path in ("/office", "/keysheet", "/live"):
                 if not self.token_ok(given):  # the job pages answer as the bare page does without the token
                     return self.send(200, NOTICE, "text/html; charset=utf-8")
                 if console.receive is not None:
                     return self.send_json(404, {"error": "receive-only"})
-                if url.path == "/office":
-                    with open(os.path.join(page_dir, "office.html"), "rb") as f:
+                if url.path in ("/office", "/live"):
+                    with open(os.path.join(page_dir, url.path[1:] + ".html"), "rb") as f:
                         return self.send(200, f.read().replace(b"__TOKEN__", console.token.encode()), "text/html; charset=utf-8")
                 try:
                     holder = (q.get("name") or [None])[0]
@@ -1020,7 +1075,7 @@ def make_handler(console):
             if len(length) != 1 or not re.fullmatch(r"[0-9]{1,12}", length[0]) or self.headers.get("Transfer-Encoding"):
                 return self.send_json(400, {"error": "body"})
             n = int(length[0])
-            if n < 0 or n > MAX_BODY:
+            if n < 0 or n > (LIVE_MAX_BODY if self.path == "/api/live/check" else MAX_BODY):
                 return self.send_json(413, {"error": "size"})
             raw = self.rfile.read(n) if n else b"{}"
             try:
@@ -1046,6 +1101,7 @@ def make_handler(console):
                 "/api/jobs": lambda: console.jobs(),
                 "/api/jobs/file": lambda: console.file_jobs(),
                 "/api/labels/set": lambda: console.set_label(body.get("key"), body.get("label")),
+                "/api/live/check": lambda: console.live_check(body.get("files")),
             }
             if self.path in ("/api/machine/add", "/api/job/send"):
                 return self.send_json(409, {"error": "not-connected"})

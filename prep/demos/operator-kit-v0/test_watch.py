@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""The watcher (watch.py), through the real machine notebook, jobrecord.py and tet-cli; nothing mocked.
+
+    TET_CLI=path/to/tet-cli python3 test_watch.py
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "two-party-v0"))
+import watch  # noqa: E402
+import samples  # noqa: E402
+from watch import jr  # noqa: E402
+
+LOG = b"0 job J-1 start: tank inspection\n900 probe 1: ok\n1700 job J-1 end\n"
+
+
+def write(p, b):
+    with open(p, "wb") as f:
+        f.write(b)
+
+
+@unittest.skipUnless(os.path.isfile(jr.tp.cli()) and os.access(jr.tp.cli(), os.X_OK) and shutil.which("node"),
+                     "set TET_CLI to a tet-cli binary and put node on PATH")
+class Watch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.t = tempfile.mkdtemp(prefix="watch-test-")
+        cls.m = samples.Maker(os.path.join(cls.t, "samples"))
+        cls.A = cls.m.A  # the operator's notebook
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.m.close()
+        shutil.rmtree(cls.t, ignore_errors=True)
+
+    def setUp(self):
+        d = tempfile.mkdtemp(dir=self.t)
+        self.logs, self.outbox, self.lines = os.path.join(d, "logs"), os.path.join(d, "outbox"), []
+        os.makedirs(self.logs)
+
+    def watcher(self, n=watch.DEFAULT_MAX):
+        return watch.Watcher(self.logs, self.A, self.outbox, n, out=self.lines.append)
+
+    def records(self):
+        return sorted(os.listdir(self.outbox))
+
+    def test_a_finished_log_is_signed_once_and_checks_as_the_operators(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0, "first sight: not yet known to be still")
+        self.assertEqual(w.one_pass(), 1)
+        (rec,) = self.records()
+        rc, text = jr.check(os.path.join(self.outbox, rec))
+        self.assertEqual(rc, 1, text)
+        self.assertIn("OPERATOR: signed, both halves", text)
+        self.assertIn("  contact: not countersigned: no countersigned.json in the folder\n", text)
+        self.assertEqual([ln for ln in self.lines if ln.startswith("signed: ")],
+                         [f"signed: a.log sha256 {jr.hashlib.sha256(LOG).hexdigest()} -> {os.path.join(self.outbox, rec)}"])
+
+    def test_a_log_is_never_signed_twice_across_passes_and_restarts(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        made = sum(w.one_pass() for _ in range(4))
+        w2 = self.watcher()  # a restart: only the outbox remembers
+        made += sum(w2.one_pass() for _ in range(3))
+        write(os.path.join(self.logs, "copy-of-a.log"), LOG)  # the same bytes under another name
+        made += sum(w2.one_pass() for _ in range(3))
+        self.assertEqual(made, 1)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_a_half_written_log_is_not_signed(self):
+        p = os.path.join(self.logs, "b.log")
+        half = LOG[:LOG.index(b"1700")]
+        write(p, half)  # no end line yet
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertEqual(self.records(), [])
+        write(p, half + b"1700 job J-1 en")  # the end line, not whole yet
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertEqual(self.records(), [])
+
+    def test_a_log_that_grew_since_the_last_pass_waits_one_more_pass(self):
+        p = os.path.join(self.logs, "c.log")
+        write(p, LOG)
+        w = self.watcher()
+        w.one_pass()
+        write(p, LOG + b"1800 job J-2 start: again\n1900 job J-2 end\n")  # still being written
+        self.assertEqual(w.one_pass(), 0, "changed since the last pass")
+        self.assertEqual(self.records(), [])
+        self.assertEqual(w.one_pass(), 1)
+
+    def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
+        for i in range(5):
+            write(os.path.join(self.logs, f"l{i}.log"), LOG.replace(b"J-1", f"J-{i}".encode()))
+        w = self.watcher(2)
+        self.assertEqual(self.lines[0][:len(f"watching {self.logs}: at most 2 files per pass (effective bound 2)")],
+                         f"watching {self.logs}: at most 2 files per pass (effective bound 2)")
+        opened = []
+        real = w.consider
+        w.consider = lambda name: (opened.append(name), real(name))[1]
+        w.one_pass()
+        self.assertEqual(len(opened), 2, "no more than the bound is opened in one pass")
+        self.assertIn("pass: looked at 2 of 5 logs (bound 2); 3 left for the next pass", self.lines)
+        for _ in range(8):
+            w.one_pass()
+        self.assertEqual(len(self.records()), 5, "every log is reached in later passes")
+        self.assertLessEqual(max(opened.count(n) for n in set(opened)), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

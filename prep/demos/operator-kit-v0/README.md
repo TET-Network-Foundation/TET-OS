@@ -94,6 +94,18 @@ Run `check` with no pins and it refuses and says which are missing.
 A robot folder takes one job: `make` writes the job's records into it, and refuses a folder that
 already holds records. For a second job, `init` a new robot folder.
 
+## The watcher
+
+    python3 prep/demos/operator-kit-v0/watch.py <logs folder> --notebook <operator notebook> --outbox <folder>
+
+It watches one folder for `*.log` files that the operator's own software writes, and makes for each finished
+log the job record `jobrecord.py make` makes (signed by the notebook's key, both halves; no new format), in
+`<outbox>/<16 hex of the log's SHA-256>-<name>/`. A log is finished when its last line is a whole
+`<ms> job <id> end` line and it has not changed since the previous pass. A log whose SHA-256 already names an
+outbox folder is never signed again, also after a restart. At most `--max-per-pass` files (default 50) are
+opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints
+one line per record. It does not reach into a robot. Tests: `test_watch.py`.
+
 ## Where each key lives, and who can read it
 
 | Key | Where it lives after `make` | Who can read it |

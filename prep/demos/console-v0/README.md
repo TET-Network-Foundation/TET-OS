@@ -66,6 +66,25 @@ the label instead of `site-<hex>`, and the row keeps the signed key and the labe
 unique (folded for case), may not be `filed` or start with `site-`, and hold no `/`, `\` or `:`. At most 200 records are checked per list, oldest first; the answer names the bound and
 the total.
 
+## The live check (v0)
+
+Start with `--notebook` as for job records and open `/live?t=...` (the printed address, with `/live` in place
+of `/`). **Choose the inbox folder** opens the browser's folder picker (Chromium-based browsers have the one it
+needs); nothing leaves the computer, and there is no account. Every two seconds the page reads each record
+folder in the inbox (at most 50, and at most 16 files and 8 MiB each; it says so when it stops short) and,
+whenever a folder's bytes differ from the ones last checked, sends them to `POST /api/live/check`. The console
+writes them to a new scratch folder, runs `jobrecord.py check` on that alone against the notebook's pin and
+chain, and removes it. A row shows each side's two signature halves as the checker judged them: VALID, the
+checker's exact reason, or "waiting for countersign" where only the operator signed. An answer is shown only
+for the bytes it was asked about. Records are checked as they arrive.
+
+What it does not do: it does not reach into a robot. It reads the record folders that the watcher
+(`../operator-kit-v0/watch.py`) makes from log files the operator's own software writes. Fleet software
+writing the record itself is planned (step 3), not built.
+
+Tests: `test_live.py` (the route, real records), `live_browser_check.mjs` (end to end: the watcher's output
+dropped into the page's inbox; needs a Playwright already on the computer). Controls: `controls_live.sh`.
+
 ## The receiver's page
 
     TET_CLI=path/to/tet-cli python3 prep/demos/console-v0/console.py --receive path/to/the-folder

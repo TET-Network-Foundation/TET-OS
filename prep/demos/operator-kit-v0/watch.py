@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Simulation, design sketch. The watcher: signs each finished job log in ONE folder, once.
+
+    python3 watch.py <logs folder> --notebook <operator notebook> --outbox <folder> [--max-per-pass N]
+                     [--every S] [--passes K]
+
+It reads log files that the operator's own software writes; it does not reach into a robot. For each
+finished log it makes the job record with the existing signing path, `jobrecord.py make` (the operator's
+notebook signs through tet-cli, both halves; the v0.4 job record the console checks), into
+<outbox>/<16 leading hex of the log's SHA-256>-<log name>/. No new cryptography and no new format.
+
+Finished, the rule: a `*.log` file is signed only when (1) its last line is the whole line
+`<ms> job <id> end` and (2) its size, modification time and inode are the same as on the previous pass.
+A log still being written fails (1) until its end line is there, and (2) on the pass where it grew. The
+bytes signed are one read of the file, copied into a private scratch folder first, so a write after
+the check cannot reach the signed copy.
+
+Once only: a log whose SHA-256 already names a folder in the outbox is never signed again, across passes
+and across restarts (the outbox is the memory, nothing else).
+
+Bounded: at most --max-per-pass files (default 50) are opened in one pass, in name order, going on from
+where the last pass stopped. The bound is printed at start, and a pass that did not reach every file
+says how many it left. A folder of more than MAX_LISTED entries is not scanned at all, and says so.
+One line per record made; a refusal is one line too.
+"""
+
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "two-party-v0", "countersign"))
+import jobrecord as jr  # noqa: E402
+
+MAX_LISTED = 10000
+DEFAULT_MAX = 50
+END_LINE = re.compile(rb"[0-9]{1,15} job [A-Za-z0-9-]{1,32} end\n")  # the kit's job end line, whole
+LOG_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}\.log")
+
+
+def last_line(b):
+    i = b.rfind(b"\n", 0, len(b) - 1)
+    return b[i + 1:]
+
+
+def finished(b):
+    """Rule (1): the file ends with a whole job end line."""
+    return b.endswith(b"\n") and END_LINE.fullmatch(last_line(b)) is not None
+
+
+class Watcher:
+    def __init__(self, folder, notebook, outbox, max_per_pass=DEFAULT_MAX, out=print):
+        if max_per_pass < 1:
+            raise SystemExit("--max-per-pass must be at least 1")
+        self.folder, self.notebook, self.outbox = folder, notebook, outbox
+        self.max, self.out = max_per_pass, out
+        self.seen = {}    # name -> (size, mtime_ns, ino) on the previous pass: rule (2)
+        self.cursor = ""  # the last name opened; the next pass goes on after it
+        os.makedirs(outbox, exist_ok=True)
+        out(f"watching {folder}: at most {self.max} files per pass (effective bound {self.max}); "
+            f"a folder of more than {MAX_LISTED} entries is not scanned; records go to {outbox}")
+
+    def signed(self, digest):
+        return any(n.startswith(digest[:16] + "-") for n in os.listdir(self.outbox))
+
+    def one_pass(self):
+        """One scan. Returns the number of records made."""
+        names = []
+        with os.scandir(self.folder) as it:
+            for e in it:
+                if len(names) >= MAX_LISTED:
+                    self.out(f"pass: {self.folder} holds more than {MAX_LISTED} entries; not scanned")
+                    return 0
+                names.append(e.name)
+        logs = sorted(n for n in names if LOG_NAME.fullmatch(n))
+        start = next((i for i, n in enumerate(logs) if n > self.cursor), 0)
+        order = logs[start:] + logs[:start]
+        todo, rest = order[:self.max], len(order) - min(len(order), self.max)
+        made = 0
+        for name in todo:
+            self.cursor = name
+            made += self.consider(name)
+        if rest:
+            self.out(f"pass: looked at {len(todo)} of {len(logs)} logs (bound {self.max}); {rest} left for the next pass")
+        return made
+
+    def consider(self, name):
+        p = os.path.join(self.folder, name)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return 0
+        if not stat.S_ISREG(st.st_mode):
+            return 0
+        ident = (st.st_size, st.st_mtime_ns, st.st_ino)
+        before, self.seen[name] = self.seen.get(name), ident
+        if before != ident:  # rule (2): new or changed since the last pass; look again next pass
+            return 0
+        if st.st_size > jr.MAX_LOG:
+            self.out(f"not signed: {name}: over {jr.MAX_LOG >> 20} MiB")
+            return 0
+        with open(p, "rb") as f:
+            b = f.read(jr.MAX_LOG + 1)
+        if len(b) != st.st_size or not finished(b):  # rule (1), on the bytes read now
+            return 0
+        digest = hashlib.sha256(b).hexdigest()
+        if self.signed(digest):
+            return 0
+        scratch = tempfile.mkdtemp(prefix="watch-")
+        try:
+            copy = os.path.join(scratch, name)
+            with open(copy, "wb") as f:
+                f.write(b)
+            dest = os.path.join(self.outbox, f"{digest[:16]}-{name}")
+            try:
+                jr.make(self.notebook, copy, f"job log {name}", dest)
+            except (jr.Refused, jr.tp.ToolFault, jr.nb.Fail, OSError) as e:
+                self.out(f"not signed: {name}: {e}")
+                return 0
+        finally:
+            shutil.rmtree(scratch)
+        self.out(f"signed: {name} sha256 {digest} -> {dest}")
+        return 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Sign each finished job log in one folder, once.")
+    ap.add_argument("folder")
+    ap.add_argument("--notebook", required=True)
+    ap.add_argument("--outbox", required=True)
+    ap.add_argument("--max-per-pass", type=int, default=DEFAULT_MAX)
+    ap.add_argument("--every", type=float, default=2.0, help="seconds between passes")
+    ap.add_argument("--passes", type=int, default=0, help="stop after this many passes (0: run until Ctrl-C)")
+    a = ap.parse_args(argv)
+    if not os.path.isdir(a.folder):
+        raise SystemExit(f"{a.folder}: not a folder")
+    w = Watcher(a.folder, a.notebook, a.outbox, a.max_per_pass, out=lambda s: print(s, flush=True))
+    n = 0
+    try:
+        while True:
+            w.one_pass()
+            n += 1
+            if a.passes and n >= a.passes:
+                return 0
+            time.sleep(a.every)
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
