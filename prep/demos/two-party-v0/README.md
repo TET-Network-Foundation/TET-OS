@@ -197,19 +197,19 @@ Every loop the input drives has a bound, and a problem line names the bound when
 | `WHAT.txt` | 16384 bytes |
 | one export entry or permit | 65536 bytes |
 | JSON nesting, in any file | 16 levels |
-| entries in one export | 20 |
+| entries in one export | 54 (the operator kit's cap on a robot log) |
 | entries citing a permit, in one export | 4 |
 | permit files in one export | 4 |
-| names in one export's `records/` folder | 76 |
-| `chain.txt` | 65 bytes per line of the whole notebook chain, 64 lines (4160 bytes): the operator kit's longest robot log is 54 |
+| names in one export's `records/` folder | 178 |
+| `chain.txt` | 65 bytes per entry, 3510 bytes (54 lines) |
 | sample folders `check-all` reads | 16 |
 | digits of one JSON integer | 4300 (a fraction or exponent is bounded by its file's size) |
 
 The check runs tet-cli once per signature: two for the record, then, for each export, one per entry and
-one per permit citation. At the bounds that is 2 + 2 x (20 + 4) = 50 runs, and that count is the bound
+one per permit citation. At the bounds that is 2 + 2 x (54 + 4) = 118 runs, and that count is the bound
 the tests hold the check to: they count the tet-cli runs, which do not change with the load of the
 machine, and do not time it. The time is measured, not asserted. `bounds.py` builds that worst case (two
-exports of 20 entries, 4 of them citing a permit) and prints the time one check took, the load average
+exports of 54 entries, 4 of them citing a permit) and prints the time one check took, the load average
 and the number of tet-cli runs. The aim is one check in under 30 s on a quiet machine; run `bounds.py`
 when nothing else is running to see it. On the Mac this was written on, with other jobs
 running (load average 13 to 16), it took 23.8 s; one tet-cli run took 0.5 to 0.6 s then and 0.18 s

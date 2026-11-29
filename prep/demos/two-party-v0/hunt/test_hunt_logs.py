@@ -232,7 +232,7 @@ class Logs(unittest.TestCase):
         # Both exports hold MAX_ENTRIES entries, MAX_CITATIONS of them citing a permit (MAX_PERMITS permits,
         # each cited once): an honest log in which every signature the check may verify is there to verify.
         # The bound is a count of tet-cli runs, the same on any machine.
-        self.assertEqual(MOST_RUNS, 50)
+        self.assertEqual(MOST_RUNS, 118)
         self.assertEqual(tp.MAX_CITATIONS, tp.MAX_PERMITS)
         pids = {d: [notebook("permit", "--dir", d, "--action", "hand-over", "--expires-seq", "99")
                     for _ in range(tp.MAX_PERMITS)] for d in (self.A, self.B)}

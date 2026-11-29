@@ -119,7 +119,7 @@ CONTROLS = [
     ("export-bound", "no bound on the names listed in an export folder", "twoparty.py",
      "MAX_NAMES = 3 * MAX_ENTRIES + 2 * MAX_PERMITS + 8", "MAX_NAMES = 10 ** 6",
      [L + "test_check_of_an_export_padded_with_copies_is_bounded",
-      I + "test_export_with_60_extra_record_files_is_refused_by_its_name_count_before_its_entries_are_verified"]),
+      I + "test_export_padded_past_the_name_bound_is_refused_by_its_name_count_before_its_entries_are_verified"]),
     ("export-bound", "no bound on the entries in an export", "twoparty.py",
      "                if entries > MAX_ENTRIES:", "                if False:",
      [L + "test_an_export_with_more_entries_than_the_bound_is_refused_by_its_entry_count"]),

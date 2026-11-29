@@ -80,12 +80,12 @@ MAX_TEXT = 16 << 10      # WHAT.txt
 MAX_ENTRY = 64 << 10     # one notebook entry or permit in an export
 MAX_DEPTH = 16           # JSON nesting
 MAX_INT_DIGITS = 4300    # digits of one JSON integer: Python 3.11 and later refuse more, 3.9 reads them
-MAX_ENTRIES = 20         # entries in one export: one tet-cli run each
+# Entries in one export: one tet-cli run each. An export holds the whole notebook, so this admits the
+# operator kit's longest honest robot log (its cap, 54 records); a bound here must not refuse what the kit makes.
+MAX_ENTRIES = 54
 MAX_CITATIONS = 4        # entries citing a permit in one export: one more tet-cli run each
 MAX_PERMITS = 4          # permit files in one export
-# Lines of chain.txt in one export: the whole notebook's chain, of which the export may hold only some
-# entries. The operator kit caps a robot log at 54 records, one line each; this bound admits that with room.
-MAX_CHAIN_LINES = 64
+MAX_CHAIN_LINES = MAX_ENTRIES  # chain.txt: one line per entry of the notebook
 MAX_NAMES = 3 * MAX_ENTRIES + 2 * MAX_PERMITS + 8  # names listed in one export folder before giving up
 HEX64 = re.compile(r"[0-9a-f]{64}")
 ED_RE = re.compile(r"tet-ed25519:[0-9a-f]{64}")

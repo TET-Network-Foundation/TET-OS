@@ -71,8 +71,8 @@ def hand_entry_with_reading(d, reading):
 
 
 class ChainTxtBound(unittest.TestCase):
-    """chain.txt is the whole notebook's chain. The bound admits the operator kit's longest honest robot log
-    (54 records, one line each), and the refusal past it says the bound in lines."""
+    """chain.txt is the whole notebook's chain, one line per entry. The bound admits the operator kit's longest
+    honest robot log (54 records), and the refusal past it says the bound in lines."""
 
     def export_with_lines(self, n):
         d = tempfile.mkdtemp(prefix="two-party-chain-txt-")
@@ -297,9 +297,10 @@ class HandedOverInputs(unittest.TestCase):
         self.assertIn("SIGNATURES: valid", out)
         self.assertIn("LOGS: conflict at", out)
 
-    def test_export_with_60_extra_record_files_is_refused_by_its_name_count_before_its_entries_are_verified(self):
+    def test_export_padded_past_the_name_bound_is_refused_by_its_name_count_before_its_entries_are_verified(self):
         d = self.copy("export-many")
-        for i in range(100, 160):
+        # A fixed count, not one taken from the bound, so a check without the bound cannot also move the padding.
+        for i in range(100, 200):
             for suffix in (".json", ".json.sig.json"):
                 with open(os.path.join(d, "export-1", "records", f"{i}{suffix}"), "w") as f:
                     f.write("{}")
@@ -309,6 +310,7 @@ class HandedOverInputs(unittest.TestCase):
             d, problem=f"{self.p1}: log: export-1/records: holds more than {tp.MAX_NAMES} names, the bound of this check",
             runs=2 + other)
         self.assertIn("LOGS: conflict at", out)
+        self.assertGreater(200, tp.MAX_NAMES)  # the padding alone is past the bound
 
     def test_export_folder_that_cannot_be_listed_is_a_log_conflict_not_a_traceback(self):
         d = self.copy("export-unlistable")
