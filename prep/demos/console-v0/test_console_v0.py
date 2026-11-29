@@ -792,6 +792,12 @@ class ToolAnswers(Base):
         st, r, _ = self.c.post("/api/handover/check", {"path": j["path"]})
         self.assertEqual((st, (r or {}).get("error")), (409, "not-handover"))
         self.assertIn("small plain files", r["detail"])
+        # a pin that is not a plain file (a fifo in A.pin's place) is refused, and never read
+        os.unlink(os.path.join(d, "registry", "A.pin"))
+        os.mkfifo(os.path.join(d, "registry", "A.pin"))
+        st, r, _ = self.c.post("/api/handover/check", {"path": j["path"]})
+        self.assertEqual((st, (r or {}).get("error")), (409, "not-handover"))
+        self.assertIn("no pin for each log", r["detail"])
 
     def test_a_registry_with_a_pin_for_a_third_key_is_refused(self):
         d = os.path.join(self.records, self.handover()[0])

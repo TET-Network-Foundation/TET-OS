@@ -10,6 +10,8 @@
 # Not covered: the records-folder containment test after the name and link checks (os.path.commonpath
 # in Console.resolve). No folder name that passes those two checks can lead outside, so no input
 # reaches it; it stays as a second line, and the two checks before it each have a control here.
+# The same holds for bounded()'s "not a plain file" test on registry/: registry/ may hold only the two
+# pins, and a pin that is not a plain file is refused before it (control pin-plain).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
@@ -105,6 +107,8 @@ third-pin|prep/demos/console-v0/console.py|        if sorted(os.listdir(reg)) !=
 log-end|prep/demos/console-v0/console.py|        res["does_not_show"].append(LOG_END)|        pass|ToolAnswers.test_a_valid_hand_over_still_says_the_newest_records_may_be_missing
 receive-real|prep/demos/console-v0/console.py|            folder = os.path.realpath(receive)  # "x/link/.." is the folder the system opens, not "x"|            folder = os.path.abspath(receive)|Receive.test_the_receivers_page_checks_the_folder_the_system_opens
 page-names-folder|prep/demos/console-v0/app.js| s4none:"There is no record folder here yet. Put the record folder your machine made, with its .pin file beside it, in {records}. Then press Look again.", look:"Look again",| s4none:"There is no record folder here yet. Put the record folder your machine made, with its .pin file beside it, Then press Look again.", look:"Look again",|FirstUse.test_a_fresh_folder_reaches_a_checked_record_and_hand_over_by_following_the_page
+pin-plain|prep/demos/console-v0/console.py|        if not all(os.path.isfile(p) and not os.path.islink(p) for p in pins):|        if False:|ToolAnswers.test_a_hand_over_folder_too_big_or_with_odd_registry_entries_is_refused_before_the_tool
+record-bound-handover|prep/demos/console-v0/console.py|        self.few_records([os.path.join(d, n) for n in logs])|        pass|Bounds.test_a_folder_of_too_many_records_is_refused_before_any_tool_runs
 EOF
 echo "controls: $n"
 exit $bad

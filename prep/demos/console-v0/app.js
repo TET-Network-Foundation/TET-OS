@@ -227,7 +227,7 @@ function render(){
     h = kicker() + `<h1>${esc(t(p+"h"))}</h1><p>${esc(t(p+"p"))}</p>` + picker() + busy;
     const any = S.folders.some(f=>f.kind===want), chosen = S.chosen!==null ? S.folders[S.chosen] : null;
     if (S.fail) h += failBox(t(p+"f"));
-    else if (S.result) h += result(p+"ok", p+"bad", p+"again") + (four ? "" : `<p class="warn" data-scope>${esc(t("scope"))}</p>`);
+    else if (S.result) h += result(p+"ok", p+"bad", p+"again") + (four || S.result.verdict !== "VALID" ? "" : `<p class="warn" data-scope>${esc(t("scope"))}</p>`);
     else if (S.busy) {}
     else if (chosen && chosen.kind===want) h += `<button class="primary" data-a="check">${esc(t(p+"b"))}</button>`;
     else if (!any) h += `<p data-put>${esc(t(p+"none",{records:S.records}))}</p><button class="primary" data-a="look">${esc(t("look"))}</button>`;
