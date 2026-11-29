@@ -544,6 +544,13 @@ class JobRecords(unittest.TestCase):
                                    "--chain", pins["--chain"])
         self.assertEqual(rc, 1)
         self.assertIn("must be kept outside the folder it checks", err)
+        # on a volume that ignores case, the same folder under another spelling is still the folder
+        variant = os.path.join(self.tmp, "given", "j-7", "operator.pin")
+        if os.path.exists(variant):
+            rc, err = self.start_fails("--receive", given, "--pin-operator", variant, "--pin-contact", pins["--pin-contact"],
+                                       "--chain", pins["--chain"])
+            self.assertEqual(rc, 1, "a pin inside the folder, spelled in other capitals, was taken as outside")
+            self.assertIn("must be kept outside the folder it checks", err)
         rc, err = self.start_fails("--receive", given, "--pin-operator", pins["--pin-operator"])
         self.assertEqual(rc, 1)
         self.assertIn("go together: give all three, or none", err)
@@ -571,11 +578,35 @@ class JobRecords(unittest.TestCase):
 
     def test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name(self):
         self.start()
-        for label in ("filed\u200b", "Acme\u202eemca", "\ufeffAcme", "A\u00a0B"):
+        for label in ("filed\u200b", "Acme\u202eemca", "\ufeffAcme", "A\u00a0B", "Ac\u034fme", "A\u3164B", "A\ue000"):
             st, j, _ = self.c.post("/api/labels/set", {"key": self.site_ed, "label": label})
             self.assertEqual((st, j.get("error")), (400, "label"), repr(label))
         for name in ("Kato\u202eLtd", "\u200b", "A\u2028B"):
             self.assertEqual(self.sheet("&name=" + urllib.parse.quote(name))[0], 400, repr(name))
+
+    def test_a_hand_edited_label_never_files_two_keys_into_one_folder(self):
+        site2 = fixtures.notebook_for_jobs(os.path.join(self.tmp, "site2"))
+        with open(os.path.join(site2, "device.pin")) as f:
+            k2 = f.read().split()[0]
+        self.put(self.cs, "cs1")
+        two = fixtures.job_record(os.path.join(self.tmp, "made-two"), self.firm, LOG, "box 7 placed on shelf 3",
+                                  os.path.join(site2, "device.key"))
+        self.start()
+        self.assertEqual(self.c.post("/api/labels/set", {"key": self.site_ed, "label": "Acme"})[0], 200)
+        self.assertEqual([m["from"] for m in self.c.post("/api/jobs/file")[1]["moved"]], [["cs1"]])
+        self.put(self.cs, "cs3")  # the same key files into its own label's folder again
+        self.assertEqual([(m["from"], m["to"][1]) for m in self.c.post("/api/jobs/file")[1]["moved"]], [(["cs3"], "Acme")])
+        self.put(two, "cs2")
+        with open(os.path.join(self.work, "labels.json"), "w") as f:  # edited by hand, past the API's own check
+            json.dump({self.site_ed: "Beta", k2: "Acme"}, f)
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j["moved"]), (200, []))
+        self.assertEqual([(x["path"], x.get("why", "").split(",")[0]) for x in j["left"]], [(["cs2"], "records/filed/Acme holds records of another site key")])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.records, "filed", "Acme", time.strftime("%Y-%m")))), ["cs1", "cs3"])
+        with open(os.path.join(self.work, "labels.json"), "w") as f:
+            json.dump({self.site_ed: "Beta", k2: "Gamma"}, f)
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual([m["to"][1] for m in j["moved"]], ["Gamma"])
 
 
 def v0_notice():

@@ -114,11 +114,15 @@ sheet-ja|prep/demos/console-v0/console.py|        ja = lang == "ja"|        ja =
 ja-filing|prep/demos/console-v0/office.js| filing:"整理は、このパソコンでの便宜で、記録の一部ではありません。記録は、現場の担当者の鍵(またはその鍵にあなたがつけた呼び名)と、確認の署名のファイルにこのパソコンがつけている日付の月で分けられます。記録には場所も日付もありません。写しや復元で、ファイルの日付が変わることがあります。呼び名をつける前や変える前に整理した記録は、そのままの場所に残ります。",| filing2x:"",|JobRecords.test_every_sentence_of_the_job_pages_is_there_in_japanese_and_english
 ja-receive|prep/demos/console-v0/app.js| rjin:"コンソールを始めるときにピンのファイルが渡されなかったので、鍵はこのフォルダの中から取りました。つまり、このフォルダが自分の鍵を自分で保証しています。手元の鍵と照らすには、--pin-operator、--pin-contact、--chain をつけてコンソールを始めてください。",||JobRecords.test_every_sentence_of_the_job_pages_is_there_in_japanese_and_english
 pins-together|prep/demos/console-v0/console.py|    if given and len(given) != 6:|    if False:|JobRecords.test_receive_pins_inside_the_folder_or_only_some_of_them_are_refused_at_start
-pins-outside|prep/demos/console-v0/console.py|            if os.path.commonpath([os.path.realpath(f), top]) == top:|            if False:|JobRecords.test_receive_pins_inside_the_folder_or_only_some_of_them_are_refused_at_start
+pins-outside|prep/demos/console-v0/console.py|            if inside(f, a.receive):|            if False:|JobRecords.test_receive_pins_inside_the_folder_or_only_some_of_them_are_refused_at_start
 label-filed-folder|prep/demos/console-v0/console.py|                if labels.get(key) != label and any(fold_name(n) == fold_name(label) for n in self.filed_names()):|                if False:|JobRecords.test_a_label_may_not_name_a_folder_already_filed_for_another_key
 labels-dup|prep/demos/console-v0/console.py|                or len({fold_name(v) for v in j.values()}) != len(j):|                or False:|JobRecords.test_a_labels_file_with_two_labels_that_fold_alike_is_unreadable
 label-invisible|prep/demos/console-v0/console.py|    if invisible(label):|    if False:|JobRecords.test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name
 holder-invisible|prep/demos/console-v0/console.py|        if holder is not None and (not HOLDER_NAME.fullmatch(holder) or holder.strip() != holder or invisible(holder)):|        if holder is not None and (not HOLDER_NAME.fullmatch(holder) or holder.strip() != holder):|JobRecords.test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name
+pins-by-inode|prep/demos/console-v0/console.py|            if (st.st_dev, st.st_ino) == (top.st_dev, top.st_ino):|            if p == os.path.realpath(folder):|JobRecords.test_receive_pins_inside_the_folder_or_only_some_of_them_are_refused_at_start
+label-folder-owner|prep/demos/console-v0/console.py|                    why = self.label_folder_problem(label, row["site"][0]) if label else None|                    why = None|JobRecords.test_a_hand_edited_label_never_files_two_keys_into_one_folder
+label-folder-claim|prep/demos/console-v0/console.py|                        self.claim_label_folder(label, row["site"][0])|                        pass|JobRecords.test_a_hand_edited_label_never_files_two_keys_into_one_folder
+invisible-marks|prep/demos/console-v0/console.py|               or c in "\u115f\u1160\u3164\uffa0\u2800" for c in unicodedata.normalize("NFC", text))|               or False for c in text)|JobRecords.test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name
 CONTROLS
 echo "controls: $n"
 sleep 1

@@ -113,6 +113,7 @@ SHEET_SAY = ("On the countersign page, under \u201cWho signed it first\u201d, yo
              "call us on a number you already have.")
 LABELS_NAME = "labels.json"  # the firm's own names for contact keys: a local list, never signed, never sent
 MAX_LABELS = 500
+SITE_KEY_NAME = ".site-key"  # in filed/<label>/: the contact key that label's folder was made for
 LABEL = re.compile(r"[^/\\\x00-\x1f\x7f:]{1,64}")
 ED_KEY = re.compile(r"tet-ed25519:[0-9a-f]{64}")
 HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,80}")  # the key sheet's name, as the firm types it
@@ -630,7 +631,10 @@ class Console:
                     month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, cs[0])).st_mtime))
                     label = labels.get(row["site"][0])
                     dest_names = [FILED, label if label else "site-" + row["site_hex"][:16], month, names[-1]]
-                    why = self.filing_path(dest_names[:-1])
+                    why = self.label_folder_problem(label, row["site"][0]) if label else None
+                    why = why or self.filing_path(dest_names[:-1])
+                    if why is None and label:
+                        self.claim_label_folder(label, row["site"][0])
                     dest = os.path.join(self.records, *dest_names)
                     if why is None and os.path.lexists(dest):
                         why = "a folder of that name is already filed there"
@@ -690,6 +694,28 @@ class Console:
                 or len({fold_name(v) for v in j.values()}) != len(j):
             return None
         return j
+
+    def label_folder_problem(self, label, key):
+        """Why records of key may not be filed in filed/<label>, or None. The folder holds SITE_KEY_NAME, the key it
+        was made for; a folder made for another key, or not by this console, is refused."""
+        d = os.path.join(self.records, FILED, label)
+        if not os.path.lexists(d):
+            return None
+        raw = read_small(os.path.join(d, SITE_KEY_NAME), 200)
+        if raw != (key + "\n").encode():
+            return (f"records/filed/{label} holds records of another site key, or was not made by this console; "
+                    "give this site another label")
+        return None
+
+    def claim_label_folder(self, label, key):
+        """Write SITE_KEY_NAME in a label's filing folder the first time a record is filed there."""
+        q = os.path.join(self.records, FILED, label, SITE_KEY_NAME)
+        try:
+            fd = os.open(q, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            return
+        with os.fdopen(fd, "w") as f:
+            f.write(key + "\n")
 
     def filed_names(self):
         try:
@@ -757,13 +783,35 @@ class Console:
                 "</main></body></html>").encode()
 
 
+def inside(path, folder):
+    """Whether path lies in folder, by device and inode of each parent (not by spelling: a volume that ignores
+    case or Unicode form opens one folder under several names)."""
+    try:
+        top = os.stat(folder)
+    except OSError:
+        return False
+    p = os.path.realpath(path)
+    while True:
+        try:
+            st = os.stat(p)
+            if (st.st_dev, st.st_ino) == (top.st_dev, top.st_ino):
+                return True
+        except OSError:
+            pass
+        up = os.path.dirname(p)
+        if up == p:
+            return False
+        p = up
+
+
 def fold_name(n):
     return unicodedata.normalize("NFD", n).casefold()
 
 
 def invisible(text):
     """A character that is not seen as written: format (direction, zero width), or a space other than U+0020."""
-    return any(unicodedata.category(c) in ("Cf", "Zl", "Zp") or (unicodedata.category(c) == "Zs" and c != " ") for c in text)
+    return any(unicodedata.category(c) in ("Cf", "Zl", "Zp", "Mn", "Me", "Cn", "Co", "Cs") or (unicodedata.category(c) == "Zs" and c != " ")
+               or c in "\u115f\u1160\u3164\uffa0\u2800" for c in unicodedata.normalize("NFC", text))
 
 
 def label_problem(label):
@@ -1031,9 +1079,8 @@ def main():
     if given and len(given) != 6:
         sys.exit("--pin-operator, --pin-contact and --chain go together: give all three, or none")
     if given:
-        top = os.path.realpath(a.receive)
         for f in given[1::2]:
-            if os.path.commonpath([os.path.realpath(f), top]) == top:
+            if inside(f, a.receive):
                 sys.exit(f"{f}: a pin or chain file given with --receive must be kept outside the folder it checks")
     if not os.path.isfile(a.tet_cli):
         sys.exit("tet-cli not found: set TET_CLI or give --tet-cli")

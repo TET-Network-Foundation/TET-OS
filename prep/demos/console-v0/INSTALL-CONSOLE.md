@@ -75,7 +75,8 @@ The list shows at most 200 records at a time (the oldest ones) and says so when 
   it is never shown in place of the key: the row shows "Site key (signed)" and "Your own label (not
   signed)" on separate lines. Two keys cannot have the same label. A label may not be `filed` or start
   with `site-`, and may not hold `/`, `\` or `:`. Records filed before you gave or changed a label stay
-  where they are. If `labels.json` cannot be read, nothing is filed and nothing is written over it.
+  where they are. If `labels.json` cannot be read, nothing is filed and nothing is written over it. A label's folder holds a small file, `.site-key`, naming the key it was made for; a record of another
+  key is never filed into it.
 - "Month" is the date this computer gives `countersigned.json` (a copy or a restore can change it).
   It is not signed.
 
