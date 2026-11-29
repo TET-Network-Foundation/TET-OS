@@ -549,7 +549,7 @@ class Console:
     def check_job(self, names, path):
         """One row, its state worked out by jobrecord.py check alone: countersigned, ours-only, refused or
         unreadable, with the checker's own lines."""
-        row = {"path": names, "name": names[-1], "filed": names[0] == FILED and len(names) > 1}
+        row = {"path": names, "name": names[-1], "filed": names[0].casefold() == FILED and len(names) > 1}
         try:
             row["date"] = time.strftime("%Y-%m-%d", time.localtime(os.lstat(os.path.join(path, "record.bin")).st_mtime))
         except OSError:
@@ -580,32 +580,63 @@ class Console:
     def file_jobs(self):
         """Move each countersigned job folder that is not filed yet to filed/<site>/<YYYY-MM>/<name>. Each is
         checked again now; nothing the checker does not read as countersigned moves. A move is a rename on
-        the same disk: no byte is rewritten, and every file's SHA-256 is compared before and after."""
+        the same disk: no byte is rewritten, and every file's SHA-256 is compared before and after. Every
+        folder on the way to the destination must be a plain folder (never a link, never a record folder);
+        at most MAX_JOBS folders are filed per press, and the answer names how many were not reached."""
         self.need_notebook()
         moved, left = [], []
         with self.lock:
-            for names, path in self.job_folders():
-                if names[0] == FILED:
-                    continue
+            todo = [(n, p) for n, p in self.job_folders() if n[0].casefold() != FILED]
+            for names, path in todo[:MAX_JOBS]:
                 row = self.check_job(names, path)
                 if row["state"] != "countersigned":
                     left.append({"path": names, "state": row["state"]})
                     continue
-                cs = [n for n in os.listdir(path) if COUNTERSIGNED_NAME.fullmatch(n)]
-                month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, cs[0])).st_mtime))
-                dest_names = [FILED, "site-" + row["site_hex"][:16], month, names[-1]]
-                dest = os.path.join(self.records, *dest_names)
-                if os.path.lexists(dest):
-                    left.append({"path": names, "state": "countersigned", "why": "a folder of that name is already filed there"})
+                try:
+                    cs = [n for n in os.listdir(path) if COUNTERSIGNED_NAME.fullmatch(n)]
+                    month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, cs[0])).st_mtime))
+                    dest_names = [FILED, "site-" + row["site_hex"][:16], month, names[-1]]
+                    why = self.filing_path(dest_names[:-1])
+                    dest = os.path.join(self.records, *dest_names)
+                    if why is None and os.path.lexists(dest):
+                        why = "a folder of that name is already filed there"
+                    if why is None:
+                        before = tree_sha256(path)  # raises before any move if the folder holds a special file
+                        os.rename(path, dest)
+                except (OSError, ValueError) as e:
+                    why = str(e) if isinstance(e, ValueError) else f"could not be moved ({e.strerror or 'error'})"
+                if why is not None:
+                    left.append({"path": names, "state": "countersigned", "why": why})
                     continue
-                before = tree_sha256(path)
-                os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
-                os.rename(path, dest)
-                after = tree_sha256(dest)
-                moved.append({"from": names, "to": dest_names, "files": len(after), "same": before == after})
-                print(f"filed {'/'.join(names)} -> {'/'.join(dest_names)} ({len(after)} files, "
-                      f"{'every SHA-256 the same' if before == after else 'A FILE CHANGED'})", flush=True)
-        return {"moved": moved, "left": left}
+                try:
+                    after = tree_sha256(dest)
+                except (OSError, ValueError):
+                    after = None
+                same = before == after
+                n = len(after) if after is not None else len(before)
+                moved.append({"from": names, "to": dest_names, "files": n, "same": same})
+                print(f"filed {'/'.join(names)} -> {'/'.join(dest_names)} ({n} files, "
+                      f"{'every SHA-256 the same' if same else 'A FILE CHANGED OR COULD NOT BE READ'})", flush=True)
+        return {"moved": moved, "left": left, "max": MAX_JOBS, "not_reached": max(0, len(todo) - MAX_JOBS)}
+
+    def filing_path(self, names):
+        """Make records/<names...> one plain folder at a time; the reason it cannot be used, or None. A link,
+        a file or a record folder anywhere on the way is refused, so a move never leaves the records folder
+        and never lands inside another record."""
+        p = self.records
+        for n in names:
+            p = os.path.join(p, n)
+            shown = "/".join(os.path.relpath(p, self.records).split(os.sep))
+            try:
+                os.mkdir(p, 0o700)
+            except FileExistsError:
+                pass
+            st = os.lstat(p)
+            if not stat.S_ISDIR(st.st_mode):
+                return f"records/{shown} is not a plain folder"
+            if os.path.lexists(os.path.join(p, "record.bin")):
+                return f"records/{shown} is a record folder"
+        return None
 
     def key_sheet(self):
         self.need_notebook()
@@ -658,8 +689,11 @@ def tree_sha256(d):
             if os.path.islink(q):
                 out[rel] = "link:" + os.readlink(q)
                 continue
+            if not stat.S_ISREG(os.lstat(q).st_mode):
+                raise ValueError(f"holds {rel}, which is not a plain file; not filed")
             h = hashlib.sha256()
-            with open(q, "rb") as f:
+            fd = os.open(q, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as f:
                 while chunk := f.read(1 << 20):
                     h.update(chunk)
             out[rel] = h.hexdigest()

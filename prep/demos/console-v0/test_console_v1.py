@@ -246,6 +246,67 @@ class JobRecords(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(cs, "record.bin")))
         self.assertEqual(os.listdir(there), [])
 
+    def site_dir(self):
+        return "site-" + self.site_ed.split(":")[1][:16]
+
+    def test_filing_never_follows_a_link_out_of_the_records_folder(self):
+        cs = self.put(self.cs, "cs1")
+        outside = os.path.join(self.tmp, "outside")
+        os.makedirs(outside)
+        os.symlink(outside, os.path.join(self.records, "filed"))
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j["moved"]), (200, []))
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": "records/filed is not a plain folder"}])
+        self.assertEqual(os.listdir(outside), [])
+        self.assertTrue(os.path.isfile(os.path.join(cs, "record.bin")))
+
+    def test_filing_never_moves_a_record_into_another_record(self):
+        cs = self.put(self.cs, "cs1")
+        stamp(os.path.join(cs, "countersigned.json"), 2026, 3, 15)
+        other = os.path.join(self.records, "filed", self.site_dir())
+        os.makedirs(os.path.dirname(other))
+        shutil.copytree(self.ours, other)  # a record folder sitting where the site folder would be
+        before = sha_tree(other)
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j["moved"]), (200, []))
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": f"records/filed/{self.site_dir()} is a record folder"}])
+        self.assertEqual(sha_tree(other), before)
+
+    def test_a_record_named_like_the_filed_folder_is_never_written_into(self):
+        top = self.put(self.cs, "Filed")
+        self.put(self.cs, "cs1")
+        before = sha_tree(top)
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual(st, 200, j)
+        self.assertEqual(sorted(os.listdir(top)), sorted(os.listdir(self.cs)))
+        self.assertEqual(sha_tree(top), before)
+        self.assertNotIn(["Filed"], [m["from"] for m in j["moved"]])
+
+    def test_a_record_holding_a_special_file_stays_and_filing_goes_on(self):
+        odd = self.put(self.cs, "a-odd")
+        os.mkfifo(os.path.join(odd, "pipe"))
+        self.put(self.cs, "b-cs")
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual(st, 200, j)
+        self.assertEqual(j["left"], [{"path": ["a-odd"], "state": "countersigned", "why": "holds pipe, which is not a plain file; not filed"}])
+        self.assertEqual([m["from"] for m in j["moved"]], [["b-cs"]])
+        self.assertTrue(os.path.isdir(odd))
+
+    def test_filing_names_its_bound(self):
+        import console as C
+        self.put(self.ours, "a")
+        self.put(self.ours, "b")
+        keep, C.MAX_JOBS = C.MAX_JOBS, 1
+        try:
+            j = C.Console(self.work, self.records, v0.TET_CLI, notebook=self.firm).file_jobs()
+        finally:
+            C.MAX_JOBS = keep
+        self.assertEqual((len(j["left"]), j["max"], j["not_reached"]), (1, 1, 1))
+
     # ── the key sheet and the pages ────────────────────────────────────────────────────────
 
     def test_the_key_sheet_holds_the_pin_lines_the_date_and_the_sentence_and_no_words(self):

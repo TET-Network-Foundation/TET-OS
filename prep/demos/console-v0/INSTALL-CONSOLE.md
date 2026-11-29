@@ -56,15 +56,19 @@ The list shows at most 200 records at a time (the oldest ones) and says so when 
 
 - Each record is checked again at the moment it is filed. Only records the checker reads as
   countersigned move. Records in any other state stay where they are.
-- A move does not open or change any file. The console takes the SHA-256 of every file before and after
+- A move does not change any file. The console reads each file to take the SHA-256 of every file before and after
   and prints the result. You will see a line such as
   `moved job-12 -> filed/site-2ed86b9a8eabdec1/2026-11/job-12 (7 files, every SHA-256 the same)`.
   The same line appears in the Terminal window.
 - If a folder of the same name is already filed there, nothing is moved, and the page says so.
+- Nothing is moved through a link, into another record folder, or out of the records folder: if any folder
+  on the way (`filed`, the site folder, the month folder) is a link, a file or a record, that record stays
+  where it is and the page names the folder. A record folder holding anything but plain files and folders
+  (for example a link to a device) stays too. One press files at most 200 records; press again for more.
 - "Site" is the site contact's key, not the site's name: the record holds no place. Each contact's key
   gets its own folder.
-- "Month" is the date this computer gives `countersigned.json` (usually the day you put it in the
-  folder). It is not signed.
+- "Month" is the date this computer gives `countersigned.json` (a copy or a restore can change it).
+  It is not signed.
 
 ## The key sheet
 
