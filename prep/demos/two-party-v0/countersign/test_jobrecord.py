@@ -251,14 +251,73 @@ class JobRecord(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertNotIn("VERDICT:", r.stdout)
 
-    def make_cli(self, log_name, jobrecord=os.path.join(HERE, "jobrecord.py"), env=None):
+    def unstartable_clis(self):
+        """(name, TET_CLI value, cwd) for each way tet-cli cannot be started; None unsets TET_CLI."""
+        d = tempfile.mkdtemp(dir=self.t)
+        dangling = os.path.join(d, "dangling")
+        os.symlink(os.path.join(d, "gone"), dangling)
+        no_interp = os.path.join(d, "no-interpreter")
+        with open(no_interp, "w") as f:
+            f.write("#!/nonexistent/interpreter\n")
+        os.chmod(no_interp, 0o755)
+        not_exec = os.path.join(d, "not-executable")
+        shutil.copyfile(FAULTY, not_exec)
+        os.chmod(not_exec, 0o644)
+        return [("missing", os.path.join(d, "missing", "tet-cli"), None), ("dangling symlink", dangling, None),
+                ("missing interpreter", no_interp, None), ("not executable", not_exec, None),
+                ("unset, default path missing", None, d)]
+
+    def test_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_verdict(self):
+        forged = self.copy("forged-unstartable")
+        f = self.load(forged, "countersigned.json")
+        f["contact"] = self.load(self.other, "countersigned.json")["contact"]
+        self.save(forged, "countersigned.json", f)
+        for name, cli, cwd in self.unstartable_clis():
+            for d in (self.honest, forged):
+                with self.subTest(how=name, folder=os.path.basename(d)):
+                    env = {k: v for k, v in os.environ.items() if k != "TET_CLI"}
+                    if cli is not None:
+                        env["TET_CLI"] = cli
+                    r = subprocess.run([sys.executable, os.path.join(HERE, "jobrecord.py"), "check", d],
+                                       capture_output=True, text=True, env=env, cwd=cwd)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertNotIn("VERDICT:", r.stdout)
+                    self.assertIn("the check could not run", r.stderr)
+
+    def test_a_tet_cli_gone_before_the_second_call_gives_exit_2_and_no_verdict(self):
+        d = tempfile.mkdtemp(dir=self.t)
+        link = os.path.join(d, "tet-cli")
+        os.symlink(FAULTY, link)
+        with open(os.path.join(d, "real"), "w") as f:  # the real tet-cli, behind a script that removes the link
+            f.write(f'#!/bin/sh\nrm -f "{link}"\nexec "{os.path.abspath(tp.cli())}" "$@"\n')
+        os.chmod(os.path.join(d, "real"), 0o755)
+        env = dict(os.environ, TET_CLI=link, REAL_TET_CLI=os.path.join(d, "real"), STUB_DIR=d, DIE_AT="0", DIE_HOW="none")
+        r = subprocess.run([sys.executable, os.path.join(HERE, "jobrecord.py"), "check", self.honest],
+                           capture_output=True, text=True, env=env)
+        with open(os.path.join(d, "n")) as f:
+            self.assertEqual(f.read().strip(), "1", "the first call ran, the second found no tet-cli")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("VERDICT:", r.stdout)
+
+    def test_make_with_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_folder(self):
+        for name, cli, cwd in self.unstartable_clis():
+            with self.subTest(how=name):
+                env = {k: v for k, v in os.environ.items() if k != "TET_CLI"}
+                if cli is not None:
+                    env["TET_CLI"] = cli
+                r, out = self.make_cli("job.log", env=env, cwd=cwd)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("make could not run", r.stderr)
+                self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
+
+    def make_cli(self, log_name, jobrecord=os.path.join(HERE, "jobrecord.py"), env=None, cwd=None):
         """jobrecord.py make, run as the operator runs it, for a log named log_name: (result, out folder)."""
         d = tempfile.mkdtemp(dir=self.t)
         with open(os.path.join(d, log_name), "wb") as f:
             f.write(LOG)
         out = os.path.join(d, "handover")
         r = subprocess.run([sys.executable, jobrecord, "make", self.A, os.path.join(d, log_name), "--summary", "box 7 placed",
-                            "--out", out], capture_output=True, text=True, env=env)
+                            "--out", out], capture_output=True, text=True, env=env, cwd=cwd)
         return r, out
 
     def test_make_through_a_symlinked_path_writes_the_page(self):

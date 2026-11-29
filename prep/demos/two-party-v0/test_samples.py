@@ -319,6 +319,23 @@ class Samples(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertNotIn("SIGNATURES:", r.stdout)
 
+    def test_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_verdict(self):
+        d = tempfile.mkdtemp(dir=self.t)
+        link = os.path.join(d, "tet-cli")
+        os.symlink(FAULTY, link)
+        with open(os.path.join(d, "real"), "w") as f:  # the real tet-cli, behind a script that removes the link
+            f.write(f'#!/bin/sh\nrm -f "{link}"\nexec "{os.path.abspath(tp.cli())}" "$@"\n')
+        os.chmod(os.path.join(d, "real"), 0o755)
+        for how, env in (("missing", dict(os.environ, TET_CLI=os.path.join(d, "missing", "tet-cli"))),
+                         ("gone before the second call", dict(os.environ, TET_CLI=link, REAL_TET_CLI=os.path.join(d, "real"),
+                                                              STUB_DIR=d, DIE_AT="0", DIE_HOW="none"))):
+            with self.subTest(how=how):
+                r = subprocess.run([sys.executable, SAMPLES, "check", self.folder("honest-1")], capture_output=True,
+                                   text=True, env=env)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("SIGNATURES:", r.stdout)
+                self.assertIn("cannot check: tet-cli not found", r.stderr)
+
     def test_make_refuses_an_existing_folder(self):
         rc, out, _ = run("make", self.set)
         self.assertEqual((rc, out.strip()), (2, f"{self.set} exists; make writes a new folder"))

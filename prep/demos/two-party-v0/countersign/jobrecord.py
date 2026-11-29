@@ -280,14 +280,14 @@ def main(argv=None):
         rc, text = check(a.folder, a.pin_operator, a.pin_contact, a.chain)
         sys.stdout.write(text)
         return rc
-    except tp.ToolFault as e:  # tet-cli gave no readable answer: no verdict, exit 2
-        print(f"the check could not run: {e}", file=sys.stderr)
+    except tp.ToolFault as e:  # tet-cli missing, or gave no readable answer: no verdict, exit 2
+        print(f"{'make' if a.cmd == 'make' else 'the check'} could not run: {e}", file=sys.stderr)
         return 2
     except (Refused, nb.Fail) as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     except Exception as e:  # noqa: BLE001 - a fault of the tool, not a verdict
-        print(f"the check could not run: {e.__class__.__name__}", file=sys.stderr)
+        print(f"{'make' if a.cmd == 'make' else 'the check'} could not run: {e.__class__.__name__}", file=sys.stderr)
         return 2
 
 

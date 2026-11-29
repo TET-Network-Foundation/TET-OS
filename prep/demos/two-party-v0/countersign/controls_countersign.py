@@ -88,6 +88,17 @@ CONTROLS = [
      "    if rc == 1 and (any(", "    if rc != 0 or (any(", ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict"]),
     ("check reports a tool fault as a refusal, exit 1", PY,
      "    except tp.ToolFault as e:", "    except ZeroDivisionError as e:", ["test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict", "test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_countersign"]),
+    # A tet-cli that cannot be started: exit 2 and no verdict, for check and for make.
+    ("a tet-cli that cannot be started is reported as a refusal, exit 1", "../twoparty.py",
+     "nb.run_cli = run_cli\n", "\n",
+     ["test_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_verdict",
+      "test_a_tet_cli_gone_before_the_second_call_gives_exit_2_and_no_verdict",
+      "test_make_with_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_folder"]),
+    ("the runner passes notebook's plain Fail through", "../twoparty.py",
+     '        raise ToolFault(f"{e}; nothing was judged") from e\n', "        raise\n",
+     ["test_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_verdict",
+      "test_a_tet_cli_gone_before_the_second_call_gives_exit_2_and_no_verdict",
+      "test_make_with_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_folder"]),
     # make and the countersign page.
     ("build_page.mjs compares its path without resolving a symlink", "build_page.mjs",
      "process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)",

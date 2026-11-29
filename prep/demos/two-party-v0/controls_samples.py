@@ -18,6 +18,9 @@ TOOLS = os.path.normpath(os.path.join(HERE, "..", "..", "..", "tools"))
 
 # (what the control does, file, old text, new text, tests that must fail)
 CONTROLS = [
+    ("samples.py reports a tet-cli that cannot be started as a refusal, exit 1", "samples.py",
+     "        sys.exit(2)\n    except Exception as e:", "        sys.exit(1)\n    except Exception as e:",
+     ["test_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_verdict"]),
     # A tet-cli that gives no readable answer, one way of reading it back in at a time.
     ("a tool fault read as an answer: any tet-cli result is taken", "twoparty.py",
      '    raise ToolFault(f"tet-cli agent verify gave no readable answer (exit {rc}); nothing was judged")\n', "    return rc, out\n",

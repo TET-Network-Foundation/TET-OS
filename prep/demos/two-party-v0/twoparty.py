@@ -536,9 +536,22 @@ def verify_bytes(cli, cenv, sig_bytes, payload_bytes, shown):
     raise ToolFault(f"tet-cli agent verify gave no readable answer (exit {rc}); nothing was judged")
 
 
-# shortcut: replaces notebook's verifier for every call in this process (check_chain takes no verifier),
-# remove once notebook.py classifies tool faults itself.
+_nb_run_cli = nb.run_cli
+
+
+def run_cli(cli, argv, env_extra=None):
+    """notebook.run_cli, but a tet-cli that cannot be started raises ToolFault, not a plain nb.Fail that a
+    caller could print as a refusal of the folder. nb.run_cli raises Fail only when the start fails."""
+    try:
+        return _nb_run_cli(cli, argv, env_extra)
+    except nb.Fail as e:
+        raise ToolFault(f"{e}; nothing was judged") from e
+
+
+# shortcut: replaces notebook's verifier and its tet-cli runner for every call in this process (check_chain
+# and sign take neither as a parameter), remove once notebook.py classifies tool faults itself.
 nb.verify_bytes = verify_bytes
+nb.run_cli = run_cli
 
 
 # ── encoding ──────────────────────────────────────────────────────────────────────────────────
