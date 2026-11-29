@@ -299,9 +299,17 @@ def parse_chain(b, shown):
 
 
 def notebook_chain(d):
-    """The chain a notebook signs for, read through read_input(). notebook.py hands its chain.json to
-    tet-cli as written, so a notebook whose genesis hash is not written "0x" + 64 lowercase hex signs its
-    entries for a string tet-core does not derive; such a notebook is refused by name, not signed for."""
+    """The chain a notebook names, read through the one entry (read_input, parse_chain): its genesis hash
+    with or without one leading 0x, anything else refused by name. For a caller that signs with this
+    environment itself, never through notebook.py."""
+    shown = os.path.join(os.path.basename(os.path.normpath(d)), "chain.json")
+    return parse_chain(read_input(os.path.join(d, "chain.json"), shown, "record"), shown)
+
+
+def notebook_signing_chain(d):
+    """notebook_chain(d), for the calls where notebook.py signs (make, sign, append). notebook.py hands its
+    chain.json to tet-cli as written, so a notebook whose genesis hash is not written "0x" + 64 lowercase
+    hex signs its entries for a string tet-core does not derive; such a notebook is refused by name."""
     path = os.path.join(d, "chain.json")
     shown = os.path.join(os.path.basename(os.path.normpath(d)), "chain.json")
     b = read_input(path, shown, "record")
@@ -681,7 +689,7 @@ def next_position(d):
 def make(dir1, dir2, agreed, summary, permit=None):
     """The record two notebooks would agree on now: both pins, each side's next position. permit is
     (folder holding it, permit id) or None."""
-    if notebook_chain(dir1) != notebook_chain(dir2):
+    if notebook_signing_chain(dir1) != notebook_signing_chain(dir2):
         raise Refused("record: the two notebooks sign for two different chains")
     sides = sorted([dir1, dir2], key=lambda d: pin_of(d)[0])
     rec = {}
@@ -756,7 +764,7 @@ def sign(d, record, scratch, peer_pin, agreed, summary, permit):
     this notebook at the position it is at now, names the counterparty this side pinned, carries the
     agreed hash this side computed, the summary this side was given and the permit this side means
     (None, or ("me" | "them", permit id)), and the position is not reserved for another record."""
-    notebook_chain(d)
+    notebook_signing_chain(d)
     rec = decode(record)
     me = party_of(rec, pin_of(d))
     if me is None:
@@ -826,7 +834,7 @@ def append(d, record, sigs, peer_pin):
     them = "b" if me == "a" else "a"
     if (rec[them + ".ed"], rec[them + ".ml"]) != tuple(peer_pin):
         raise Refused("append: the record does not name the pinned counterparty")
-    cenv = notebook_chain(d)
+    cenv = notebook_signing_chain(d)
     for p, pin in ((me, pin_of(d)), (them, tuple(peer_pin))):
         why = signature_problem(record, sigs[p], pin, cenv)
         if why:

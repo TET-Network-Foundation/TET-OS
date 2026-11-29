@@ -132,16 +132,13 @@ def write_folder(d, log, rec, record, env, ed, ml, out):
     with open(os.path.join(out, "record.bin"), "wb") as f:
         f.write(record)
     sig = os.path.join(out, "sig-operator.json")
-    try:
-        nb.sign(tp.cli(), d, os.path.join(out, "record.bin"), JOB_TYPE, out=sig)
-    except tp.ToolFault:
-        raise
-    except nb.Fail as e:
-        # shortcut: notebook.sign says "signing failed" only when tet-cli ran and exited non-zero; its other
-        # Fail (a device.key others can read) stays a refusal. Upgrade when notebook.py classifies tool faults.
-        if not str(e).startswith("signing failed"):
-            raise
-        raise tp.ToolFault(f"tet-cli agent sign gave no signature ({e})") from e
+    # Signed under env, the chain read at the one entry ("0x" + 64 lowercase hex for tet-cli), not through
+    # notebook.sign, which hands tet-cli the notebook's chain.json as written. read_phrase's Fail (a device.key
+    # others can read) stays a refusal; a tet-cli that cannot start raises ToolFault in run_cli.
+    argv = ["agent", "sign", "--in", os.path.join(out, "record.bin"), "--payload-type", JOB_TYPE, "--out", sig]
+    rc, _, err = nb.run_cli(tp.cli(), argv, {**env, "TET_MNEMONIC": nb.read_phrase(d)})
+    if rc != 0:
+        raise tp.ToolFault(f"tet-cli agent sign gave no signature (signing failed: {err.strip()[-300:]})")
     # tet-cli's exit 0 is not taken on its word: the folder is made only around a signature that verifies.
     try:
         why = envelope_problem(record, tp.read_input(sig, "sig-operator.json", "envelope"), JOB_TYPE, (ed, ml), env, "operator")
