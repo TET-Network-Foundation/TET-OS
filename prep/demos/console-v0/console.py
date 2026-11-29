@@ -77,7 +77,9 @@ MAX_LIST = 200
 MAX_ENTRIES = 20000  # a hand-over folder, counted before the check tool copies it
 MAX_BYTES = 64 * 2**20
 # The check tool runs one tet-cli per record (about 0.17 s each), so a folder holding more records than
-# this is refused before the tool starts, with the number in the refusal, never left to time out.
+# this is refused before the tool starts, with the number in the refusal. A check under the bound can
+# still pass TOOL_S on a slow computer (1000 records took about 200 s on the test machine); it is then
+# stopped and answered 504 "timeout", which the page names.
 MAX_RECORDS = 1000
 RECORD_FILE = re.compile(r"[0-9]+\.json")  # notebook.py's own name for a record
 FINISHED = re.compile(r"^(AGREE|MISMATCH)  ", re.M)
@@ -471,9 +473,15 @@ class Console:
         for log in logs:
             rec = os.path.join(log, "records")
             try:
-                if not os.path.islink(rec):
-                    with os.scandir(rec) as it:
-                        n += sum(1 for e in it if RECORD_FILE.fullmatch(e.name))
+                st = os.lstat(rec)
+            except OSError:
+                continue  # no records/ is the tool's to report, in its own words
+            # the tool lists records/ itself; a records/ that is not a plain folder is refused, never counted around
+            if not stat.S_ISDIR(st.st_mode):
+                raise Refused(409, "not-record", "records/ in this folder is not a plain folder")
+            try:
+                with os.scandir(rec) as it:
+                    n += sum(1 for e in it if RECORD_FILE.fullmatch(e.name))
             except OSError:
                 pass  # a folder that cannot be listed is the tool's to report, in its own words
         if n > MAX_RECORDS:

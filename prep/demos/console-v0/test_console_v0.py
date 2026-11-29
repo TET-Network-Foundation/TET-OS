@@ -40,7 +40,12 @@ test's temp folder; no assertion message prints a response that could hold a phr
     naming the bound; a name with a control character is refused (in a request, inside a hand-over
     folder, and as the folder given to --receive); a registry with a third key's pin is refused; a VALID
     hand-over says each log may be missing its newest records; --receive checks the folder the system
-    opens for "<link>/..".
+    opens for "<link>/..";
+  - through the running console: a record folder or a hand-over log whose records/ is a link or a file
+    is refused ("not-record") before any tool runs, and a folder over the record bound is refused with
+    the bound named; a tool answer without its verdict line is a tool failure even when its other lines
+    read as reasons; each check's table on the page has a message, in English and Japanese, for a check
+    that ran out of time and for each refusal above.
 
 Not judged here: the tools' own checks (their tests judge them); what a program running as this user
 can read (the key file is readable by it); the page's look (browser_check.mjs, run by hand).
@@ -935,6 +940,67 @@ class Bounds(unittest.TestCase):
         with self.assertRaises(cm.Refused) as e:
             con.check_record(["big"])
         self.assertEqual((e.exception.why, len(ran)), ("tool", 1))
+
+
+class RecordShapes(Base):
+    """Through console.py as a user starts it, with the real tools: the record bound and the shape of records/."""
+
+    def test_a_records_folder_that_is_not_a_plain_folder_is_refused_before_any_tool_runs(self):
+        rec = os.path.join(self.records, self.machine()[0])
+        moved = os.path.join(self.tmp, "elsewhere")
+        shutil.move(os.path.join(rec, "records"), moved)
+        os.symlink(moved, os.path.join(rec, "records"))
+        st, j, _ = self.c.post("/api/record/check", {"path": ["machine-1"]})
+        self.assertEqual((st, (j or {}).get("error")), (409, "not-record"), "a record folder whose records/ is a link")
+        os.unlink(os.path.join(rec, "records"))
+        open(os.path.join(rec, "records"), "w").close()
+        self.assertEqual(self.error_of(self.c.post("/api/record/check", {"path": ["machine-1"]})), (409, "not-record"),
+                         "a record folder whose records/ is a plain file")
+        ho = os.path.join(self.records, self.handover()[0])
+        log = sorted(n for n in os.listdir(ho) if n.startswith("aircraft-"))[0]
+        shutil.move(os.path.join(ho, log, "records"), os.path.join(self.tmp, "elsewhere-ho"))
+        os.symlink(os.path.join(self.tmp, "elsewhere-ho"), os.path.join(ho, log, "records"))
+        self.assertEqual(self.error_of(self.c.post("/api/handover/check", {"path": ["handover-1"]})), (409, "not-record"),
+                         "a hand-over log whose records/ is a link")
+
+    def test_a_record_folder_over_the_bound_is_refused_by_the_running_console(self):
+        bound = console_module().MAX_RECORDS
+        recs = os.path.join(self.records, self.machine()[0], "records")
+        have = [n for n in os.listdir(recs) if re.fullmatch(r"[0-9]+\.json", n)]
+        for i in range(len(have) + 1, bound + 2):
+            shutil.copyfile(os.path.join(recs, "1.json"), os.path.join(recs, f"{i}.json"))
+        self.assertEqual(len([n for n in os.listdir(recs) if re.fullmatch(r"[0-9]+\.json", n)]), bound + 1)
+        t0 = time.time()
+        st, j, _ = self.c.post("/api/record/check", {"path": ["machine-1"]})
+        self.assertEqual((st, (j or {}).get("error")), (409, "too-many-records"))
+        self.assertIn(str(bound), j["detail"])
+        self.assertLess(time.time() - t0, 5, "the refusal came after a tool ran")
+
+
+class ToolOutput(unittest.TestCase):
+    def test_an_answer_without_its_verdict_line_is_a_tool_failure_even_with_lines_that_read_as_reasons(self):
+        # the real tool's stop without a verdict is ToolAnswers.test_a_tool_that_stops_without_a_verdict_is_not_read_as_invalid;
+        # this one holds the verdict-line check alone, with output a reason parser would accept
+        cm = console_module()
+        tmp = tempfile.mkdtemp(prefix="console-v0-test-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        os.makedirs(os.path.join(tmp, "records", "m", "records"))
+        open(os.path.join(tmp, "records", "m.pin"), "w").close()
+        con = cm.Console(os.path.join(tmp, "work"), os.path.join(tmp, "records"), TET_CLI)
+        con.run = lambda argv, *a, **k: (1, "checking 3 records\n  record 2: signature does not verify\n", "Traceback: stopped")
+        with self.assertRaises(cm.Refused) as e:
+            con.check_record(["m"])
+        self.assertEqual(e.exception.why, "tool")
+
+
+class PageMessages(unittest.TestCase):
+    def test_every_check_refusal_has_its_own_message_in_english_and_japanese(self):
+        need = {"timeout", "not-record", "too-many-records", "tool", "unreadable", "path"}
+        tables = re.findall(r"^ (s4f|s5f|rf):(\{.*?\}),$", open(os.path.join(HERE, "app.js"), encoding="utf-8").read(), re.M)
+        self.assertEqual(sorted(t for t, _ in tables), ["rf", "rf", "s4f", "s4f", "s5f", "s5f"])  # en and ja
+        for name, body in tables:
+            missing = need - set(json.loads(body))
+            self.assertEqual(missing, set(), f"{name}: no message for {sorted(missing)}")
 
 
 class NotConnected(Base):

@@ -8,7 +8,9 @@
 #                    and no rule; test_every_file_that_can_serve_is_a_ruled_server_or_listed must name it
 #   second_listener  the PX4 replay also serves its handler on 0.0.0.0 at a second port; the same
 #                    test must name it for listening on more than its one address
-# Exits 0 only if all three controls failed as they must, 1 if either did not, 2 if tet-cli is missing.
+#   listed_listens   console-v0/controls.sh, listed as not a server, gains a line that starts a server;
+#                    test_the_not_a_server_list_is_not_stale must name it for its listening call
+# Exits 0 only if all four controls failed as they must, 1 if any did not, 2 if tet-cli is missing.
 #
 #   TET_CLI=path/to/tet-cli bash prep/demos/guards/controls_servers.sh
 set -u
@@ -26,6 +28,7 @@ copy() {  # a fresh copy that keeps the repo layout, so the demos still find too
   mkdir -p "$c/prep" "$c/tools"
   rsync -a --exclude __pycache__ "$demos/" "$c/prep/demos/"
   ln -s "$repo/tools/machine-notebook" "$c/tools/machine-notebook"
+  ln -s "$repo/tools/sign-in" "$c/tools/sign-in"  # signin_demo.py imports the sign-in prototype
   echo "$c/prep/demos"
 }
 
@@ -86,6 +89,16 @@ if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q "^AssertionError: Lists dif
   echo "control new_server: FAILED as it must, naming robot-sim/dummy_server.py"
 else
   echo "control new_server: did NOT fail as it must (exit $rc)"; printf '%s\n' "$out" | tail -20; bad=1
+fi
+
+# listed_listens
+d="$(copy listed_listens)"
+printf '%s\n' "python3 -c 'import http.server; http.server.ThreadingHTTPServer((\"0.0.0.0\", 0), http.server.SimpleHTTPRequestHandler).serve_forever()'" >> "$d/console-v0/controls.sh"
+out="$(python3 "$d/guards/test_demo_servers.py" Discovery.test_the_not_a_server_list_is_not_stale 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q "^AssertionError: .*console-v0/controls.sh is listed as not a server .* but names a listening call"; then
+  echo "control listed_listens: FAILED as it must, naming console-v0/controls.sh"
+else
+  echo "control listed_listens: did NOT fail as it must (exit $rc)"; printf '%s\n' "$out" | tail -20; bad=1
 fi
 
 exit $bad

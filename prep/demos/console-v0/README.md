@@ -109,9 +109,13 @@ copies the file can sign as you.
   files it writes are `my.keyid` and `last.json` in `<work>`.
 - It never starts with a records folder that is, holds or sits inside `<work>/.console-temp`, and it
   says so in one line. A port that is taken is named in one line too.
-- It never leaves a check to time out on size: a record folder, or the two logs of a hand-over
+- It never starts a check on too many records: a record folder, or the two logs of a hand-over
   together, holding more than 1000 records is refused before any tool runs, and the refusal names the
-  count and the bound (the state answer gives the bound as `limits.records`).
+  count and the bound (the state answer gives the bound as `limits.records`). A `records/` that is not
+  a plain folder is refused too, before any tool runs.
+- A check under that bound can still run out of time: the console waits 300 s for a tool, and 1000
+  records took about 200 s on the computer it was tested on, so a slower computer can pass the limit.
+  Then the tool is stopped and the page says the check took too long, in English and Japanese.
 - It never runs two clean-ups at once: one console per folder holds `<work>/.console-temp/.lock`, and a
   second console on the same folder does not clean up.
 - It never shows an id as your key before a sign-in with the key file worked in this start, or after
