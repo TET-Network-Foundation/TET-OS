@@ -271,7 +271,7 @@ class JobRecords(unittest.TestCase):
         self.start()
         st, j, _ = self.c.post("/api/jobs/file")
         self.assertEqual((st, j["moved"]), (200, []))
-        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": f"records/filed/{self.site_dir()} is a record folder"}])
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": f"records/filed/{self.site_dir()} is a record folder; rename that folder, then file again"}])
         self.assertEqual(sha_tree(other), before)
 
     def test_a_record_named_like_the_filed_folder_is_never_written_into(self):
@@ -284,6 +284,30 @@ class JobRecords(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(top)), sorted(os.listdir(self.cs)))
         self.assertEqual(sha_tree(top), before)
         self.assertNotIn(["Filed"], [m["from"] for m in j["moved"]])
+        # on a volume that ignores case, records/Filed IS the filed folder: no record can be filed until it is
+        # renamed, and each record names that reason; on one that does not, the other record is filed
+        try:
+            folds = os.path.samefile(top, os.path.join(self.records, "filed"))
+        except OSError:
+            folds = False
+        if folds:
+            self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": "records/filed is a record folder; rename that folder, then file again"}])
+        else:
+            self.assertEqual([m["from"] for m in j["moved"]], [["cs1"]])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read a mode-000 folder")
+    def test_a_record_holding_a_folder_that_cannot_be_read_stays(self):
+        d = self.put(self.cs, "cs1")
+        sub = os.path.join(d, "extra")
+        os.makedirs(sub)
+        open(os.path.join(sub, "note.txt"), "w").close()
+        os.chmod(sub, 0)
+        self.addCleanup(lambda: [os.chmod(os.path.join(top, n), 0o700) for top, ds, _ in os.walk(self.records)
+                                 for n in ds if n == "extra"] or os.path.isdir(sub) and os.chmod(sub, 0o700))
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j["moved"]), (200, []))
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": "holds a folder that cannot be read (Permission denied); not filed"}])
 
     def test_a_record_holding_a_special_file_stays_and_filing_goes_on(self):
         odd = self.put(self.cs, "a-odd")

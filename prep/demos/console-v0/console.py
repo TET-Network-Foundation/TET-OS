@@ -635,7 +635,7 @@ class Console:
             if not stat.S_ISDIR(st.st_mode):
                 return f"records/{shown} is not a plain folder"
             if os.path.lexists(os.path.join(p, "record.bin")):
-                return f"records/{shown} is a record folder"
+                return f"records/{shown} is a record folder; rename that folder, then file again"
         return None
 
     def key_sheet(self):
@@ -682,7 +682,9 @@ def plain_file(path):
 def tree_sha256(d):
     """{relative path: SHA-256} of every file under d, links named as links and never followed."""
     out = {}
-    for top, dirs, files in os.walk(d):
+    def unreadable(e):
+        raise ValueError(f"holds a folder that cannot be read ({e.strerror or 'error'}); not filed")
+    for top, dirs, files in os.walk(d, onerror=unreadable):
         for n in sorted(files + [x for x in dirs if os.path.islink(os.path.join(top, x))]):
             q = os.path.join(top, n)
             rel = os.path.relpath(q, d)

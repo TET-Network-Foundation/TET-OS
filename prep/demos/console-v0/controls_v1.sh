@@ -87,6 +87,7 @@ link-out|prep/demos/console-v0/console.py|            st = os.lstat(p)|         
 record-in-path|prep/demos/console-v0/console.py|            if os.path.lexists(os.path.join(p, "record.bin")):|            if False:|JobRecords.test_filing_never_moves_a_record_into_another_record JobRecords.test_a_record_named_like_the_filed_folder_is_never_written_into
 special-file|prep/demos/console-v0/console.py|                raise ValueError(f"holds {rel}, which is not a plain file; not filed")|                pass|JobRecords.test_a_record_holding_a_special_file_stays_and_filing_goes_on
 filing-bound|prep/demos/console-v0/console.py|            for names, path in todo[:MAX_JOBS]:|            for names, path in todo:|JobRecords.test_filing_names_its_bound
+walk-errors|prep/demos/console-v0/console.py|    for top, dirs, files in os.walk(d, onerror=unreadable):|    for top, dirs, files in os.walk(d):|JobRecords.test_a_record_holding_a_folder_that_cannot_be_read_stays
 CONTROLS
 echo "controls: $n"
 exit $bad

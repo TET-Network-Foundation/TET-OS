@@ -64,7 +64,9 @@ The list shows at most 200 records at a time (the oldest ones) and says so when 
 - Nothing is moved through a link, into another record folder, or out of the records folder: if any folder
   on the way (`filed`, the site folder, the month folder) is a link, a file or a record, that record stays
   where it is and the page names the folder. A record folder holding anything but plain files and folders
-  (for example a link to a device) stays too. One press files at most 200 records; press again for more.
+  (for example a link to a device), or a folder that cannot be read, stays too. If one of your record
+  folders is itself named `filed` (in any capitals), nothing can be filed until you rename it; the page
+  says so for every record. One press files at most 200 records; press again for more.
 - "Site" is the site contact's key, not the site's name: the record holds no place. Each contact's key
   gets its own folder.
 - "Month" is the date this computer gives `countersigned.json` (a copy or a restore can change it).
