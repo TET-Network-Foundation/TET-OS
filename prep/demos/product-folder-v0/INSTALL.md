@@ -31,7 +31,7 @@ Both computers:
        RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release
 
    This step needs someone who can install a programming toolchain; if that is not you, ask for help
-   with this one step. The first build downloads its parts and takes longer than later ones. It ends with
+   with this one step. A build from nothing downloads its parts and takes longer than a later one. It ends with
    a line starting `Finished`. Then, in every terminal you open:
 
        export TET_CLI="$PWD/target/release/tet-cli"
@@ -134,7 +134,7 @@ Put the folder you received at `~/record/from-operator/J-0412`. If the zip file 
 
     mkdir -p ~/record/from-operator && unzip ~/Downloads/J-0412.zip -d ~/record/from-operator
 
-It prints `inflating:` lines; that is normal. (Save the email's attachment to your Downloads folder first.)
+It prints `inflating:` lines; that is normal. (Before this, save the email's attachment to your Downloads folder.)
 
 Countersign **once**, either in the
 browser (below) or in a terminal (after it), not both. Then:
@@ -201,7 +201,7 @@ usual ones:
 - `contact: not countersigned: no countersigned.json in the folder`: the saved file is missing or has
   another name.
 
-If the first line is `NOT CHECKED:`, nothing was checked. The usual one is
+If the top line is `NOT CHECKED:`, nothing was checked. The usual one is
 `NOT CHECKED: --pin-operator: is inside the folder being checked; give a copy kept outside it`: a pin or
 `chain.json` you gave is in the record folder itself, so the folder would be vouching for itself. Give the
 copy in `~/record/pins` (the contact) or `~/record/operator-key` (the operator), as in the commands above.

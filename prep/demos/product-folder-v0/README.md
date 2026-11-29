@@ -56,8 +56,9 @@ the message in the table above; the console will not start with one.
    operator signs the kit's package alone and keeps it; only the countersigned record goes to the site.
 2. **Two `export` lines.** The kit's `INSTALL.md` uses chain `kit-demo` and this folder's uses
    `product-folder-demo`. Both write the genesis hash `0x` + 64 hex, as a TET node gives it.
-3. **The kit's own tests beside two-party v0.4f: KITCOUNT.** v0.4e raised the two-party bound to the kit's
-   cap of 54 records in a robot log, and kit v0m reads each log's chain once.
+3. **The kit's own tests beside two-party v0.4f: 128 of 128 pass** (1868 s, on this folder's tip). v0.4e
+   raised the two-party bound to the kit's cap of 54 records in a robot log, and kit v0m reads each log's
+   chain once. The two kit tests that failed beside v0.4d now pass.
 4. **The page has run in a browser only under a test.** `countersign_in_page.mjs` ran it in headless
    Chromium (Playwright 1.63.0) and it countersigned with no network request. No person has used it in a
    browser yet.
