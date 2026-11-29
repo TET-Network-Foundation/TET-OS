@@ -51,7 +51,8 @@ The operator's computer also needs:
 
 The contact's computer also needs:
 
-6. **A web browser** (Chrome, Firefox, Safari or Edge). The page works with no network. (node 20, as in
+6. **A web browser.** The page works with no network. It has been run only in Chromium (the engine of
+   Chrome and Edge), under a test; Safari and Firefox have not been tried. (node 20, as in
    item 5, only if you countersign in a terminal instead of the browser.)
 
 ## The operator: once

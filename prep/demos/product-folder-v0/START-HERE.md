@@ -21,7 +21,7 @@ A way for two people to sign the record of one finished job:
 - It does not sign a real machine's log. It signs only the made-up sample job that comes with it.
 - It does not put anything on a chain. Anchoring is planned; it is not built.
 - It does not come ready to run. One program, `tet-cli`, has to be built from this repository before anything else, on
-  both computers, which takes the Rust toolchain and a few minutes.
+  both computers, which takes the Rust toolchain and some time.
 
 ## Before you begin
 
