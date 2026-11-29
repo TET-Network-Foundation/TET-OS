@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'">
+<title>Countersign a job record</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; background: #fff; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .note { background: #f3f3f0; padding: .75rem 1rem; border-left: 4px solid #777; }
+  .ok { color: #0b6b2b; font-weight: 600; } .bad { color: #a11; font-weight: 600; }
+  code, pre { font-family: ui-monospace, monospace; font-size: .85rem; word-break: break-all; }
+  pre { background: #f6f6f6; padding: .5rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; }
+  button { font: inherit; padding: .4rem 1rem; } button:disabled { opacity: .5; }
+  dt { font-weight: 600; margin-top: .5rem; }
+  :focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Countersign a job record</h1>
+<p class="note">This page is built to work offline: it holds no network address and its security policy allows no connection. It asks for no account. It is a design sketch, not yet tried in a browser: the record format may change.</p>
+
+<h2>1. Open the files you were given</h2>
+<p><label for="files">Choose these files from the hand-over folder: <code>record.bin</code>, <code>sig-operator.json</code>, <code>chain.json</code>, the log file the record names, and <code>countersigned.json</code> if the folder already holds one.</label></p>
+<input id="files" type="file" multiple>
+<p id="files-status" role="status"></p>
+
+<section id="record" hidden>
+<h2>What the record says</h2>
+<dl>
+  <dt>What was agreed, in the operator's words</dt><dd id="summary"></dd>
+  <dt>The log the operator handed over</dt><dd id="log"></dd>
+  <dt>Who signed it first</dt><dd>The operator, with the key <code id="op-ed"></code> and <code id="op-ml"></code>. Check these key ids against the ones the operator gave you another way, for example on paper.</dd>
+  <dt>Chain the signatures are bound to</dt><dd id="chain"></dd>
+  <dt>The operator's signature, each half on its own</dt>
+  <dd>Ed25519 half: <span id="op-ed-ok"></span><br>ML-DSA-44 half: <span id="op-ml-ok"></span></dd>
+</dl>
+<h3>The log, as it is in the folder</h3>
+<pre id="log-text" tabindex="0">(choose the log file to see it here)</pre>
+</section>
+
+<h2>2. Your key</h2>
+<p class="note">Where your key is kept between visits is not decided yet. A key made here is for this visit only: it is gone when you close the page, and the page cannot sign with it again.</p>
+<p><button id="make-key" type="button">Make a key for this visit</button></p>
+<p><label for="key-file">Or load a key file (12 words, for example a <code>device.key</code> made by the kit):</label> <input id="key-file" type="file"></p>
+<p id="key-status" role="status"></p>
+
+<h2>3. Countersign</h2>
+<p><button id="sign" type="button" disabled>Countersign this record with both halves of my key</button></p>
+<p id="sign-status" role="status"></p>
+<p><a id="save" hidden download="countersigned.json">Save countersigned.json</a></p>
+<p>Put <code>countersigned.json</code> back into the hand-over folder. The check (<code>python3 jobrecord.py check &lt;folder&gt;</code>) then names both keys: the operator's and yours.</p>
+
+<h2>What a signature does not show</h2>
+<ul>
+  <li>That the work was done, or done well. It shows only that these exact bytes were signed by these keys.</li>
+  <li>That the log is complete or true. The operator chose what went into it.</li>
+  <li>Who holds a key. A key id is a number; that it is the operator's is something you check another way.</li>
+  <li>When anything was signed. The record holds no date.</li>
+  <li>That you read the log. Your signature says you signed this record, nothing more.</li>
+</ul>
+</main>
+
+<script id="pqc">/*PQC*/</script>
+<script id="logic">/*LOGIC*/</script>
+<script id="ui">
+(() => {
+  const C = globalThis.Countersign;
+  const $ = (id) => document.getElementById(id);
+  const WASM_B64 = /*WASM*/;
+  const state = { already: [], record: null, operatorText: null, chain: null, logs: {}, key: null, hand: null, pqc: null };
+  const pqcReady = makePqc(WASM_B64).then((p) => (state.pqc = p));
+
+  const say = (id, text, ok) => { const e = $(id); e.textContent = text; e.className = ok === undefined ? "" : ok ? "ok" : "bad"; };
+  const bytesOf = (f) => f.arrayBuffer().then((b) => new Uint8Array(b));
+
+  function half(id, h) { say(id, h.ok ? "valid" : "not valid: " + h.why, h.ok); }
+
+  async function showRecord() {
+    $("record").hidden = true;
+    state.hand = null;
+    if (!state.record || state.operatorText === null || !state.chain) return;
+    await pqcReady;
+    try {
+      state.hand = await C.readHandOver(state.record, state.operatorText, state.chain, state.pqc);
+    } catch (e) {
+      say("files-status", e instanceof C.Refused ? e.message : "these files could not be read", false);
+      return update();
+    }
+    const r = state.hand.rec;
+    $("summary").textContent = r.summary;
+    $("op-ed").textContent = r["op.ed"];
+    $("op-ml").textContent = r["op.ml"];
+    $("chain").textContent = `${state.chain.chainId}, genesis 0x${state.chain.genesis}`;
+    half("op-ed-ok", state.hand.operator.ed);
+    half("op-ml-ok", state.hand.operator.ml);
+    const log = state.logs[r["log.name"]];
+    if (!log) {
+      $("log").textContent = `The file ${r["log.name"]}, with SHA-256 ${r["log.sha256"]}. Choose that file too to see it and to check it is the one signed.`;
+      $("log-text").textContent = "(choose the log file to see it here)";
+    } else {
+      const same = (await C.sha256hex(log)) === r["log.sha256"];
+      $("log").textContent = same
+        ? `The file ${r["log.name"]}. The copy you opened is the one the operator signed (its SHA-256 matches).`
+        : `The file ${r["log.name"]}. The copy you opened is NOT the one the operator signed: its SHA-256 differs.`;
+      $("log").className = same ? "ok" : "bad";
+      $("log-text").textContent = new TextDecoder("utf-8", { fatal: false }).decode(log.subarray(0, 64 << 10))
+        + (log.length > 64 << 10 ? `\n\n(only the first 64 KiB of ${log.length} bytes are shown here; the check above covers the whole file)` : "");
+    }
+    $("record").hidden = false;
+    say("files-status", "Files read.");
+    update();
+  }
+
+  function update() {
+    const h = state.hand;
+    $("sign").disabled = !(h && h.operator.ed.ok && h.operator.ml.ok && state.key);
+  }
+
+  $("files").addEventListener("change", async (ev) => {
+    for (const f of ev.target.files) {
+      const b = await bytesOf(f);
+      if (/^countersigned.*\.json$/i.test(f.name)) state.already.push(new TextDecoder().decode(b));
+      else if (f.name === "record.bin") state.record = b;
+      else if (f.name === "sig-operator.json") state.operatorText = new TextDecoder().decode(b);
+      else if (f.name === "chain.json") {
+        try { state.chain = C.parseChain(new TextDecoder().decode(b)); } catch (e) { say("files-status", e.message, false); state.chain = null; return; }
+      } else state.logs[f.name] = b;
+    }
+    const missing = ["record.bin", "sig-operator.json", "chain.json"].filter((n, i) => ![state.record, state.operatorText, state.chain][i]);
+    if (missing.length) say("files-status", "Still needed: " + missing.join(", "), false);
+    await showRecord();
+  });
+
+  async function useKey(phrase, how) {
+    await pqcReady;
+    try {
+      state.key = await C.keyFromPhrase(phrase, BIP39_WORDS, state.pqc);
+      say("key-status", `${how} Your key ids: ${state.key.pin[0]} and ${state.key.pin[1]}.`, true);
+    } catch (e) {
+      state.key = null;
+      say("key-status", e instanceof C.Refused ? e.message : "the key could not be read", false);
+    }
+    update();
+  }
+
+  $("make-key").addEventListener("click", async () => useKey(await C.newPhrase(BIP39_WORDS), "A key for this visit was made."));
+  $("key-file").addEventListener("change", async (ev) => {
+    const f = ev.target.files[0];
+    if (f) await useKey(new TextDecoder().decode(await bytesOf(f)), "Key loaded.");
+  });
+
+  $("sign").addEventListener("click", async () => {
+    try {
+      const text = await C.countersign(state.record, state.operatorText, state.chain, state.key, state.pqc, state.already);
+      const a = $("save");
+      a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      a.hidden = false;
+      say("sign-status", "Countersigned. Save the file below.", true);
+    } catch (e) {
+      say("sign-status", e instanceof C.Refused ? e.message : "nothing was signed", false);
+    }
+  });
+})();
+</script>
+</body>
+</html>

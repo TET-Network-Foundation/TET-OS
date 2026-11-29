@@ -22,10 +22,28 @@ sys.path.insert(0, HERE)
 import twoparty as tp  # noqa: E402
 
 nb = tp.nb
-CHAIN = {"TET_CHAIN_ID": "tet-two-party-sketch", "TET_GENESIS_HASH": hashlib.sha256(b"two-party sketch").hexdigest()}
+CHAIN = {"TET_CHAIN_ID": "tet-two-party-sketch", "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"two-party sketch").hexdigest()}
 DOCUMENT = b"hand-over of box 7, lid sealed"
 RANDOM = bytes(range(32))  # a fixed test value; a real one comes from tp.new_random_value()
 AGREED = tp.agreed_of(DOCUMENT, RANDOM)
+
+
+def refused(case, fn):
+    """The message of the Refused that fn() raises. No refusal, or any other exception, is a failure of
+    the test `case`, never an error: a control that removes a check must make the test FAIL by its
+    assertion."""
+    try:
+        fn()
+    except tp.Refused as e:
+        return str(e)
+    except Exception as e:
+        case.fail(f"raised {type(e).__name__}: {e}, not a refusal")
+    case.fail("no refusal")
+
+
+def outside_ascii(offset, byte):
+    """The refusal of a summary whose first byte outside printable ASCII is `byte`, at `offset`."""
+    return f"record: summary holds the byte 0x{byte:02x} at offset {offset}, outside printable ASCII (0x20 to 0x7e)"
 
 
 def notebook(*argv, stdin=None):
@@ -87,7 +105,11 @@ class Base(unittest.TestCase):
         return out
 
     def check(self, rec, sigs, names=("A", "B"), exports=None):
-        return tp.check(rec, sigs, [self.pin(n) for n in names], nb.chain_env(self.dirs["A"]), exports)
+        """check() must answer every input: an exception out of it is a failure of the test, not an error."""
+        try:
+            return tp.check(rec, sigs, [self.pin(n) for n in names], nb.chain_env(self.dirs["A"]), exports)
+        except Exception as e:
+            self.fail(f"check() raised {type(e).__name__}: {e}")
 
 
 class Agreed(Base):
@@ -139,31 +161,23 @@ class Threats(Base):
 
     def test_replayed_into_another_notebook_is_refused_at_append(self):
         rec, sigs = self.signed()
-        with self.assertRaises(tp.Refused) as e:
-            tp.append(self.dirs["C"], rec, sigs, self.pin("A"))
-        self.assertEqual(str(e.exception), "append: the record does not name this notebook")
+        self.assertEqual(refused(self, lambda: tp.append(self.dirs["C"], rec, sigs, self.pin("A"))), "append: the record does not name this notebook")
 
     def test_replayed_into_the_same_notebook_later_is_refused(self):
         rec, sigs = self.signed()
         self.both_append(rec, sigs)
-        with self.assertRaises(tp.Refused) as e:
-            tp.append(self.dirs["A"], rec, sigs, self.pin("B"))
-        self.assertEqual(str(e.exception),
+        self.assertEqual(refused(self, lambda: tp.append(self.dirs["A"], rec, sigs, self.pin("B"))),
                          f"append: this notebook is no longer at record 2; the record cannot be written where it says")
 
     def test_signing_a_position_this_notebook_has_left_is_refused(self):
         rec = tp.make(self.dirs["A"], self.dirs["B"], AGREED, "box 7 handed over")
         rc, _, err = notebook("record", "--dir", self.dirs["A"], "--source", "stdin-json", stdin='{"value": "other", "unit": "note"}')
         self.assertEqual(rc, 0, err)
-        with self.assertRaises(tp.Refused) as e:
-            tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, "box 7 handed over", None)
-        self.assertEqual(str(e.exception), "sign: this notebook is not at record 2 after the record the record names")
+        self.assertEqual(refused(self, lambda: tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, "box 7 handed over", None)), "sign: this notebook is not at record 2 after the record the record names")
 
     def test_wrong_counterparty_pin_is_refused_at_append(self):
         rec, sigs = self.signed()
-        with self.assertRaises(tp.Refused) as e:
-            tp.append(self.dirs["A"], rec, sigs, self.pin("C"))
-        self.assertEqual(str(e.exception), "append: the record does not name the pinned counterparty")
+        self.assertEqual(refused(self, lambda: tp.append(self.dirs["A"], rec, sigs, self.pin("C"))), "append: the record does not name the pinned counterparty")
 
     def test_copied_key_checks_as_the_owner(self):
         # A limit, not a defence: whoever holds a copy of A's key signs as A, and the check passes.
@@ -211,34 +225,33 @@ class OneHalf(Base):
 
 class Text(Base):
     def test_nfd_summary_is_refused_not_normalised(self):
+        # The summary rule is printable ASCII (v0.3): NFC and NFD forms of a non-ASCII text are both
+        # refused, for one reason, on every Unicode version; neither is normalised.
         nfc = "café handed over"
         nfd = unicodedata.normalize("NFD", nfc)
         self.assertNotEqual(nfc, nfd)
-        self.signed(summary=nfc)  # accepted
-        with self.assertRaises(tp.Refused) as e:
-            self.signed(summary=nfd)
-        self.assertEqual(str(e.exception), "record: summary is not in Unicode NFC form")
+        self.signed(summary="cafe handed over")  # accepted; first, so a refused case cannot hold the number
+        for s, why in ((nfc, outside_ascii(3, 0xc3)), (nfd, outside_ascii(4, 0xcc))):
+            with self.subTest(s=s):
+                self.assertEqual(refused(self, lambda: self.signed(summary=s)), why)
 
     def test_whitespace_variants_are_refused(self):
         cases = {
             "box  7": "record: summary has a leading, trailing or double space",
             "box 7 ": "record: summary has a leading, trailing or double space",
-            "box\t7": "record: summary holds a control or format character",
-            "box 7": "record: summary holds a space other than U+0020",
-            "box​7": "record: summary holds a control or format character",
+            "box\t7": outside_ascii(3, 0x09),
+            "box\u00a07": outside_ascii(3, 0xc2),
+            "box\u200b7": outside_ascii(3, 0xe2),
         }
         for s, why in cases.items():
-            with self.subTest(s=s), self.assertRaises(tp.Refused) as e:
-                self.signed(summary=s)
-            self.assertEqual(str(e.exception), why)
+            with self.subTest(s=s):
+                self.assertEqual(refused(self, lambda: self.signed(summary=s)), why)
 
     def test_hand_built_nfd_record_is_refused_by_decode(self):
-        rec, _ = self.signed(summary="café")
+        rec, _ = self.signed(summary="cafe")
         fields = tp.decode(rec)
         fields["summary"] = unicodedata.normalize("NFD", "café")
-        with self.assertRaises(tp.Refused) as e:
-            tp.decode(tp.encode(fields))
-        self.assertEqual(str(e.exception), "record: summary is not in Unicode NFC form")
+        self.assertEqual(refused(self, lambda: tp.decode(tp.encode(fields))), outside_ascii(4, 0xcc))
 
 
 class Separator(unittest.TestCase):
@@ -260,7 +273,12 @@ class Separator(unittest.TestCase):
         fields.update({"a.ed": nb.ED + "1" * 64, "a.ml": nb.ML + "1" * 64, "a.seq": "2", "a.prev": "0" * 64,
                        "b.ed": nb.ED + "2" * 64, "b.ml": nb.ML + "2" * 64, "b.seq": "5", "b.prev": "f" * 64,
                        "agreed": AGREED, "summary": "ok,1:a,1:b,"})
-        self.assertEqual(tp.decode(tp.encode(fields)), fields)
+        encoded = tp.encode(fields)
+        try:
+            decoded = tp.decode(encoded)
+        except tp.Refused as e:
+            self.fail(f"the record does not decode: {e}")
+        self.assertEqual(decoded, fields)
 
     def test_extra_field_such_as_a_time_is_refused(self):
         fields = {k: "" for k in tp.FIELDS}
@@ -268,9 +286,7 @@ class Separator(unittest.TestCase):
                        "b.ed": nb.ED + "2" * 64, "b.ml": nb.ML + "2" * 64, "b.seq": "5", "b.prev": "f" * 64,
                        "agreed": AGREED, "summary": "ok"})
         raw = tp.encode(fields) + tp.netstring(b"2026-11-20T17:00:00Z")
-        with self.assertRaises(tp.Refused) as e:
-            tp.decode(raw)
-        self.assertEqual(str(e.exception), "record: 13 fields, not 12")
+        self.assertEqual(refused(self, lambda: tp.decode(raw)), "record: 13 fields, not 12")
 
 
 class Permit(Base):
@@ -290,9 +306,7 @@ class Permit(Base):
         rec, sigs = self.signed(permit=(self.dirs["A"], pid))
         self.both_append(rec, sigs)
         rec2, sigs2 = self.signed(summary="second use", permit=(self.dirs["A"], pid))
-        with self.assertRaises(tp.Refused) as e:
-            tp.append(self.dirs["A"], rec2, sigs2, self.pin("B"))
-        self.assertEqual(str(e.exception), f"append: notebook.py record refused: error: not recorded: permit: {pid} was already used by record 2")
+        self.assertEqual(refused(self, lambda: tp.append(self.dirs["A"], rec2, sigs2, self.pin("B"))), f"append: notebook.py record refused: error: not recorded: permit: {pid} was already used by record 2")
 
     def test_record_naming_a_permit_its_log_does_not_cite_shows(self):
         pid = self.permit()
@@ -370,15 +384,11 @@ class SignChecks(Base):
 
     def test_sign_refuses_a_record_naming_another_counterparty(self):
         rec = tp.make(self.dirs["A"], self.dirs["C"], AGREED, "box 7 handed over")
-        with self.assertRaises(tp.Refused) as e:
-            tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, "box 7 handed over", None)
-        self.assertEqual(str(e.exception), "sign: the record does not name the pinned counterparty")
+        self.assertEqual(refused(self, lambda: tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, "box 7 handed over", None)), "sign: the record does not name the pinned counterparty")
 
     def test_sign_refuses_a_record_with_another_agreed_hash(self):
         rec = tp.make(self.dirs["A"], self.dirs["B"], tp.agreed_of(b"another document", RANDOM), "box 7 handed over")
-        with self.assertRaises(tp.Refused) as e:
-            tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, "box 7 handed over", None)
-        self.assertEqual(str(e.exception), "sign: the record does not carry the agreed hash this side computed")
+        self.assertEqual(refused(self, lambda: tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, "box 7 handed over", None)), "sign: the record does not carry the agreed hash this side computed")
 
 
 class Logs(Base):
@@ -429,7 +439,9 @@ class Logs(Base):
         rec, sigs = self.signed()
         a, b = self.party(rec, "A"), self.party(rec, "B")
         got = self.check(rec, {a: sigs[b], b: sigs[b]})
-        self.assertEqual(self.report_lines(*got), ["SIGNATURES: invalid", "LOGS: not checked"])
+        # v0.3: no export was given, so the line says that the logs were not judged, not "not checked".
+        self.assertEqual(self.report_lines(*got),
+                         ["SIGNATURES: invalid", "LOGS: not judged, the signatures are not valid; no export for a, b"])
 
 
 class RandomValue(unittest.TestCase):
@@ -448,9 +460,8 @@ class RandomValue(unittest.TestCase):
 
     def test_a_random_value_of_another_length_is_refused(self):
         for n in (0, 16, 31, 33):
-            with self.subTest(n=n), self.assertRaises(tp.Refused) as e:
-                tp.agreed_of(DOCUMENT, b"x" * n)
-            self.assertEqual(str(e.exception), f"agreed: the random value is {n} bytes, not 32")
+            with self.subTest(n=n):
+                self.assertEqual(refused(self, lambda: tp.agreed_of(DOCUMENT, b"x" * n)), f"agreed: the random value is {n} bytes, not 32")
 
     def test_new_random_values_differ(self):
         self.assertEqual(len({tp.new_random_value() for _ in range(8)}), 8)
@@ -489,31 +500,31 @@ class Limits(Base):
         ids = lambda r: sorted(v for k, v in tp.decode(r).items() if k.endswith((".ed", ".ml")))
         self.assertEqual(ids(rec1), ids(rec2))
 
-    def test_limit_look_alike_letters_and_other_fillers_pass(self):
-        for s in ("b\u043ex 7 handed over", "box\u31647", "box\u28007", "box 7\u034f"):
+    def test_look_alike_letters_and_other_fillers_are_refused_by_the_ascii_rule(self):
+        # Until v0.2 this was a limit: these passed the Unicode text rules. The v0.3 rule is printable
+        # ASCII, so each is refused, for that one reason.
+        for s, why in (("b\u043ex 7 handed over", outside_ascii(1, 0xd0)), ("box\u31647", outside_ascii(3, 0xe3)),
+                       ("box\u28007", outside_ascii(3, 0xe2)), ("box 7\u034f", outside_ascii(5, 0xcd))):
             with self.subTest(s=s):
-                rec, _ = self.signed(summary=s)  # accepted: the text rules do not catch these
-                for n in ("A", "B"):  # give the position up, so the next summary can be signed
-                    tp.abort(self.dirs[n], rec)
+                self.assertEqual(refused(self, lambda: self.signed(summary=s)), why)
 
 
 class FormatFillers(Base):
     def test_format_fillers_are_refused(self):
-        for s in ("box\ufeff7", "box\u00ad7", "box\u200d7", "box\u200b7"):
-            with self.subTest(s=s), self.assertRaises(tp.Refused) as e:
-                self.signed(summary=s)
-            self.assertEqual(str(e.exception), "record: summary holds a control or format character")
+        for s, why in (("box\ufeff7", outside_ascii(3, 0xef)), ("box\u00ad7", outside_ascii(3, 0xc2)),
+                       ("box\u200d7", outside_ascii(3, 0xe2)), ("box\u200b7", outside_ascii(3, 0xe2))):
+            with self.subTest(s=s):
+                self.assertEqual(refused(self, lambda: self.signed(summary=s)), why)
 
     def test_hand_built_whitespace_record_is_refused_by_decode(self):
         rec, _ = self.signed()
-        for s, why in (("box\t7", "record: summary holds a control or format character"),
-                       ("box\u00a07", "record: summary holds a space other than U+0020"),
+        for s, why in (("box\t7", outside_ascii(3, 0x09)),
+                       ("box\u00a07", outside_ascii(3, 0xc2)),
                        ("box  7", "record: summary has a leading, trailing or double space")):
             fields = tp.decode(rec)
             fields["summary"] = s
-            with self.subTest(s=s), self.assertRaises(tp.Refused) as e:
-                tp.decode(tp.encode(fields))
-            self.assertEqual(str(e.exception), why)
+            with self.subTest(s=s):
+                self.assertEqual(refused(self, lambda: tp.decode(tp.encode(fields))), why)
 
 
 class PrintedList(unittest.TestCase):
@@ -583,9 +594,7 @@ class Reservation(Base):
         r1 = tp.make(A, self.dirs["B"], AGREED, "box 7 handed over")
         tp.sign(A, r1, self.scratch, self.pin("B"), AGREED, "box 7 handed over", None)
         r2 = tp.make(A, self.dirs["C"], AGREED, "box 8 handed over")
-        with self.assertRaises(tp.Refused) as e:
-            tp.sign(A, r2, self.scratch, self.pin("C"), AGREED, "box 8 handed over", None)
-        self.assertEqual(str(e.exception), "sign: record 2 is reserved for another record")
+        self.assertEqual(refused(self, lambda: tp.sign(A, r2, self.scratch, self.pin("C"), AGREED, "box 8 handed over", None)), "sign: record 2 is reserved for another record")
 
     def test_signing_the_reserved_record_again_is_allowed(self):
         A = self.dirs["A"]
@@ -601,9 +610,7 @@ class Reservation(Base):
         r2 = tp.make(A, C, AGREED, "box 8 handed over")
         s2 = {self.party(r2, "A"): json.dumps(raw_signature(self, "A", r2)).encode(),
               self.party(r2, "C"): tp.sign(C, r2, self.scratch, self.pin("A"), AGREED, "box 8 handed over", None)}
-        with self.assertRaises(tp.Refused) as e:
-            tp.append(A, r2, s2, self.pin("C"))
-        self.assertEqual(str(e.exception), "append: record 2 is reserved for another record")
+        self.assertEqual(refused(self, lambda: tp.append(A, r2, s2, self.pin("C"))), "append: record 2 is reserved for another record")
 
     def test_abort_gives_the_position_up_and_a_completed_record_then_shows_a_conflict(self):
         A, B = self.dirs["A"], self.dirs["B"]
@@ -630,9 +637,7 @@ class SignMeant(Base):
         return out
 
     def refusal(self, rec, summary, permit):
-        with self.assertRaises(tp.Refused) as e:
-            tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, summary, permit)
-        return str(e.exception)
+        return refused(self, lambda: tp.sign(self.dirs["A"], rec, self.scratch, self.pin("B"), AGREED, summary, permit))
 
     def test_sign_refuses_a_record_with_another_summary(self):
         rec = tp.make(self.dirs["A"], self.dirs["B"], AGREED, "box 8 handed over")
@@ -674,9 +679,7 @@ class Landing(Base):
         old = tp.before_write
         tp.before_write = other_write
         self.addCleanup(setattr, tp, "before_write", old)
-        with self.assertRaises(tp.Refused) as e:
-            tp.append(self.dirs["A"], rec, sigs, self.pin("B"))
-        self.assertEqual(str(e.exception), "append: the record landed at record 3, not 2: another write came between")
+        self.assertEqual(refused(self, lambda: tp.append(self.dirs["A"], rec, sigs, self.pin("B"))), "append: the record landed at record 3, not 2: another write came between")
 
 
 class AbortPosition(Base):
@@ -684,9 +687,7 @@ class AbortPosition(Base):
         rec, _ = self.signed()
         rc, _, err = notebook("record", "--dir", self.dirs["A"], "--source", "stdin-json", stdin='{"value": "moved on", "unit": "note"}')
         self.assertEqual(rc, 0, err)
-        with self.assertRaises(tp.Refused) as e:
-            tp.abort(self.dirs["A"], rec)
-        self.assertEqual(str(e.exception), "abort: this notebook is no longer at record 2; the abort entry cannot be written there")
+        self.assertEqual(refused(self, lambda: tp.abort(self.dirs["A"], rec)), "abort: this notebook is no longer at record 2; the abort entry cannot be written there")
 
 
 if __name__ == "__main__":

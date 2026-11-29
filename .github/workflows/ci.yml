@@ -286,6 +286,26 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/home-permit/test_scene.py
 
+      # Sample records for an exchange (prep/demos/two-party-v0/samples.py): three honest two-party
+      # records and six broken ones, made with test keys through the machine notebook and tet-cli. Each
+      # broken one must be refused for the reason it is named for and no other, and no sample may hold a
+      # private key.
+      - if: needs.gate.outputs.code == 'true'
+        name: two-party sample records — each broken sample refused for its own reason, no private key in a sample
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/two-party-v0/test_samples.py
+
+      # The two-party checker (prep/demos/two-party-v0, v0.3) with files from someone else: missing,
+      # of the wrong kind or type, too large, too deep, FIFOs, symlinks, exports past the bounds or under
+      # another chain. Each must end in its own problem line, never a traceback, a hang or a read outside
+      # the folder.
+      - if: needs.gate.outputs.code == 'true'
+        name: two-party checker — every handed-over file refused for its own reason, every check bounded
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/two-party-v0/hunt/test_hunt.py
+
       # The demo folders: a file of a listed video type, a flight log outside a
       # fixtures/ folder or over 300 KiB, and any file over 1 MiB (except a vendored file whose sha256 its
       # SHA256SUMS lists) are refused. Videos are kept outside git.
@@ -367,6 +387,21 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
+
+      # The countersign page (prep/demos/two-party-v0/countersign): the built page's own scripts run in
+      # node. Each half of a signature broken alone, a record changed after the operator signed, and a
+      # second countersign must each be refused for its own reason; the page must name no network address.
+      - if: needs.gate.outputs.code == 'true'
+        name: countersign page — each half checked on its own, a changed record and a second countersign refused
+        run: node prep/demos/two-party-v0/countersign/test_countersign.mjs
+
+      # The job record end to end: the operator's notebook signs through tet-cli, the contact countersigns
+      # with the page's own code, and the check verifies both through tet-cli and names both sides.
+      - if: needs.gate.outputs.code == 'true'
+        name: job record — operator and contact each verified by tet-cli, both sides named
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/two-party-v0/countersign/test_jobrecord.py
 
       # The whole point of GET /chain: an agent cannot DERIVE the genesis hash, because tet-core
       # computes it from treasury configuration. This starts a real node, lets the SDK discover the
