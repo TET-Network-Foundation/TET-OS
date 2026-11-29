@@ -77,6 +77,10 @@ MAX_DEPTH = 8
 MAX_LIST = 200
 MAX_ENTRIES = 20000  # a hand-over folder, counted before the check tool copies it
 MAX_BYTES = 64 * 2**20
+# The check tool runs one tet-cli per record (about 0.17 s each), so a folder holding more records than
+# this is refused before the tool starts, with the number in the refusal, never left to time out.
+MAX_RECORDS = 1000
+RECORD_FILE = re.compile(r"[0-9]+\.json")  # notebook.py's own name for a record
 FINISHED = re.compile(r"^(AGREE|MISMATCH)  ", re.M)
 TOOL_S = 300
 NAME = re.compile(r"[^/\\\x00]{1,128}")
@@ -319,7 +323,8 @@ class Console:
         return {"mode": "console", "key": self.key_view(k) if checked else None, "known": k is not None, "key_file_present": has_file,
                 "key_problem": None if problem == "missing" else problem, "start": start,
                 "lost": (self.key_path if start == "lost" else None), "last": self.last() if has_file else None,
-                "records": self.records, "connected": {"machine": False, "job": False}}
+                "records": self.records, "connected": {"machine": False, "job": False},
+                "limits": {"records": MAX_RECORDS}}
 
     def key_new(self):
         with self.lock:
@@ -405,6 +410,7 @@ class Console:
         pin = d + ".pin"
         if not os.path.isfile(pin) or os.path.islink(pin):
             raise Refused(409, "no-pin", os.path.basename(pin))
+        self.few_records([d])
         rc, out, err = self.run([NOTEBOOK, "--tet-cli", self.tet_cli, "verify", "--dir", d, "--pin", pin])
         if rc not in (0, 1) or not out.startswith(("VALID\n", "INVALID\n")):
             raise Refused(409, "tool", (err.strip().splitlines() or ["no answer"])[-1][:300])
@@ -429,6 +435,7 @@ class Console:
         if not all(os.path.isfile(p) and not os.path.islink(p) for p in pins):
             raise Refused(409, "not-handover", "registry/ has no pin for each log")
         self.bounded(d, reg)
+        self.few_records([os.path.join(d, n) for n in logs])
         rc, out, err = self.run([ENCOUNTER, "check", "--dir", os.path.join(d, logs[0]), "--pin", pins[0], "--registry", reg,
                                  "--other", os.path.join(d, logs[1]), "--other-pin", pins[1]], {"TET_CLI": self.tet_cli})
         # the tool's answer counts only when it finished: its last verdict line (AGREE or MISMATCH) is there
@@ -500,6 +507,20 @@ class Console:
                 st = e.stat(follow_symlinks=False)
                 if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
                     raise Refused(409, "not-handover", "registry/ may hold only small plain files")
+
+    def few_records(self, logs):
+        """Refuse, before any tool runs, logs that hold more than MAX_RECORDS records between them."""
+        n = 0
+        for log in logs:
+            rec = os.path.join(log, "records")
+            try:
+                if not os.path.islink(rec):
+                    with os.scandir(rec) as it:
+                        n += sum(1 for e in it if RECORD_FILE.fullmatch(e.name))
+            except OSError:
+                pass  # a folder that cannot be listed is the tool's to report, in its own words
+        if n > MAX_RECORDS:
+            raise Refused(409, "too-many-records", f"{n} records; this console checks at most {MAX_RECORDS} at once")
 
     def free_name(self, base):
         for i in range(1, 1000):

@@ -767,6 +767,51 @@ class ToolAnswers(Base):
         self.assertEqual(self.error_of(self.c.post("/api/handover/check", {"path": j["path"]})), (409, "not-handover"))
 
 
+def console_module():
+    """console.py imported, for a test that must see which tools a check runs (none, for a refusal)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("console_under_test", CONSOLE)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class Bounds(unittest.TestCase):
+    def test_a_folder_of_too_many_records_is_refused_before_any_tool_runs(self):
+        cm = console_module()
+        tmp = tempfile.mkdtemp(prefix="console-v0-test-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        con = cm.Console(os.path.join(tmp, "work"), os.path.join(tmp, "records"), TET_CLI)
+        ran = []
+        con.run = lambda argv, *a, **k: (ran.append(argv), (1, "", "a tool ran"))[1]
+
+        def log(path, n):
+            os.makedirs(os.path.join(path, "records"))
+            for i in range(1, n + 1):
+                open(os.path.join(path, "records", f"{i}.json"), "w").close()
+        rec = os.path.join(tmp, "records", "big")
+        log(rec, cm.MAX_RECORDS + 1)
+        open(rec + ".pin", "w").close()
+        ho = os.path.join(tmp, "records", "bighand")
+        log(os.path.join(ho, "aircraft-A"), cm.MAX_RECORDS // 2 + 1)
+        log(os.path.join(ho, "aircraft-B"), cm.MAX_RECORDS // 2)
+        os.makedirs(os.path.join(ho, "registry"))
+        for n in ("A", "B"):
+            open(os.path.join(ho, "registry", n + ".pin"), "w").close()
+        for fn, name in ((con.check_record, "big"), (con.check_handover, "bighand")):
+            t0 = time.time()
+            with self.assertRaises(cm.Refused) as e:
+                fn([name])
+            self.assertEqual(e.exception.why, "too-many-records", name)
+            self.assertIn(str(cm.MAX_RECORDS), e.exception.detail)  # the bound is named, not silent
+            self.assertLess(time.time() - t0, 5)
+        self.assertEqual(ran, [], "a tool ran on a folder over the record bound")
+        # one record fewer is not refused by the bound: the tool runs
+        os.unlink(os.path.join(rec, "records", f"{cm.MAX_RECORDS + 1}.json"))
+        with self.assertRaises(cm.Refused) as e:
+            con.check_record(["big"])
+        self.assertEqual((e.exception.why, len(ran)), ("tool", 1))
+
 
 class NotConnected(Base):
     def test_the_buttons_of_steps_not_connected_change_nothing(self):

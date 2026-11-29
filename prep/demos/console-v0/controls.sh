@@ -97,6 +97,7 @@ bounded|prep/demos/console-v0/console.py|        self.bounded(d, reg)|        pa
 hard-link|prep/demos/console-v0/console.py|        if st.st_nlink != 1:|        if False:|DayTwo.test_a_moved_linked_or_wider_key_file_is_reported_and_left_as_it_is
 swapped-after|prep/demos/console-v0/console.py|        checked = k is not None and has_file and (k, self.key_identity()) == self.checked|        checked = k is not None and has_file and k == (self.checked or (None,))[0]|KeyFiles.test_a_key_file_swapped_after_the_sign_in_is_no_longer_shown
 case-fold|prep/demos/console-v0/console.py|        fold = lambda q: unicodedata.normalize("NFD", os.path.realpath(q)).casefold()|        fold = os.path.realpath|StartRefusals.test_a_records_folder_in_or_around_the_temp_folder_is_refused_and_kept
+record-bound|prep/demos/console-v0/console.py|        if n > MAX_RECORDS:|        if False:|Bounds.test_a_folder_of_too_many_records_is_refused_before_any_tool_runs
 EOF
 echo "controls: $n"
 exit $bad
