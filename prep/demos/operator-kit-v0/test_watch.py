@@ -132,6 +132,22 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.records(), [])
         self.assertTrue(any(ln.startswith("not signed: s.log: could not be opened") for ln in self.lines), self.lines)
 
+    def test_a_hard_link_to_a_file_outside_the_folder_is_not_signed(self):
+        outside = os.path.join(os.path.dirname(self.logs), "elsewhere.log")
+        write(outside, LOG)
+        os.link(outside, os.path.join(self.logs, "h.log"))
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertEqual(self.records(), [])
+        self.assertIn("not signed: h.log: has 2 names (hard links); a log must have one", self.lines)
+
+    def test_a_folder_swapped_in_after_lstat_ends_the_pass_with_a_line_not_a_crash(self):
+        def folder(p):
+            os.remove(p)
+            os.mkdir(p)
+        self.assertEqual(self.swapped_after_lstat("d.log", folder), 0)
+        self.assertIn("not signed: d.log: changed while being opened", self.lines)
+
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):
             write(os.path.join(self.logs, f"l{i}.log"), LOG.replace(b"J-1", f"J-{i}".encode()))

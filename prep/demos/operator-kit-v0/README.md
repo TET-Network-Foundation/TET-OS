@@ -101,7 +101,8 @@ already holds records. For a second job, `init` a new robot folder.
 It watches one folder for `*.log` files that the operator's own software writes, and makes for each finished
 log the job record `jobrecord.py make` makes (signed by the notebook's key, both halves; no new format), in
 `<outbox>/<the log's SHA-256 in hex>-<name>/`. A log is finished when its last line is a whole
-`<ms> job <id> end` line and it has not changed since the previous pass. A log whose SHA-256 already names an
+`<ms> job <id> end` line and it has not changed since the previous pass. A log that is a link or has more than one name
+(a hard link) is not signed. A log whose SHA-256 already names an
 outbox folder is never signed again, also after a restart. At most `--max-per-pass` files (default 50) are
 opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints
 one line per record. It does not reach into a robot. Tests: `test_watch.py`.

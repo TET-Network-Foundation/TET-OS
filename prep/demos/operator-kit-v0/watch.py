@@ -98,6 +98,9 @@ class Watcher:
             return 0
         if not stat.S_ISREG(st.st_mode):
             return 0
+        if st.st_nlink != 1:  # a hard link can name a file outside the folder; lstat cannot tell which name is its own
+            self.out(f"not signed: {name}: has {st.st_nlink} names (hard links); a log must have one")
+            return 0
         ident = (st.st_size, st.st_mtime_ns, st.st_ino)
         before, self.seen[name] = self.seen.get(name), ident
         if before != ident:  # rule (2): new or changed since the last pass; look again next pass
@@ -112,11 +115,12 @@ class Watcher:
         except OSError as e:
             self.out(f"not signed: {name}: could not be opened ({e.strerror})")
             return 0
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or fst.st_nlink != 1 or (fst.st_size, fst.st_mtime_ns, fst.st_ino) != ident:
+            os.close(fd)
+            self.out(f"not signed: {name}: changed while being opened")
+            return 0
         with os.fdopen(fd, "rb") as f:
-            fst = os.fstat(fd)
-            if not stat.S_ISREG(fst.st_mode) or (fst.st_size, fst.st_mtime_ns, fst.st_ino) != ident:
-                self.out(f"not signed: {name}: changed while being opened")
-                return 0
             b = f.read(jr.MAX_LOG + 1)
         if len(b) != st.st_size or not finished(b):  # rule (1), on the bytes read now
             return 0

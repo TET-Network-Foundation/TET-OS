@@ -75,7 +75,8 @@ folder in the inbox (at most 50, and at most 16 files and 6 MiB each; it says so
 whenever a folder's bytes differ from the ones last checked, sends them to `POST /api/live/check`. The console
 writes them to a new scratch folder, runs `jobrecord.py check` on that alone against the notebook's pin and
 chain, and removes it. A row shows each side's two signature halves as the checker judged them: VALID, the
-checker's exact reason, or "waiting for countersign" where only the operator signed. An answer is shown only
+checker's exact reason, or "waiting for countersign" where only the operator signed. The check pins the operator (the notebook) but not the site's contact, so a valid contact side names the
+key that countersigned; compare it with the key the site gave you. An answer is shown only
 for the bytes it was asked about. Records are checked as they arrive.
 
 What it does not do: it does not reach into a robot. It reads the record folders that the watcher

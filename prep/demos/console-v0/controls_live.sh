@@ -46,10 +46,11 @@ control "server: operator problems not shown on its side" $C 's/(\(who == "opera
 control "server: contact problems not shown on its side" $C 's/(\(who == "operator" and not p\.startswith\(\("contact: ", "log: "\)\)\)\]\n)/$1        if who == "contact": mine = [p for p in mine if "not countersigned" in p]\n/' "$TL"
 control "test: the Ed25519 half swap does nothing" prep/demos/console-v0/test_live.py 's/mine\[part\]\["signatures"\]\[i\] = next\(s for s in other\[part\]\["signatures"\] if s\["keyid"\]\.startswith\(prefix\)\)/mine[part]["signatures"][i] = mine[part]["signatures"][i] if prefix == "tet-ed25519:" else next(s for s in other[part]["signatures"] if s["keyid"].startswith(prefix))/' "$TL"
 control "test: the ML-DSA-44 half swap does nothing" prep/demos/console-v0/test_live.py 's/mine\[part\]\["signatures"\]\[i\] = next\(s for s in other\[part\]\["signatures"\] if s\["keyid"\]\.startswith\(prefix\)\)/mine[part]["signatures"][i] = mine[part]["signatures"][i] if prefix == "tet-mldsa44:" else next(s for s in other[part]["signatures"] if s["keyid"].startswith(prefix))/' "$TL"
-control "watcher: opens through a link (no O_NOFOLLOW, no re-check)" $K 's/ \| os\.O_NOFOLLOW//; s/if not stat\.S_ISREG\(fst\.st_mode\) or \(fst\.st_size, fst\.st_mtime_ns, fst\.st_ino\) != ident:/if False:/' "$TW"
-control "watcher: no re-check of what was opened" $K 's/if not stat\.S_ISREG\(fst\.st_mode\) or \(fst\.st_size, fst\.st_mtime_ns, fst\.st_ino\) != ident:/if False:/' "$TW"
+control "watcher: opens through a link (no O_NOFOLLOW, no re-check)" $K 's/ \| os\.O_NOFOLLOW//; s/if not stat\.S_ISREG\(fst\.st_mode\)[^\n]*:/if False:/' "$TW"
+control "watcher: no re-check of what was opened" $K 's/if not stat\.S_ISREG\(fst\.st_mode\)[^\n]*:/if False:/' "$TW"
 control "server: an unprefixed operator reason kept off its side" $C 's/ or\n\s+\(who == "operator" and not p\.startswith\(\("contact: ", "log: "\)\)\)\]/]/' "$TL"
 control "server: the contact's key not named on a valid row" $C 's/\(\[f"signed by \{ok\}; compare it with the key the site gave you"\] if who == "contact" else \[\]\)/[]/' "$TL"
+control "watcher: hard links not refused" $K 's/if st\.st_nlink != 1:/if False:/; s/ or fst\.st_nlink != 1//' "$TW"
 if [ -n "${PLAYWRIGHT_DIR:-}" ]; then
   control "page: a folder is checked once, never again when it changes" $J 's/if \(r\.checked !== read\.fp\) await check/if (r.checked === null) await check/' "$TB"
   control "page: an answer for older bytes is shown" $J 's/  r\.checked = read\.fp;\n/  r.checked = read.fp; r.fp = read.fp;\n/; s/if \(r\.fp !== read\.fp\) return;[^\n]*\n//; s/if \(r\.checked !== read\.fp\) await check\(name, r, read\);/if (r.checked !== read.fp) await check(name, r, r.checked ? r.last : (r.last = read));/' "$TB"
