@@ -7,14 +7,13 @@ The operator signs the kit's sample job log, the record goes to a second folder 
 the site's contact countersigns it on the countersign page, both sides run the check, and the console is
 asked about the record. Then the same run with one thing wrong at a time, each of which must be refused
 for its own reason. Every step prints one line, `ok` or `FAIL` and why. Exit 0 only if every step did
-what it says; 1 otherwise; 2 when the tools are not there. Until the console reads this record, its
-step fails and the run exits 1.
+what it says; 1 otherwise; 2 when the tools are not there.
 
 With PLAYWRIGHT_DIR the contact uses countersign.html itself, in a headless browser with every network
 request refused. Without it, countersign_cli.mjs runs the page's own code in node, and the line says so.
 
-PF_CONTROL=log|key|twice leaves the wrong thing out of that one case (negative controls only): the case
-must then FAIL.
+PF_CONTROL=log|key|twice leaves the wrong thing out of that one case, and PF_CONTROL=pins starts the console
+without the pins kept outside the folder (negative controls only): that step must then FAIL.
 """
 import json
 import os
@@ -80,10 +79,11 @@ def honest_verdict(r):
         and problems(r.stdout) == []
 
 
-def console_step(site_folder, work):
-    """Ask the console, on its receiver's page, about the countersigned folder."""
+def console_step(site_folder, work, op_pin, ct_pin, chain):
+    """Ask the console, on its receiver's page, about the countersigned folder, against the pins kept outside it."""
     p = subprocess.Popen([sys.executable, CONSOLE, "--work", os.path.join(work, "console"), "--port", "0",
-                          "--tet-cli", os.environ["TET_CLI"], "--receive", site_folder],
+                          "--tet-cli", os.environ["TET_CLI"], "--receive", site_folder]
+                         + ([] if CONTROL == "pins" else ["--pin-operator", op_pin, "--pin-contact", ct_pin, "--chain", chain]),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = p.stdout.readline()
@@ -97,7 +97,12 @@ def console_step(site_folder, work):
                 status, body = r.status, r.read().decode()
         except urllib.error.HTTPError as e:
             status, body = e.code, e.read().decode()
-        ok = status == 200 and "countersigned" in body
+        try:
+            ans = json.loads(body)
+        except ValueError:
+            ans = {}
+        ok = (status == 200 and isinstance(ans, dict) and ans.get("state") == "countersigned"
+              and "FROM: the pins and the chain came from outside this folder" in (ans.get("lines") or []))
         return say(ok, "console lists the record as countersigned", "" if ok else f"the console answered {status} {body}")
     finally:
         p.terminate()
@@ -122,15 +127,14 @@ def main(argv):
     # 1. The operator: the kit signs its sample job log in chunks and checks its own package.
     _, op_pin = init(os.path.join(op, "notebook"))
     _, robot_pin = init(os.path.join(op, "robot-J-0412"))
-    side_b_key, side_b_pin = init(os.path.join(op, "kit-side-b"))  # the kit's second signer, held by the operator
     pkg = os.path.join(op, "pkg-J-0412")
-    r = run([sys.executable, KIT, "make", pkg, "--robot-dir", os.path.join(op, "robot-J-0412"), "--customer-key", side_b_key])
+    r = run([sys.executable, KIT, "make", pkg, "--robot-dir", os.path.join(op, "robot-J-0412")])  # the operator alone
     m = re.search(r"job\.log SHA-256: ([0-9a-f]{64})", r.stdout)
     if not say(r.returncode == 0 and m is not None, "operator: kit make signs the sample job log", r.stderr.strip()):
         return 1
-    r = run([sys.executable, KIT, "check", pkg, "--robot-pin", robot_pin, "--customer-pin", side_b_pin,
-             "--expect-job", JOB, "--expect-log-sha256", m[1]])
-    say(r.returncode == 0 and r.stdout.startswith("VALID\n"), "operator: kit check says VALID", r.stdout[:300])
+    r = run([sys.executable, KIT, "check", pkg, "--robot-pin", robot_pin, "--expect-job", JOB, "--expect-log-sha256", m[1]])
+    say(r.returncode == 0 and r.stdout.startswith("VALID: signed by the operator only (the robot's key, from --robot-pin)"),
+        "operator: kit check says VALID, signed by the operator only", r.stdout[:300])
 
     # 2. The operator turns the signed log into the record the site countersigns.
     rec = os.path.join(op, "out", JOB)
@@ -166,7 +170,7 @@ def main(argv):
         r.stdout[-400:] + r.stderr)
 
     # 6. The console.
-    console_step(s_rec, work)
+    console_step(s_rec, work, os.path.join(pins, "operator.pin"), ct_pin, os.path.join(pins, "chain.json"))
 
     # 7. One thing wrong at a time; each refused for its own reason and no other.
     a = os.path.join(work, "wrong-log")

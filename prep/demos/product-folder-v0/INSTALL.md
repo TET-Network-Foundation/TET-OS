@@ -1,6 +1,6 @@
 # The record beside the job: install and use (draft)
 
-**DRAFT, not for hand-over.** Two of the three parts this folder joins are still under review. Test keys
+**DRAFT, not for hand-over.** Two of the three parts this folder joins, the operator kit and the console, have not passed their gate at the commits used here (`README.md` names them). Test keys
 only. The job is made up (job `J-0412`, a tank inspection that never happened). Nothing is put on a chain.
 
 This page is for two people: the **operator**, who ran the job, and the site's **contact**, who receives
@@ -72,20 +72,17 @@ Give the operator your `~/record/contact-key/device.pin` the same way. The opera
 
 ### 1. The operator signs the job log
 
-The kit signs its sample job log in one-second pieces. In this version it needs a second key of its own
-for that, which you also hold. The kit calls it `--customer-key`, but it is not the contact's key, and
-it is used for nothing else:
+The kit signs its sample job log in one-second pieces, with a key of its own for the job. You sign
+alone here; the contact countersigns later, in step 3:
 
     python3 tools/machine-notebook/notebook.py init --dir ~/record/robot-J-0412
-    python3 tools/machine-notebook/notebook.py init --dir ~/record/kit-side-b-J-0412
-    python3 prep/demos/operator-kit-v0/kit.py make ~/record/pkg-J-0412 \
-        --robot-dir ~/record/robot-J-0412 --customer-key ~/record/kit-side-b-J-0412/device.key
+    python3 prep/demos/operator-kit-v0/kit.py make ~/record/pkg-J-0412 --robot-dir ~/record/robot-J-0412
 
-Each `init` shows one `tet-ed25519:` line. `make` shows three lines:
+`init` shows one `tet-ed25519:` line. `make` shows three lines:
 
-    made /Users/you/record/pkg-J-0412: 17 chunks signed, hand-over signed by both sides, not anchored
+    made /Users/you/record/pkg-J-0412: 17 chunks signed by the robot's key only, no hand-over, not anchored
       job: J-0412; job.log SHA-256: <64 letters and digits>
-      give these two to the customer with the package; ...
+      the customer's key enters when the customer countersigns a record of job.log; ...
 
 The job log is now the file `~/record/pkg-J-0412/job.log`. The folder `~/record/pkg-J-0412` stays with
 you. The job id and SHA-256 that `make` prints are for checking that folder with `kit.py check`; the
@@ -170,10 +167,16 @@ usual ones:
 Opening the page a second time on a folder that already holds `countersigned.json` shows
 `this record is already countersigned by ...; it is not signed twice`, and nothing is signed.
 
-### 5. The console
+### 5. The console (the contact)
 
-Not connected yet: there is no command to run here. The console does not read this record; started on
-the folder, it answers that the folder is not a hand-over folder.
+The console's receiver's page shows the same check as a web page on your own computer:
+
+    python3 prep/demos/console-v0/console.py --receive ~/record/from-operator/J-0412 \
+        --pin-operator ~/record/pins/operator.pin --pin-contact ~/record/contact-key/device.pin \
+        --chain ~/record/pins/chain.json
+
+It prints a line with an address starting `http://127.0.0.1:`. Open that address in your browser. When
+it worked, the page shows "Both keys signed this record". Press Ctrl+C in the terminal to stop it.
 
 ## What the record does not show
 
