@@ -530,9 +530,15 @@ class JobRecords(unittest.TestCase):
     # ── round-1 review fixes (v1b) ───────────────────────────────────────────────────────
 
     def start_fails(self, *args):
-        p = subprocess.run([sys.executable, v0.CONSOLE, "--work", os.path.join(self.tmp, "rw"), "--port", "0", *args],
-                           capture_output=True, text=True, env=dict(os.environ, TET_CLI=v0.TET_CLI), timeout=30)
-        return p.returncode, p.stderr
+        p = subprocess.Popen([sys.executable, v0.CONSOLE, "--work", os.path.join(self.tmp, "rw"), "--port", "0", *args],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, TET_CLI=v0.TET_CLI))
+        try:
+            _, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:  # it started: stop this one console, by its own pid
+            p.kill()
+            p.communicate()
+            return "started", ""
+        return p.returncode, err
 
     def test_receive_pins_inside_the_folder_or_only_some_of_them_are_refused_at_start(self):
         given = os.path.join(self.tmp, "given", "J-7")
