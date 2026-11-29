@@ -174,6 +174,23 @@ class Watch(unittest.TestCase):
         self.assertIn(f"pass: {self.logs} is no longer the folder watched at start (moved, removed or replaced); not scanned",
                       self.lines)
 
+    def test_a_signing_tool_that_times_out_ends_with_a_line_and_the_log_is_signed_later(self):
+        # the real make, with tet-cli's timeout standing in for a tool that hangs (a 120 s wait is too slow for a test)
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        real = watch.jr.make
+        def slow(*a, **k):
+            raise watch.subprocess.TimeoutExpired(["tet-cli", "agent", "sign"], 120)
+        watch.jr.make = slow
+        try:
+            self.assertEqual(w.one_pass(), 0)
+        finally:
+            watch.jr.make = real
+        self.assertIn("not signed: a.log: the signing tool took too long and was stopped; tried again next pass", self.lines)
+        self.assertEqual(w.one_pass(), 1, "the next pass signs it with the real tool")
+        self.assertEqual(len(self.records()), 1)
+
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):
             write(os.path.join(self.logs, f"l{i}.log"), LOG.replace(b"J-1", f"J-{i}".encode()))

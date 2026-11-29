@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -155,6 +156,9 @@ class Watcher:
             dest = os.path.join(self.outbox, f"{digest}-{name}")
             try:
                 jr.make(self.notebook, copy, f"job log {name}", dest)
+            except subprocess.TimeoutExpired:  # tet-cli gave no answer in time: this log waits for a later pass
+                self.out(f"not signed: {name}: the signing tool took too long and was stopped; tried again next pass")
+                return 0
             except (jr.Refused, jr.tp.ToolFault, jr.nb.Fail, OSError) as e:
                 self.out(f"not signed: {name}: {e}")
                 return 0
