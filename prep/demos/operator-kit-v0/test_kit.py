@@ -6,6 +6,7 @@ Every refusal test asserts the exact list of problems, so another check answerin
 """
 
 import contextlib
+import hashlib
 import io
 import itertools
 import json
@@ -289,6 +290,21 @@ class Kit(unittest.TestCase):
         finally:
             kit.handover_document = real
         self.assertEqual(check(pkg), (["handover: document.txt does not name this job.log and its signed chunks"], None))
+
+    def test_a_package_stripped_of_its_customer_side_is_refused(self):
+        """A two-sided package with customer-log and handover removed reads as one signed by the operator only.
+        Every remaining signature is valid, and the chunk check passes over the hand-over record, so only the rule
+        that such a package's log holds chunks and nothing else can refuse it. With --customer-pin the reader
+        who expects both sides is told the package holds no customer side."""
+        shutil.rmtree(self.path("customer-log"))
+        shutil.rmtree(self.path("handover"))
+        robot_pin, customer_pin = pins_for(self.pkg)
+        last = max(int(n.split(".")[0]) for n in os.listdir(self.path("robot-log", "records")) if n.endswith(".json")
+                   and not n.endswith(".sig.json"))
+        self.assertEqual(kit.check(self.pkg, robot_pin, None),
+                         ([f"robot log: record {last} is a hand-over, but the package holds no customer-log and no "
+                           "handover; a package signed by the operator only holds the chunks and nothing else"], None))
+        self.assertEqual(kit.check(self.pkg, robot_pin, customer_pin), ([CUSTOMER_PIN_FOR_ALONE], None))
 
     def test_handover_naming_another_job_than_the_log_is_refused(self):
         """Both sides correctly sign a hand-over whose document names a job the log does not: every
@@ -1094,6 +1110,16 @@ class Kit(unittest.TestCase):
                 os.remove(self.path(side, "chain.json"))
                 self.assertEqual(check(self.pkg), ([f"{side}: chain.json is missing"], None))
 
+    def test_both_notebooks_are_made_with_the_genesis_hash_as_the_node_gives_it(self):
+        """make inits both notebooks with the genesis hash written "0x" + 64 lowercase hex, as GET /chain gives
+        it and tet-core derives it; notebook.py signs for the string as written, so that is the one form a
+        signature made through two-party's make can be checked for."""
+        want = "0x" + hashlib.sha256(b"operator kit v0, no chain").hexdigest()
+        for side in ("robot-log", "customer-log"):
+            with self.subTest(side=side):
+                with open(self.path(side, "chain.json")) as f:
+                    self.assertEqual(json.load(f)["genesis_hash"], want)
+
     def test_an_anchor_file_naming_a_key_twice_is_refused(self):
         """The last 'status' says not-anchored, as a reader keeping the last value would read it; the first
         claims an anchor. A key named twice is refused for its own reason."""
@@ -1742,6 +1768,97 @@ class Kit(unittest.TestCase):
                 self.setUp()
                 self.rewrite(change, *where)
                 self.assertEqual(check(self.pkg), (why, None))
+
+
+CUSTOMER_PIN_FOR_ALONE = ("pins: --customer-pin given, but this package is signed by the operator only (it holds no "
+                         "customer-log and no handover), so no key of the customer signed anything in it; check it "
+                         "with --robot-pin alone")
+
+
+class OperatorOnly(unittest.TestCase):
+    """make without --customer-key: the package leaves the operator signed by the robot's key only, and its
+    check names that, through the real notebook.py and tet-cli."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.t = tempfile.mkdtemp(prefix="operator-kit-alone-")
+        cls.made = os.path.join(cls.t, "made")
+        cls.robot, cls.pin = new_robot(cls.t, "made")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cls.rc = kit.main(["make", cls.made, "--robot-dir", cls.robot])
+        cls.out = out.getvalue()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.t)
+
+    def setUp(self):
+        self.pkg = os.path.join(tempfile.mkdtemp(dir=self.t), "pkg")
+        shutil.copytree(self.made, self.pkg)
+
+    def run_main(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = kit.main(["check", self.pkg] + list(args))
+        return rc, out.getvalue().splitlines()
+
+    def test_make_without_a_customer_key_signs_for_the_operator_only(self):
+        self.assertEqual(self.rc, 0)
+        self.assertEqual(self.out.splitlines()[0],
+                         f"made {self.made}: 17 chunks signed by the robot's key only, no hand-over, not anchored")
+        self.assertEqual(sorted(os.listdir(self.made)), ["anchor", "job.log", "pins", "robot-log"])
+        self.assertEqual(os.listdir(os.path.join(self.made, "pins")), ["robot.pin"])
+        recs = sorted(n for n in os.listdir(os.path.join(self.made, "robot-log", "records")) if n.endswith(".json")
+                      and not n.endswith(".sig.json"))
+        units = {json.loads(kit.read(self.made, "robot-log", "records", n))["reading"]["unit"] for n in recs}
+        self.assertEqual((len(recs), units), (17, {kit.UNIT}))
+
+    def test_its_check_says_it_is_signed_by_the_operator_only(self):
+        with open(os.path.join(self.made, "job.log"), "rb") as f:
+            log_sha = kit.sha(f.read())
+        rc, lines = self.run_main("--robot-pin", self.pin, "--expect-job", "J-0412", "--expect-log-sha256", log_sha)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(lines[0], "VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package")
+        self.assertIn("  customer key: none; this package is signed by the operator only", lines)
+        self.assertNotIn("  - " + kit.SHOWS[1], lines)  # the two-sided hand-over line is not claimed
+        self.assertIn("  - " + kit.DOES_NOT_SHOW_ALONE[0], lines)
+
+    def test_a_customer_pin_for_it_is_refused(self):
+        _, other_pin = new_robot(self.t, "a-customer")  # a real pin of another key, kept outside the package
+        self.assertEqual(kit.check(self.pkg, self.pin, other_pin), ([CUSTOMER_PIN_FOR_ALONE], None))
+
+    def test_no_robot_pin_is_refused(self):
+        self.assertEqual(kit.check(self.pkg, None, None),
+                         (["pins: no --robot-pin given; the check takes each side's pin from a file kept outside "
+                           "the package, never from the package itself"], None))
+
+    def test_a_changed_byte_in_its_log_is_refused_for_its_chunk(self):
+        with open(os.path.join(self.pkg, "job.log"), "rb") as f:
+            log = f.read()
+        i = log.index(b"probe 9")
+        with open(os.path.join(self.pkg, "job.log"), "wb") as f:
+            f.write(log[:i] + b"Probe 9" + log[i + 7:])
+        n = next(k for k, (off, ln, _, _) in enumerate(kit.chunks(log)) if off <= i < off + ln)
+        self.assertEqual(kit.check(self.pkg, self.pin, None),
+                         ([f"chunk {n}: the bytes in job.log differ from the signed hash"], None))
+
+    def test_its_log_naming_two_jobs_is_refused(self):
+        """The robot signs a log in which a second job starts before the first ends. With no hand-over, every
+        signature is valid and every chunk matches, so only the one-job rule on job.log can refuse it."""
+        real = kit.job_log
+        kit.job_log = lambda: real().replace(b"\n2000 ", b"\n1950 job J-0413 start: other tank\n2000 ", 1)
+        pkg = os.path.join(self.t, "two-jobs")
+        robot, pin = new_robot(self.t, "two-jobs")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), make_signs_any_log():
+                self.assertEqual(kit.main(["make", pkg, "--robot-dir", robot]), 0)
+        finally:
+            kit.job_log = real
+        n = kit.read(pkg, "job.log").split(b"\n").index(b"1950 job J-0413 start: other tank") + 1
+        self.assertEqual(kit.check(pkg, pin, None),
+                         ([f"job.log does not name one job from its start to its end: line {n} mentions a job start "
+                           "or end between the job's start line and its end line"], None))
 
 
 class InstallPage(unittest.TestCase):

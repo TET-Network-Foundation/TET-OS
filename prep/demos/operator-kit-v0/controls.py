@@ -28,7 +28,8 @@ HANDOVER = '    problems = [f"handover: {x}" for x in problems] + [f"handover: {
 CONTROLS = [
     ("chunk hash not compared",
      "elif sha(log[off:off + n]) != m.group(6) or off + n > len(log):", "elif False:",
-     ["Kit.test_changed_byte_in_the_log_is_refused_for_its_chunk"]),
+     ["Kit.test_changed_byte_in_the_log_is_refused_for_its_chunk",
+      "OperatorOnly.test_a_changed_byte_in_its_log_is_refused_for_its_chunk"]),
     ("bytes after the last chunk allowed",
      "elif expect_off != len(log):", "elif False:",
      ["Kit.test_bytes_added_after_the_last_chunk_are_refused"]),
@@ -447,6 +448,23 @@ CONTROLS = [
     ("anchor.json's layout not compared",
      "    if raw != ANCHOR_BYTES:\n", "    if False:\n",
      ["Kit.test_one_changed_byte_in_random_hex_chain_txt_chain_json_or_anchor_json_is_refused"]),
+    # A package signed by the operator only (make without --customer-key): each of its own rules broken alone.
+    ("operator-only: a --customer-pin for it taken and ignored",
+     "    if alone and customer_pin:\n", "    if False:\n",
+     ["OperatorOnly.test_a_customer_pin_for_it_is_refused"]),
+    ("operator-only: no --robot-pin taken",
+     "    if missing:\n        raise Fail(f\"pins: no", "    if False:\n        raise Fail(f\"pins: no",
+     ["OperatorOnly.test_no_robot_pin_is_refused"]),
+    ("operator-only: a robot log holding a record besides the chunks taken",
+     "        if other is None:\n", "        if True:\n",
+     ["Kit.test_a_package_stripped_of_its_customer_side_is_refused"]),
+    ("operator-only: job.log's one-job rule skipped",
+     '                problems = [] if log_job else [f"job.log does not name one job from its start to its end: {why}"]\n',
+     "                problems = []\n",
+     ["OperatorOnly.test_its_log_naming_two_jobs_is_refused"]),
+    ("operator-only: its VALID worded as a two-sided package's",
+     'verdict = "INVALID" if problems else ALONE_VERDICT if alone else "VALID"', 'verdict = "INVALID" if problems else "VALID"',
+     ["OperatorOnly.test_its_check_says_it_is_signed_by_the_operator_only"]),
 ]
 
 

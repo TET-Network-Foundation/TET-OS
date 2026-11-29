@@ -5,9 +5,14 @@ A made-up job log from an inspection robot is signed in about one-second chunks,
 that the robot's side and the customer's side both sign names the job and the log's root hash, and
 the whole thing is written as one folder that a stranger checks with no key and no server:
 
-    python3 kit.py make  <package> --robot-dir <folder> --customer-key <file>
-    python3 kit.py check <package> --robot-pin <file> --customer-pin <file>
+    python3 kit.py make  <package> --robot-dir <folder> [--customer-key <file>]
+    python3 kit.py check <package> --robot-pin <file> [--customer-pin <file>]
                          [--expect-job <id>] [--expect-log-sha256 <hex>]
+
+Without --customer-key, make signs the chunks with the robot's key only and writes no hand-over: the
+package leaves the operator signed by the operator only (no customer-log/, no handover/, no customer.pin).
+The site's key enters later, when the site countersigns a record of job.log outside this package. check
+reads such a package with --robot-pin alone, says so on its first line, and refuses a --customer-pin for it.
 
 make signs the job with the keys in their files: the robot's device folder (as `notebook.py init`
 makes it, holding no records yet) and the customer's key file (a 12- or 24-word phrase, mode 0600,
@@ -58,8 +63,10 @@ import twoparty as tp  # noqa: E402
 import tetcli_path  # noqa: E402
 
 nb = tp.nb
+# The genesis hash as the node's GET /chain gives it, "0x" + 64 lowercase hex: notebook.py signs for the string as
+# written, and that is the string tet-core derives and binds.
 CHAIN = {"TET_CHAIN_ID": "tet-operator-kit-local-sketch",
-         "TET_GENESIS_HASH": hashlib.sha256(b"operator kit v0, no chain").hexdigest()}
+         "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"operator kit v0, no chain").hexdigest()}
 UNIT = "joblog-chunk"
 # Every number in a chunk line is written as make writes it, with no leading zero, so a chunk has one signed form,
 # and at most 15 digits: far over any job the check reads, and never near the size at which Python refuses to
@@ -334,18 +341,21 @@ def customer_folder(work, key, chain_dir):
     return d
 
 
-def make(pkg, robot, customer_key):
+def make(pkg, robot, customer_key=None):
+    """Signs job.log's chunks with the robot's key and, with `customer_key`, a hand-over both sides sign.
+    Without it the package is the operator's alone: chunks only, no hand-over, no customer side."""
     if os.path.lexists(pkg):
         raise Fail(f"{pkg} exists; make writes a new folder")
     os.environ["TET_CLI"] = tetcli_path.tet_cli()
-    check_key_file(customer_key)  # both key files are judged before anything is read or signed
+    if customer_key is not None:
+        check_key_file(customer_key)  # both key files are judged before anything is read or signed
     robot_folder(robot)
     work = tempfile.mkdtemp(prefix="operator-kit-make-")
     try:
         scratch = os.path.join(work, "scratch")
         os.makedirs(scratch)
-        customer = customer_folder(work, customer_key, robot)
-        if tp.pin_of(customer) == tp.pin_of(robot):
+        customer = customer_folder(work, customer_key, robot) if customer_key is not None else None
+        if customer and tp.pin_of(customer) == tp.pin_of(robot):
             raise Fail("the customer's key file holds the robot's key; each side signs with its own key")
         log = job_log()
         why = make_log_problem(log)  # before anything is signed
@@ -355,6 +365,18 @@ def make(pkg, robot, customer_key):
         for i, (off, n, t0, t1) in enumerate(chunks(log)):
             lines.append(f"{UNIT} {i} off={off} len={n} t0={t0} t1={t1} sha256={sha(log[off:off + n])}")
             notebook(["record", "--dir", robot, "--source", "stdin-json"], json.dumps({"value": lines[-1], "unit": UNIT}))
+        if customer is None:
+            os.makedirs(pkg)
+            for sub in ("pins", "anchor"):
+                os.makedirs(os.path.join(pkg, sub))
+            with open(os.path.join(pkg, "job.log"), "wb") as f:
+                f.write(log)
+            notebook(["export", "--dir", robot, "--out", os.path.join(pkg, "robot-log")])
+            shutil.copy(os.path.join(robot, "device.pin"), os.path.join(pkg, "pins", "robot.pin"))
+            with open(os.path.join(pkg, "anchor", "anchor.json"), "w") as f:
+                json.dump(NOT_ANCHORED, f)
+                f.write("\n")
+            return len(lines)
         job = JOB  # read once: the document and the summary name the same job
         document = handover_document(job, sha(log), log_root(lines), len(lines))
         summary = summary_of(job)
@@ -447,15 +469,28 @@ def link_problem(pkg, p):
                    f"the package; give a copy; refused")
 
 
+def operator_only(pkg):
+    """True for a package make wrote without --customer-key: it holds neither customer-log nor handover.
+    A package holding either is a two-sided one and is checked as one, so removing one of them is refused."""
+    return not os.path.lexists(os.path.join(pkg, "customer-log")) and not os.path.lexists(os.path.join(pkg, "handover"))
+
+
 def outside_pins(pkg, robot_pin, customer_pin):
     """Both sides' pins, each read from the path given for it, which must lie outside the package. The
-    pins inside the package (pins/) are never read: whoever made the package chose them."""
-    missing = [flag for flag, p in zip(PIN_FLAGS, (robot_pin, customer_pin)) if not p]
+    pins inside the package (pins/) are never read: whoever made the package chose them. For a package
+    signed by the operator only, the robot's pin alone, and (robot pin, None)."""
+    alone = operator_only(pkg)
+    if alone and customer_pin:
+        raise Fail("pins: --customer-pin given, but this package is signed by the operator only (it holds no "
+                   "customer-log and no handover), so no key of the customer signed anything in it; check it "
+                   "with --robot-pin alone")
+    flags = PIN_FLAGS[:1] if alone else PIN_FLAGS
+    missing = [flag for flag, p in zip(flags, (robot_pin, customer_pin)) if not p]
     if missing:
         raise Fail(f"pins: no {' and no '.join(missing)} given; the check takes each side's pin from a file "
                    f"kept outside the package, never from the package itself")
     pins = []
-    for flag, p in zip(PIN_FLAGS, (robot_pin, customer_pin)):
+    for flag, p in zip(flags, (robot_pin, customer_pin)):
         if nb.pin_is_inside(p, pkg):
             raise Fail(f"pins: {flag} {p} is inside the package being checked; give a copy kept outside it")
         with contextlib.suppress(OSError):
@@ -468,7 +503,7 @@ def outside_pins(pkg, robot_pin, customer_pin):
         if not m:
             raise Fail(f"pins: {flag} {p} is not a pin file: two lines, tet-ed25519:<64 hex> and tet-mldsa44:<64 hex>")
         pins.append((m.group(1), m.group(2)))
-    return pins
+    return pins if not alone else (pins[0], None)
 
 
 def reading_of(body):
@@ -564,13 +599,21 @@ def permits_problem(pkg, side):
     return None
 
 
-def log_holds_problem(bodies):
+def log_holds_problem(bodies, alone=False):
     """The refusal for a robot log that holds anything but the chunks of job.log, in order, then ONE hand-over
     record, and nothing after it; or None. Every record is a signed statement: one the check skipped would be
-    a statement it never read (README, "What a log may hold"). Which chunk is which is judged after this."""
+    a statement it never read (README, "What a log may hold"). Which chunk is which is judged after this.
+    `alone` (a package signed by the operator only): the log holds the chunks and nothing else."""
     seqs = sorted(bodies)
     units = {s: reading_of(bodies[s])[0] for s in seqs}
     handovers = [s for s in seqs if units[s] == tp.UNIT]
+    if alone:
+        other = next((s for s in seqs if units[s] != UNIT), None)
+        if other is None:
+            return None
+        what = "a hand-over" if units[other] == tp.UNIT else f"not a chunk of job.log (its unit is {units[other]!r})"
+        return (f"robot log: record {other} is {what}, but the package holds no customer-log and no handover; "
+                f"a package signed by the operator only holds the chunks and nothing else")
     if not handovers:
         return "robot log: holds no hand-over record; it must end with one"
     if len(handovers) > 1:
@@ -1036,6 +1079,7 @@ def check(pkg, robot_pin=None, customer_pin=None, expect_job=None, expect_log_sh
     try:
         with each_log_verified_once(), files_held():
             package_entries(pkg)
+            alone = operator_only(pkg)
             robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)
             step = "job.log"
             log = read(pkg, "job.log")
@@ -1047,14 +1091,15 @@ def check(pkg, robot_pin=None, customer_pin=None, expect_job=None, expect_log_sh
                 return [too_many], None
             step = "robot-log"
             cenv = chain_of(pkg, "robot-log")
+            sides = ("robot-log",) if alone else ("robot-log", "customer-log")
             step = "customer-log"
-            if chain_of(pkg, "customer-log") != cenv:
+            if not alone and chain_of(pkg, "customer-log") != cenv:
                 return ["package: the two logs are signed for different chains"], None
-            bad_envelope = envelope_problem(pkg, "robot-log") or envelope_problem(pkg, "customer-log")
+            bad_envelope = next(filter(None, (envelope_problem(pkg, x) for x in sides)), None)
             if bad_envelope:
                 return [bad_envelope], None
-            permits = (log_files_problem(pkg, "robot-log") or log_files_problem(pkg, "customer-log") or
-                       permits_problem(pkg, "robot-log") or permits_problem(pkg, "customer-log"))
+            permits = next(filter(None, [log_files_problem(pkg, x) for x in sides] +
+                                  [permits_problem(pkg, x) for x in sides]), None)
             if permits:
                 return [permits], None
             step = "robot-log"
@@ -1062,21 +1107,26 @@ def check(pkg, robot_pin=None, customer_pin=None, expect_job=None, expect_log_sh
             if lp:
                 return [f"robot log: {'record ' + str(s) if s is not None else 'log'}: {why}" for s, why in lp], None
             holds = (exact_files_problem(pkg, "robot-log") or record_shape_problem("robot-log", bodies) or
-                     log_holds_problem(bodies))
+                     log_holds_problem(bodies, alone))
             if holds:
                 return [holds], None
-            # The customer's log, verified here only to read its record's form: the two-party check below
-            # reuses this result (each_log_verified_once), and names any problem the verify found.
-            cp, _, _, cbodies = nb.check_chain(os.path.join(pkg, "customer-log"), tetcli_path.tet_cli(), customer_pin)
-            shape = None if cp else (exact_files_problem(pkg, "customer-log") or
-                                     record_shape_problem("customer-log", cbodies))
-            if shape:
-                return [shape], None
+            if not alone:
+                # The customer's log, verified here only to read its record's form: the two-party check below
+                # reuses this result (each_log_verified_once), and names any problem the verify found.
+                cp, _, _, cbodies = nb.check_chain(os.path.join(pkg, "customer-log"), tetcli_path.tet_cli(), customer_pin)
+                shape = None if cp else (exact_files_problem(pkg, "customer-log") or
+                                         record_shape_problem("customer-log", cbodies))
+                if shape:
+                    return [shape], None
             problems, lines = chunk_problems(log, bodies)
             if problems:
                 return problems, None
-            step = "handover"
-            problems = handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv)
+            step = "job.log" if alone else "handover"
+            if alone:  # no document names the job here, so job.log's own job rules are the check's
+                log_job, why = job_and_reason(log)
+                problems = [] if log_job else [f"job.log does not name one job from its start to its end: {why}"]
+            else:
+                problems = handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv)
             if problems:
                 return problems, None
             step = "anchor/anchor.json"
@@ -1084,7 +1134,7 @@ def check(pkg, robot_pin=None, customer_pin=None, expect_job=None, expect_log_sh
             if why:
                 return [why], None
             found = {"job": job_in_log(log), "log_sha256": sha(log), "log_root": log_root(lines),
-                     "chunks": len(lines), "robot_pin": robot_pin, "customer_pin": customer_pin}
+                     "chunks": len(lines), "robot_pin": robot_pin, "customer_pin": customer_pin, "alone": alone}
             mismatch = []
             if expect_job is not None and expect_job != found["job"]:
                 mismatch.append(f"expected job {expect_job} (--expect-job), but this package is job {found['job']}")
@@ -1171,6 +1221,23 @@ DOES_NOT_SHOW = [
     "that this is a format: it is a sketch",
 ]
 
+# For a package signed by the operator only (make without --customer-key): what of SHOWS holds, and what
+# of DOES_NOT_SHOW, each picked by position, with the lines that say what such a package is.
+SHOWS_ALONE = [SHOWS[0],
+               "that the robot's log holds the chunks of job.log, in order, and nothing else (no hand-over), and that "
+               "job.log names one job from its start to its end",
+               SHOWS[2], SHOWS[3], SHOWS[6]]
+DOES_NOT_SHOW_ALONE = [
+    "that anyone but the operator signed: this package is signed by the robot's key only and holds no hand-over; "
+    "the customer's key enters when the customer countersigns a record of job.log, and this check does not read "
+    "that countersign",
+    "that this is the job you agreed, unless you gave --expect-job and --expect-log-sha256: without them, "
+    "compare the job and the job.log SHA-256 printed under FOR with your own record; a package of another job "
+    "signed by the same robot key also checks VALID",
+    "who holds the robot's key: compare its key ids with ones you got another way",
+] + [DOES_NOT_SHOW[i] for i in (0, 1, 2, 7, 9, 11, 12, 13, 16, 17, 19)]
+ALONE_VERDICT = "VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package"
+
 
 ESCAPED = ("Zl", "Zp")  # line and paragraph separators; every C category is escaped as well
 
@@ -1197,23 +1264,26 @@ def facts_lines(facts):
              f"  log root: {facts['log_root']}",
              f"  chunks: {facts['chunks']}",
              f"  robot key (from --robot-pin): {facts['robot_pin'][0]} {facts['robot_pin'][1]}",
-             f"  customer key (from --customer-pin): {facts['customer_pin'][0]} {facts['customer_pin'][1]}"]
+             f"  customer key (from --customer-pin): {facts['customer_pin'][0]} {facts['customer_pin'][1]}"
+             if facts["customer_pin"] else "  customer key: none; this package is signed by the operator only"]
     if len(said) < 2:
         lines.append("  not compared by the check: " + " and ".join(
             w for k, w in (("job", "the job (give --expect-job)"), ("log_sha256", "job.log (give --expect-log-sha256)"))
-            if k not in said) + "; a package of another job signed by the same two keys also checks VALID")
+            if k not in said) + "; a package of another job signed by the same "
+            + ("two keys" if facts["customer_pin"] else "robot key") + " also checks VALID")
     return lines
 
 
-def report(problems, chain, facts=None):
+def report(problems, chain, facts=None, alone=False):
     """Prints the verdict, the reasons, the chain line, what a VALID was checked for, and both lists; every line
     through shown(): a reason may quote bytes from the package, and the lists hold words the stream's encoding
-    may not have."""
-    lines = ["INVALID" if problems else "VALID"] + ["  " + p for p in problems] + ([chain] if chain else [])
+    may not have. `alone`: the package holds no customer side, and the verdict and lists say so."""
+    verdict = "INVALID" if problems else ALONE_VERDICT if alone else "VALID"
+    lines = [verdict] + ["  " + p for p in problems] + ([chain] if chain else [])
     lines += facts_lines(facts) if facts and not problems else []
     lines += ["What a VALID would show (this package is INVALID, so it shows none of it):" if problems else
-              "What this shows:"] + ["  - " + s for s in SHOWS]
-    lines += ["What this does NOT show:"] + ["  - " + s for s in DOES_NOT_SHOW]
+              "What this shows:"] + ["  - " + s for s in (SHOWS_ALONE if alone else SHOWS)]
+    lines += ["What this does NOT show:"] + ["  - " + s for s in (DOES_NOT_SHOW_ALONE if alone else DOES_NOT_SHOW)]
     for line in lines:
         print(shown(line))
 
@@ -1244,12 +1314,17 @@ def main(argv=None):
     cmd, pkg, opts = parsed
     try:
         if cmd == "make":
-            missing = [o for o in OPTIONS["make"] if o not in opts]
-            if missing:
-                raise Fail(f"no {' and no '.join(missing)} given; make signs with the keys in their files")
-            n = make(pkg, opts["--robot-dir"], opts["--customer-key"])
+            if "--robot-dir" not in opts:
+                raise Fail("no --robot-dir given; make signs with the keys in their files")
+            n = make(pkg, opts["--robot-dir"], opts.get("--customer-key"))
             with open(os.path.join(pkg, "job.log"), "rb") as f:
                 log_sha = sha(f.read())
+            if "--customer-key" not in opts:
+                print(shown(f"made {pkg}: {n} chunks signed by the robot's key only, no hand-over, not anchored"))
+                print(shown(f"  job: {JOB}; job.log SHA-256: {log_sha}"))
+                print(shown("  the customer's key enters when the customer countersigns a record of job.log; "
+                            f"check this package with --robot-pin alone, --expect-job {JOB} --expect-log-sha256 {log_sha}"))
+                return 0
             print(shown(f"made {pkg}: {n} chunks signed, hand-over signed by both sides, not anchored"))
             print(shown(f"  job: {JOB}; job.log SHA-256: {log_sha}"))
             print(shown(f"  give these two to the customer with the package; they check it with "
@@ -1261,7 +1336,8 @@ def main(argv=None):
     facts = {}
     problems, chain = check(pkg, opts.get("--robot-pin"), opts.get("--customer-pin"),
                             opts.get("--expect-job"), opts.get("--expect-log-sha256"), facts)
-    report(problems, chain, facts)
+    # the verdict names what the check found; an INVALID's lists follow what the folder holds now
+    report(problems, chain, facts, facts["alone"] if facts else os.path.isdir(pkg) and operator_only(pkg))
     return 1 if problems else 0
 
 
