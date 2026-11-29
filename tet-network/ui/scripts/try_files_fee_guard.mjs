@@ -137,15 +137,18 @@ function feeSites(sources) {
 }
 
 await check("SECURITY: every file fee on the try page goes through the demo's sponsor", () => {
-  const dir = new URL("../app/try/", import.meta.url);
-  const sources = Object.fromEntries(
-    readdirSync(dir)
-      .filter((n) => /\.tsx?$/.test(n))
-      .map((n) => [n, readFileSync(new URL(n, dir), "utf8")]),
-  );
+  // The try page's own files, and the shared libraries it calls (hash_stamp.ts settles a fee for
+  // it). files_fee itself defines settleFileFee and is driven above; the desktop (app/os) pays
+  // with the sender's wallet by design and is not the try page.
+  const sources = {};
+  for (const [rel, keep] of [["../app/try/", () => true], ["../app/lib/", (n) => !/^files_fee\./.test(n)]]) {
+    const dir = new URL(rel, import.meta.url);
+    for (const n of readdirSync(dir)) if (/\.(tsx?|mjs)$/.test(n) && keep(n)) sources[`${rel.slice(3)}${n}`] = readFileSync(new URL(n, dir), "utf8");
+  }
   const { problems, sites } = feeSites(sources);
   assert.deepEqual(problems, []);
   assert.ok(sites >= 1, "no file-fee site found on the try page");
+  assert.ok(feeSites({ hash_stamp: sources["app/lib/hash_stamp.ts"] ?? "" }).sites >= 1, "hash_stamp.ts was not scanned or no longer settles a fee");
 });
 
 await check("control: the source check catches a self-paid fee, a variable mode and a bare panel", () => {
