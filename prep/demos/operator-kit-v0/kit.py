@@ -819,14 +819,20 @@ def too_many_records(pkg, side):
 
 
 def log_bytes(d):
-    """Every file under log folder d, by name, with its bytes: a copy of a log is the same log. Two-party v0.4d
-    checks a private copy it makes of each export, so a key by path would verify the customer's log twice."""
+    """Every file under log folder d, by name, with its bytes, chain.json by the values it holds (the notebook
+    reads it only through json.loads): a copy of a log is the same log. Two-party v0.4d checks a private copy it
+    makes of each export, chain.json rewritten without its newline, so a key by path or by bytes alone would
+    verify the customer's log twice."""
     out = []
     for root, dirs, files in os.walk(d):
         dirs.sort()
         for n in sorted(files):
-            q = os.path.join(root, n)
-            out.append((os.path.relpath(q, d), nb.read_file(q)))
+            q, name = os.path.join(root, n), os.path.relpath(os.path.join(root, n), d)
+            b = nb.read_file(q)
+            if name == "chain.json":
+                with contextlib.suppress(ValueError):
+                    b = ("parsed", json.dumps(json.loads(b), sort_keys=True))
+            out.append((name, b))
     return tuple(out)
 
 
