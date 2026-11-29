@@ -18,7 +18,8 @@ en:{brand:"TET · Job records", sheet:"Key sheet", console:"Console", h1:"Job re
  oldest:"Showing the oldest {max} of {total} records.", count:"{n} records, oldest first.",
  filing2:"Checking each record again, then filing the countersigned ones…", nofile:"Nothing was filed: {why}",
  moved:"moved {from} -> {to} ({n} files, {same})", same:"every SHA-256 the same", changed:"A FILE CHANGED",
- nothing:"Nothing to file: no countersigned record outside filed/."},
+ left:"left {path}: {why}", notReached:"not reached: {n} more records (at most {max} are checked in one press)",
+ nothing:"Nothing to file: there is no record outside filed/."},
 ja:{brand:"TET · 仕事の記録", sheet:"鍵の紙", console:"コンソール", h1:"仕事の記録", look:"もう一度見る", file:"確認の署名がある記録を整理する",
  thState:"状態", thDate:"日付", thWhat:"合意した内容", thFolder:"フォルダ", thWhy:"理由",
  quiet:"どの状態も、記録の確認ツール(jobrecord.py check)をいまこのパソコンで、あなたのノートの2つの鍵の番号と照らして実行した答えです。コンソール自身は記録を読みません。日付は、このパソコンが記録のファイルにつけている日付です。記録そのものに日付はありません。",
@@ -34,7 +35,8 @@ ja:{brand:"TET · 仕事の記録", sheet:"鍵の紙", console:"コンソール"
  oldest:"{total} 件のうち、古い順に {max} 件を表示しています。", count:"{n} 件、古い順です。",
  filing2:"記録を一つずつもう一度確かめてから、確認の署名があるものを整理しています…", nofile:"何も整理しませんでした: {why}",
  moved:"移動 {from} -> {to}({n} 個のファイル、{same})", same:"どの SHA-256 も同じ", changed:"変わったファイルがあります",
- nothing:"整理するものはありません。filed/ の外に、確認の署名がある記録はありません。"}
+ left:"残した {path}: {why}", notReached:"届かなかった: ほかに {n} 件(1回で確かめるのは {max} 件まで)",
+ nothing:"整理するものはありません。filed/ の外に記録はありません。"}
 };
 let lang = localStorage.getItem("lang") === "ja" ? "ja" : "en", rows = [], last = null;
 const $ = s => document.querySelector(s);
@@ -100,6 +102,12 @@ async function load(){
   rows = last.ok ? last.data.rows : [];
   message(); draw();
 }
+function filingLines(d){  // every record the press saw: moved, left (with why), and how many it did not reach
+  const lines = d.moved.map(m => t("moved", {from:m.from.join("/"), to:m.to.join("/"), n:m.files, same:t(m.same ? "same" : "changed")}));
+  for (const l of d.left) lines.push(t("left", {path:l.path.join("/"), why:l.why || t("states")[l.state] || l.state}));
+  if (d.not_reached) lines.push(t("notReached", {n:d.not_reached, max:d.max}));
+  return lines.length ? lines : [t("nothing")];
+}
 async function file(){
   $("#file").disabled = true;
   $("#msg").textContent = t("filing2");
@@ -107,8 +115,7 @@ async function file(){
   $("#file").disabled = false;
   const out = $("#filed"); out.hidden = false;
   if (!r.ok) { out.textContent = t("nofile", {why:r.data.detail || r.data.error || "no answer"}); return; }
-  const lines = r.data.moved.map(m => t("moved", {from:m.from.join("/"), to:m.to.join("/"), n:m.files, same:t(m.same ? "same" : "changed")}));
-  out.textContent = lines.length ? lines.join("\n") : t("nothing");
+  out.textContent = filingLines(r.data).join("\n");
   await load();
 }
 $("#look").addEventListener("click", load);

@@ -8,24 +8,57 @@ and no internet, and loads nothing from any other place.
 
 ## What you need (once)
 
+Every command on this page is typed in Terminal, in the top folder of the repository copy (step 1).
+
 1. **This folder of programs** (a copy of the TET repository) on the computer, with `python3` on it. A Mac
-   has it.
-2. **tet-cli**, the program that checks signatures. Whoever set up your kit has it; note where it is.
-3. **Your notebook folder**: the folder your kit made (`notebook.py init`). The console reads only two
-   files in it, `device.pin` (your two key ids, which are public) and `chain.json`. It never opens
-   `device.key`, which is your private key.
+   has it: type `python3 --version`; it must print `Python 3.` and a number.
+2. **tet-cli**, the program that makes and checks signatures. If whoever set up your kit gave you one,
+   note where it is. Otherwise it is built once from this folder with the Rust toolchain (from
+   rustup.rs): `RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release`. That takes a few minutes and ends
+   with a line starting `Finished`; tet-cli is then `target/release/tet-cli` in this folder.
+3. **Two lines in every Terminal window you open** (a new window or tab forgets them; type them again).
+   The chain line must be the same one the site uses; if your kit came with one, use that one:
+
+       export TET_CLI="$PWD/target/release/tet-cli"
+       export TET_CHAIN_ID=product-folder-demo TET_GENESIS_HASH=0x$(printf '%064d' 0)
+
+   If your tet-cli is somewhere else, put its path after `TET_CLI=` instead.
+4. **Your notebook folder**: your firm's own key. If your kit has made one, use that folder. If not, make
+   it once:
+
+       python3 tools/machine-notebook/notebook.py init --dir ~/record/operator-key
+
+   The screen shows one line, `tet-ed25519:` and 64 letters and digits: your key's public id. The console
+   reads only two files in that folder, `device.pin` (your two key ids, which are public) and
+   `chain.json`. It never opens `device.key`, which is your private key. **Never give anyone
+   `device.key`**: whoever has it can sign as you.
+
+## A record to see (if you have none yet)
+
+A record is made from a job's log with one command. To try the console with a log of your own:
+
+    mkdir -p ~/TET-console/records
+    printf 't=0 start job J-0412\nt=1 box 7 placed on shelf 3\n' > ~/record-J-0412.log
+    python3 prep/demos/two-party-v0/countersign/jobrecord.py make ~/record/operator-key \
+        ~/record-J-0412.log --summary "job J-0412 box 7 placed" --out ~/TET-console/records/J-0412
+
+The screen shows one line starting `made`. The folder `~/TET-console/records/J-0412` is now one row in
+the console, **Signed by us only: waiting for the site**, until the site's `countersigned.json` is in it.
+(`~` is your home folder; on a Mac, `/Users/<your name>`.)
 
 ## Start it (every day, one command)
 
 Open Terminal, go to the top of this folder, and type (with your own paths):
 
-    TET_CLI=/path/to/tet-cli python3 prep/demos/console-v0/console.py --notebook /path/to/your-notebook
+    python3 prep/demos/console-v0/console.py --notebook ~/record/operator-key
+
+(with your own notebook folder after `--notebook`, if it is not `~/record/operator-key`).
 
 It prints one line starting `open http://127.0.0.1:8770/?t=`. Open that whole address in a browser on
 the same computer, then click **Job records** at the top. To stop the console, press Ctrl-C in Terminal.
 
 Put the record folders the kit made (`jobrecord.py make ... --out <folder>`) into
-`~/TET-console/records/`. When the site sends back `countersigned.json`, put it into that job's folder.
+`~/TET-console/records/` (the console makes that folder the first time it starts). When the site sends back `countersigned.json`, put it into that job's folder.
 
 ## The list
 
@@ -66,7 +99,11 @@ The list shows at most 200 records at a time (the oldest ones) and says so when 
   where it is and the page names the folder. A record folder holding anything but plain files and folders
   (for example a link to a device), or a folder that cannot be read, stays too. If one of your record
   folders is itself named `filed` (in any capitals), nothing can be filed until you rename it; the page
-  says so for every record. One press files at most 200 records; press again for more.
+  says so for every record. One press checks at most 200 records.
+- After each press the page lists every record it saw: `moved ...` for each one filed, `left <folder>: <why>`
+  for each one that stays (for a record that is not countersigned, the why is its state, for example
+  `left J-0412: Signed by us only: waiting for the site`), and `not reached: <n> more records` when there
+  were more than one press checks. It says "Nothing to file" only when there is no record outside `filed/`.
 - Filing is a convenience of this computer, not part of the record. "Site" is the site contact's key, not
   the site's name: the record holds no place. Each contact's key gets its own folder.
 - You can give a site key a label of your own: in the list, under a countersigned record's site key,
@@ -106,7 +143,8 @@ The site can check a record on its own computer, without the list:
 Give the site your `device.pin` and `chain.json` some other way than inside the record folder (on the
 key sheet, by email, on a USB stick). The page then shows "Both keys signed this record", "Signed by
 the operator only", or the checker's reason. The three go together, and none of them may be inside the record folder. Without them the check still runs, but on the
-keys inside the folder, and the page says that the folder then vouches for its own keys.
+keys inside the folder. Where the keys came from is shown in the checker's own words, as its `FROM:` line
+printed it; the console adds no judgement of its own.
 
 ## What the console does not show
 

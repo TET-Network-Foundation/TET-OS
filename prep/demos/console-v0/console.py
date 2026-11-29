@@ -23,8 +23,8 @@ cryptography of its own and never reads the key file):
   The receiver's page: `console.py --receive FOLDER` starts the console for someone who was handed a
   hand-over folder or a job-record folder. It has one control, "Check this folder". A folder holding
   record.bin is checked with `jobrecord.py check`, against --pin-operator, --pin-contact and --chain when
-  they are given (kept outside the folder); without them the checker uses the keys inside the folder, and
-  the page says the folder then vouches for its own keys. Any other folder is checked with
+  they are given (kept outside the folder); without them the checker uses the keys inside the folder. The
+  page shows the checker's FROM line as the checker printed it, and no provenance line of its own. Any other folder is checked with
   `encounter.py check`. In this mode the console makes no folder and writes no file, and every route but the state and the one
   check answers 404 "receive-only".
   The console makes no record and no hand-over of its own: every folder it shows is one that was put in
@@ -114,9 +114,9 @@ SHEET_SAY = ("On the countersign page, under \u201cWho signed it first\u201d, yo
 LABELS_NAME = "labels.json"  # the firm's own names for contact keys: a local list, never signed, never sent
 MAX_LABELS = 500
 SITE_KEY_NAME = ".site-key"  # in filed/<label>/: the contact key that label's folder was made for
-LABEL = re.compile(r"[^/\\\x00-\x1f\x7f:]{1,64}")
+LABEL = re.compile(r"[^/\\\x00-\x1f\x7f-\x9f:]{1,64}")
 ED_KEY = re.compile(r"tet-ed25519:[0-9a-f]{64}")
-HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,80}")  # the key sheet's name, as the firm types it
+HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,80}")  # the key sheet's name, as the firm types it
 SHEET_SAY_JA = ("確認の署名のページの「Who signed it first」の下に、鍵の番号が2つ出ます。この紙の2行と、1文字ずつ"
                 "見比べてください。1文字でも違えば署名せず、前から知っている私たちの番号に電話してください。")
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -567,6 +567,8 @@ class Console:
             row["date"] = time.strftime("%Y-%m-%d", time.localtime(os.lstat(os.path.join(path, "record.bin")).st_mtime))
         except OSError:
             row["date"] = None
+        if any(len(n) > 128 for n in names):
+            return dict(row, state="unreadable", reasons=["a folder name is longer than 128 characters"])
         if not all(NAME.fullmatch(n) for n in names):
             return dict(row, state="unreadable", reasons=["a folder name holds a control character"])
         try:
@@ -577,7 +579,7 @@ class Console:
         row.update(classify_job(rc, out, err))
         if self.receive is not None:  # the receiver's page shows the checker's whole answer
             row["lines"] = out.splitlines()[:80]
-            row["outside"] = "FROM: the pins and the chain came from outside this folder" in row["lines"]
+            row["from"] = [ln for ln in row["lines"] if ln.startswith("FROM:")]  # the checker's words, never the console's
         return row
 
     def check_received(self):
@@ -628,6 +630,8 @@ class Console:
                     continue
                 try:
                     cs = [n for n in os.listdir(path) if COUNTERSIGNED_NAME.fullmatch(n)]
+                    if not cs:
+                        raise ValueError("its countersigned file went away after the check; not filed")
                     month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, cs[0])).st_mtime))
                     label = labels.get(row["site"][0])
                     dest_names = [FILED, label if label else "site-" + row["site_hex"][:16], month, names[-1]]
@@ -714,8 +718,18 @@ class Console:
             fd = os.open(q, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         except FileExistsError:
             return
-        with os.fdopen(fd, "w") as f:
-            f.write(key + "\n")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(key + "\n")
+        except OSError:  # a partial .site-key, or a label folder without one, would lock this label out for good
+            os.unlink(q)
+            d = os.path.dirname(q)  # made by this press (an older one holds .site-key): remove its empty folders
+            for n in os.listdir(d) + [os.curdir]:
+                try:
+                    os.rmdir(os.path.normpath(os.path.join(d, n)))
+                except OSError:
+                    pass
+            raise
 
     def filed_names(self):
         try:

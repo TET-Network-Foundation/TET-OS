@@ -74,7 +74,10 @@ try {
       await page.click("#file");
       await page.waitForFunction(() => !document.querySelector("#filed").hidden && document.querySelector("#filed").textContent.length > 0);
       const filed = await page.textContent("#filed");
-      ok(/^moved job-cs -> filed\/site-[0-9a-f]{16}\/\d{4}-\d{2}\/job-cs \(7 files, every SHA-256 the same\)$/.test(filed), `the filing says what it moved: ${filed}`);
+      const fl = filed.split("\n");
+      ok(/^moved job-cs -> filed\/site-[0-9a-f]{16}\/\d{4}-\d{2}\/job-cs \(7 files, every SHA-256 the same\)$/.test(fl[0]), `the filing says what it moved: ${filed}`);
+      ok(JSON.stringify(fl.slice(1).sort()) === JSON.stringify(["left job-changed: Refused", "left job-waiting: Signed by us only: waiting for the site"]),
+        `the filing names each record it left, with why: ${filed}`);
       await page.waitForFunction(() => [...document.querySelectorAll("#jobs tbody tr td.mono")].some((td) => td.textContent.startsWith("filed/")));
       await page.screenshot({ path: join(out, `office-${name}-filed.png`), fullPage: true });
       // the firm's own label: asked in the browser's own prompt, shown apart from the signed key

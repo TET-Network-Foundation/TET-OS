@@ -422,8 +422,8 @@ class JobRecords(unittest.TestCase):
     def test_the_receivers_page_reads_a_job_record_against_the_pins_given(self):
         st, j = self.receive(self.cs, *self.pins(self.firm))
         self.assertEqual(st, 200, j)
-        self.assertEqual((j.get("kind"), j.get("state"), j.get("outside"), (j.get("site") or [None])[0], j.get("reasons")),
-                         ("job", "countersigned", True, self.site_ed, []))
+        self.assertEqual((j.get("kind"), j.get("state"), j.get("from"), (j.get("site") or [None])[0], j.get("reasons")),
+                         ("job", "countersigned", ["FROM: the pins and the chain came from outside this folder"], self.site_ed, []))
         self.assertIn("VERDICT: both keys signed this record (the operator's and the contact's)", j["lines"])
         st, j = self.receive(self.ours, *self.pins(self.firm))
         self.assertEqual((st, j["state"]), (200, "ours-only"))
@@ -435,8 +435,11 @@ class JobRecords(unittest.TestCase):
     def test_without_pins_the_receivers_page_says_the_folder_vouches_for_its_own_keys(self):
         for src in (self.cs, self.alien):  # without outside pins another firm's record checks too: hence the flag
             st, j = self.receive(src)
-            self.assertEqual((st, j.get("kind"), j.get("state"), j.get("outside")), (200, "job", "countersigned", False), j)
-            self.assertTrue(any(ln.startswith("FROM: some of the pins and the chain came from this folder") for ln in j["lines"]))
+            self.assertEqual((st, j.get("kind"), j.get("state")), (200, "job", "countersigned"), j)
+            # the console shows the checker's FROM line as the checker printed it, and no line of its own
+            self.assertEqual(j.get("from"), [ln for ln in j["lines"] if ln.startswith("FROM:")], j)
+            self.assertEqual(len(j["from"]), 1, j)
+            self.assertTrue(j["from"][0].startswith("FROM: some of the pins and the chain came from this folder"), j)
 
     # ── the firm's own labels (v1b) ──────────────────────────────────────────────────────
 
@@ -584,10 +587,11 @@ class JobRecords(unittest.TestCase):
 
     def test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name(self):
         self.start()
-        for label in ("filed\u200b", "Acme\u202eemca", "\ufeffAcme", "A\u00a0B", "Ac\u034fme", "A\u3164B", "A\ue000"):
+        for label in ("filed\u200b", "Acme\u202eemca", "\ufeffAcme", "A\u00a0B", "Ac\u034fme", "A\u3164B", "A\ue000",
+                      "Ac\u0080me", "Acme\u0085x", "Ac\u009bme"):
             st, j, _ = self.c.post("/api/labels/set", {"key": self.site_ed, "label": label})
             self.assertEqual((st, j.get("error")), (400, "label"), repr(label))
-        for name in ("Kato\u202eLtd", "\u200b", "A\u2028B"):
+        for name in ("Kato\u202eLtd", "\u200b", "A\u2028B", "Ac\u0080me", "Acme\u0085x", "Ac\u009bme"):
             self.assertEqual(self.sheet("&name=" + urllib.parse.quote(name))[0], 400, repr(name))
 
     def test_a_hand_edited_label_never_files_two_keys_into_one_folder(self):
@@ -613,6 +617,103 @@ class JobRecords(unittest.TestCase):
             json.dump({self.site_ed: "Beta", k2: "Gamma"}, f)
         st, j, _ = self.c.post("/api/jobs/file")
         self.assertEqual([m["to"][1] for m in j["moved"]], ["Gamma"])
+
+    # ── v1c ──────────────────────────────────────────────────────────────────────────────
+
+    def page_lines(self, answer, lang):
+        """The filing press's answer as office.js shows it: its own filingLines, run in node on a stub page."""
+        harness = r"""
+const fs = require("fs"), vm = require("vm");
+const [file, lang] = process.argv.slice(1);
+const el = () => ({content:"tok", textContent:"", hidden:false, dataset:{}, value:"", checked:false, href:"",
+  addEventListener(){}, appendChild(){}});
+const ctx = vm.createContext({document:{querySelector:el, querySelectorAll:() => [], documentElement:{}, createElement:el},
+  localStorage:{getItem:() => lang, setItem(){}}, fetch:() => new Promise(() => {}), window:{}, console});
+vm.runInContext(fs.readFileSync(file, "utf8"), ctx);
+process.stdout.write(JSON.stringify(ctx.filingLines(JSON.parse(fs.readFileSync(0, "utf8")))));
+"""
+        r = subprocess.run(["node", "-e", harness, os.path.join(HERE, "office.js"), lang], input=json.dumps(answer),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_the_filing_press_shows_each_record_left_with_why_and_how_many_it_did_not_reach(self):
+        import console as C
+        cs = self.put(self.cs, "cs1")
+        stamp(os.path.join(cs, "countersigned.json"), 2026, 3, 15)
+        os.makedirs(os.path.join(self.records, "filed", self.site_dir(), "2026-03", "cs1"))  # cs1 is left: the name is taken
+        self.put(self.cs, "cs2")
+        self.put(self.ours, "ours1")
+        self.put(self.ours, "ours2")
+        keep, C.MAX_JOBS = C.MAX_JOBS, 3
+        try:
+            j = C.Console(self.work, self.records, v0.TET_CLI, notebook=self.firm).file_jobs()
+        finally:
+            C.MAX_JOBS = keep
+        self.assertEqual((len(j["moved"]), len(j["left"]), j["not_reached"]), (1, 2, 1), j)
+        en = self.page_lines(j, "en")
+        self.assertEqual(len(en), 4, en)
+        self.assertTrue(en[0].startswith("moved "), en)
+        want = {"cs1": "left cs1: a folder of that name is already filed there",
+                "ours1": "left ours1: Signed by us only: waiting for the site", "ours2": "left ours2: Signed by us only: waiting for the site"}
+        self.assertEqual(en[1:3], [want[x["path"][-1]] for x in j["left"]])
+        self.assertEqual(en[3], "not reached: 1 more records (at most 3 are checked in one press)")
+        ja = self.page_lines(j, "ja")
+        self.assertEqual([ln.split(" ")[0] for ln in ja], ["移動", "残した", "残した", "届かなかった:"], ja)
+        # nothing moved is not "nothing to file" while a record was left
+        self.assertEqual(self.page_lines({"moved": [], "left": [{"path": ["a"], "state": "ours-only"}], "not_reached": 0, "max": 3}, "en"),
+                         ["left a: Signed by us only: waiting for the site"])
+        self.assertEqual(self.page_lines({"moved": [], "left": [], "not_reached": 0, "max": 3}, "en"),
+                         ["Nothing to file: there is no record outside filed/."])
+
+    def test_a_folder_name_over_128_characters_is_named_for_its_length(self):
+        self.put(self.ours, "M" * 129)
+        self.put(self.ours, "L" * 128)
+        self.start()
+        _, by = self.rows()
+        self.assertEqual((by["M" * 129]["state"], by["M" * 129]["reasons"]), ("unreadable", ["a folder name is longer than 128 characters"]))
+        self.assertEqual(by["L" * 128]["state"], "ours-only")
+
+    def test_a_countersigned_file_gone_after_the_check_leaves_the_record_and_filing_goes_on(self):
+        import console as C
+        cs = self.put(self.cs, "cs1")
+        self.put(self.cs, "cs2")
+        con = C.Console(self.work, self.records, v0.TET_CLI, notebook=self.firm)
+        check = con.check_job
+        def check_then_remove(names, path):
+            row = check(names, path)
+            if names == ["cs1"]:
+                os.remove(os.path.join(path, "countersigned.json"))
+            return row
+        con.check_job = check_then_remove
+        try:
+            j = con.file_jobs()
+        except Exception as e:  # the press must name the record it left, not end
+            self.fail(f"the filing press ended: {type(e).__name__}: {e}")
+        self.assertEqual(j["left"], [{"path": ["cs1"], "state": "countersigned", "why": "its countersigned file went away after the check; not filed"}])
+        self.assertEqual([m["from"] for m in j["moved"]], [["cs2"]])
+        self.assertTrue(os.path.isfile(os.path.join(cs, "record.bin")))
+
+    def test_a_site_key_file_that_cannot_be_written_whole_is_removed_and_the_label_still_files_later(self):
+        import console as C
+        self.put(self.cs, "cs1")
+        with open(os.path.join(self.work, "labels.json"), "w") as f:
+            json.dump({self.site_ed: "Acme"}, f)
+        con = C.Console(self.work, self.records, v0.TET_CLI, notebook=self.firm)
+        real = C.os.fdopen
+        class Full:
+            def __init__(self, fd): self.f = real(fd, "w")
+            def __enter__(self): return self
+            def __exit__(self, *a): self.f.close()
+            def write(self, s): self.f.write(s[:3]); self.f.flush(); raise OSError(28, "No space left on device")
+        C.os.fdopen = lambda fd, mode: Full(fd)
+        try:
+            j = con.file_jobs()
+        finally:
+            C.os.fdopen = real
+        self.assertEqual((j["moved"], [x["path"] for x in j["left"]]), ([], [["cs1"]]), j)
+        self.assertFalse(os.path.lexists(os.path.join(self.records, "filed", "Acme", ".site-key")))
+        self.assertEqual([m["to"][1] for m in con.file_jobs()["moved"]], ["Acme"])
 
 
 def v0_notice():
