@@ -1341,33 +1341,53 @@ jobs:
         run: python3 scripts/test_hc_status.py
 
       # The refusal paths are the whole safety property, so they are asserted rather than assumed.
-      # None of these reaches ssh: each exits during argument validation.
+      # None of these may reach ssh: each must exit during argument validation. ssh is a stub that
+      # records each call and SUCCEEDS, so a removed refusal reaches it and is seen; with a real ssh
+      # to an unreachable host every case would "refuse" by failing to connect. Each case must also
+      # print its own refusal, so one refusal cannot stand in for another.
       - if: needs.gate.outputs.code == 'true'
         name: reset_db.sh refuses without an explicit, matching confirmation
         run: |
           set -euo pipefail
+          stub="$(mktemp -d)"
+          printf '#!/bin/sh\necho "ssh $*" >> "%s/calls"\nexit 0\n' "$stub" > "$stub/ssh"
+          chmod +x "$stub/ssh"
+          : > "$stub/calls"
           refuses() {
-            local desc="$1"; shift
-            if ./deploy/reset_db.sh "$@" >/dev/null 2>&1; then
+            local desc="$1" want="$2"; shift 2
+            if PATH="$stub:$PATH" ./deploy/reset_db.sh "$@" >/dev/null 2>"$stub/err"; then
               echo "::error::reset_db.sh ACCEPTED a call it must refuse: $desc"
+              exit 1
+            fi
+            if [ -s "$stub/calls" ]; then
+              echo "::error::reset_db.sh reached ssh before refusing: $desc"; cat "$stub/calls"
+              exit 1
+            fi
+            if ! grep -qF -- "$want" "$stub/err"; then
+              echo "::error::reset_db.sh refused, but not for its own reason: $desc (want: $want)"; cat "$stub/err"
               exit 1
             fi
             echo "ok  refused: $desc"
           }
-          refuses "no confirmation flag"        --server 203.0.113.9 --db-path /data/tet.db
-          refuses "confirmation names another path" --server 203.0.113.9 --db-path /data/tet.db --yes-delete-the-ledger-at /data/other.db
-          refuses "relative path"               --server 203.0.113.9 --db-path tet.db --yes-delete-the-ledger-at tet.db
-          refuses "deny-listed path /var"       --server 203.0.113.9 --db-path /var --yes-delete-the-ledger-at /var
-          refuses "deny-listed path /"          --server 203.0.113.9 --db-path / --yes-delete-the-ledger-at /
-          refuses "missing --server"            --db-path /data/tet.db --yes-delete-the-ledger-at /data/tet.db
-          refuses "unknown argument"            --server 203.0.113.9 --wipe-everything
+          refuses "no confirmation flag"            "refusing to delete anything."                 --server 203.0.113.9 --db-path /data/tet.db
+          refuses "confirmation names another path" "confirmation does not match."                --server 203.0.113.9 --db-path /data/tet.db --yes-delete-the-ledger-at /data/other.db
+          refuses "relative path"                   "--db-path must be absolute (got 'tet.db')"   --server 203.0.113.9 --db-path tet.db --yes-delete-the-ledger-at tet.db
+          refuses "deny-listed path /var"           "refusing to delete '/var'"                    --server 203.0.113.9 --db-path /var --yes-delete-the-ledger-at /var
+          refuses "deny-listed path /"              "refusing to delete '/'"                       --server 203.0.113.9 --db-path / --yes-delete-the-ledger-at /
+          refuses "missing --server"                "--server is required"                         --db-path /data/tet.db --yes-delete-the-ledger-at /data/tet.db
+          refuses "unknown argument"                "unknown argument: --wipe-everything"          --server 203.0.113.9 --wipe-everything
           # The bypass that defeated the old interactive prompt: a pipe is not a terminal, so
           # `read -r -p` was skipped entirely and the wipe proceeded.
-          if yes | ./deploy/reset_db.sh --server 203.0.113.9 --db-path /data/tet.db >/dev/null 2>&1; then
+          if yes | PATH="$stub:$PATH" ./deploy/reset_db.sh --server 203.0.113.9 --db-path /data/tet.db >/dev/null 2>"$stub/err" || [ -s "$stub/calls" ]; then
             echo "::error::reset_db.sh was satisfied by piping 'yes' — the confirmation is not a flag"
             exit 1
           fi
+          grep -qF "refusing to delete anything." "$stub/err"
           echo "ok  refused: piped 'yes' (the old prompt's bypass)"
+          # The stub itself is live: an accepted call reaches it (nothing real is contacted).
+          PATH="$stub:$PATH" ./deploy/reset_db.sh --server 203.0.113.9 --db-path /data/tet.db --yes-delete-the-ledger-at /data/tet.db --no-restart >/dev/null 2>&1 || true
+          grep -q "rm -rf" "$stub/calls" || { echo "::error::the ssh stub was not reached by an accepted call; the guard would be blind"; exit 1; }
+          echo "ok  the ssh stub sees an accepted call"
 
   wasm:
     name: wasm (tet-pqc-wasm → ui/public/pqc)
