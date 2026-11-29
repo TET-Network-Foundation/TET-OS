@@ -92,6 +92,14 @@ page):
 - `countersign/`: a job record one operator signs and the site's contact countersigns in a browser,
   offline, with no account. See `countersign/README.md`.
 
+Changes in v0.4d:
+
+- `countersign/jobrecord.py make` reads the operator notebook's `chain.json` at the one entry, so a
+  genesis hash with or without one leading `0x` is taken, and any other form is refused by name. It signs
+  the record itself with tet-cli under `0x` + the 64 digits, not through `notebook.py`, so a notebook
+  written without `0x` gives a record that checks valid. `make`, `sign` and `append` above still refuse
+  such a notebook, because there `notebook.py` signs the notebook's own entries with the file as written.
+
 ## Run the tests
 
 ```sh

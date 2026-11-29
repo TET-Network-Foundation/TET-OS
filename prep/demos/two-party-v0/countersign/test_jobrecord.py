@@ -359,6 +359,62 @@ class JobRecord(unittest.TestCase):
                 self.assertIn("is the name of a file the hand-over folder holds itself", r.stderr)
                 self.assertFalse(os.path.lexists(out))
 
+    def notebook_with_genesis(self, form):
+        """A copy of the operator's notebook, named "operator", whose chain.json holds the genesis hash as
+        form(64 lowercase hex digits). The device key and pin are the operator's own."""
+        d = os.path.join(tempfile.mkdtemp(dir=self.t), "operator")
+        shutil.copytree(self.A, d)
+        c = self.load(d, "chain.json")
+        inside = c["genesis_hash"].removeprefix("0x")
+        self.assertRegex(inside, r"\A[0-9a-f]{64}\Z")
+        c["genesis_hash"] = form(inside)
+        self.save(d, "chain.json", c)
+        return d, inside
+
+    def make_from(self, d):
+        """jr.make for a fresh log, as (outcome, out folder): "made", or the refusal's text. Any other
+        outcome is a failure of the assertion that follows, never an error."""
+        log = os.path.join(tempfile.mkdtemp(dir=self.t), "job.log")
+        with open(log, "wb") as f:
+            f.write(LOG)
+        out = os.path.join(os.path.dirname(log), "handover")
+        try:
+            jr.make(d, log, "box 7 placed", out)
+            return "made", out
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            return f"{e.__class__.__name__}: {e}", out
+
+    def test_make_reads_a_notebook_genesis_hash_with_or_without_0x_as_one_chain(self):
+        # One form inside, 64 lowercase hex digits; one leading 0x is taken off where the notebook's chain.json
+        # is read. Both forms sign the record for "0x" + hex, the string tet-core binds, so the folder checks
+        # valid under its own chain.json and under the notebook's, kept outside.
+        for name, form in (("with 0x", lambda h: "0x" + h), ("without 0x", lambda h: h)):
+            with self.subTest(form=name):
+                d, inside = self.notebook_with_genesis(form)
+                got, out = self.make_from(d)
+                self.assertEqual(got, "made")
+                self.assertEqual(self.load(out, "chain.json")["genesis_hash"], "0x" + inside)
+                r = node(out, self.key)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                for chain in (None, os.path.join(d, "chain.json")):
+                    rc, text = jr.check(out, chain_path=chain)
+                    self.assertEqual(rc, 0, text)
+                    self.assertIn("VERDICT: both keys signed this record (the operator's and the contact's)\n", text)
+
+    def test_make_refuses_a_notebook_genesis_hash_in_any_other_form_naming_it(self):
+        rule = "this check reads 64 lowercase hex digits, with or without one leading 0x"
+        for form, why in ((lambda h: "0X" + h, "starts with 0X, not 0x"),
+                          (lambda h: "0x0x" + h, "starts with 0x twice; one 0x is taken off, no more"),
+                          (lambda h: "0x" + h.upper(), "is written with capital letters"),
+                          (lambda h: h.upper(), "is written with capital letters"),
+                          (lambda h: "0x" + h[:63], "is 63 characters long after the 0x is taken off, not 64"),
+                          (lambda h: h[:63], "is 63 characters long, not 64")):
+            with self.subTest(why=why, sample=form("ab")):
+                d, _ = self.notebook_with_genesis(form)
+                got, out = self.make_from(d)
+                self.assertEqual(got, f'ChainForm: operator/chain.json: "genesis_hash" {why}; {rule}')
+                self.assertFalse(os.path.lexists(out), "nothing is made for a refused notebook")
+
     def test_the_countersigned_file_names_its_record_once(self):
         f = self.load(self.honest, "countersigned.json")
         with open(os.path.join(self.honest, "record.bin"), "rb") as g:
