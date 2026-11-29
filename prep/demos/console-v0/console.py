@@ -570,7 +570,7 @@ class Console:
         if any(len(n) > 128 for n in names):
             return dict(row, state="unreadable", reasons=["a folder name is longer than 128 characters"])
         if not all(NAME.fullmatch(n) for n in names):
-            return dict(row, state="unreadable", reasons=["a folder name holds a control character"])
+            return dict(row, state="unreadable", reasons=["a folder name holds a control or line-breaking character"])
         try:
             pins = self.receive_pins if self.receive is not None else ["--pin-operator", self.notebook[0], "--chain", self.notebook[1]]
             rc, out, err = self.run([JOBRECORD, "check", path, *pins], {"TET_CLI": self.tet_cli})
@@ -715,18 +715,19 @@ class Console:
     def claim_label_folder(self, label, key):
         """Write SITE_KEY_NAME in a label's filing folder the first time a record is filed there."""
         q = os.path.join(self.records, FILED, label, SITE_KEY_NAME)
+        fd = None
         try:
             fd = os.open(q, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        except FileExistsError:
-            return
-        try:
             with os.fdopen(fd, "w") as f:
                 f.write(key + "\n")
-        except OSError:  # a partial .site-key, or a label folder without one, would lock this label out for good
-            try:
-                os.unlink(q)
-            except OSError:
-                pass
+        except FileExistsError:  # only the open raises it: the folder's own .site-key, checked before
+            return
+        except OSError:  # a failed create or write: a partial .site-key, or a label folder without one, would lock this label out for good
+            if fd is not None:
+                try:
+                    os.unlink(q)
+                except OSError:
+                    pass
             d = os.path.dirname(q)  # made by this press (an older one holds .site-key): remove its empty folders
             for n in os.listdir(d) + [os.curdir]:
                 try:

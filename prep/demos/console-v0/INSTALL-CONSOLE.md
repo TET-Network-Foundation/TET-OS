@@ -1,8 +1,9 @@
 # The console for your office: job records
 
 This page is for the person in the office who keeps the job records. You do not need to be an engineer.
-The steps under "What you need" are done once (someone who set up the kit for you can do them). After
-that, each day, you open Terminal in the top folder, type the two lines of step 3, and start the console.
+Steps 1, 2 and 4 under "What you need" are done once (someone who set up the kit for you can do them).
+Step 3 is typed in every Terminal window you open. After that, each day, you open Terminal in the top
+folder, type the two lines of step 3, and start the console.
 
 The console runs on your own computer. It listens only on this computer (127.0.0.1), needs no account
 and no internet, and loads nothing from any other place.
@@ -107,7 +108,8 @@ The list shows at most 200 records at a time (the oldest ones) and says so when 
   folders is itself named `filed` (in any capitals), nothing can be filed until you rename it; the page
   says so for every record. One press checks at most 200 records.
 - After each press the page lists every record it saw: `moved ...` for each one filed, `left <folder>: <why>`
-  for each one that stays (for a refused or unreadable record, the checker's reason; for one waiting
+  for each one that stays (for a refused or unreadable record, the reason the list shows: the checker's,
+  or the console's own when the check could not run or the folder's name cannot be passed on; for one waiting
   for the site, its state, for example `left J-0412: Signed by us only: waiting for the site`), and `not reached: <n> more records` when there
   were more than one press checks. It says "Nothing to file" only when there is no record outside `filed/`.
 - Filing is a convenience of this computer, not part of the record. "Site" is the site contact's key, not

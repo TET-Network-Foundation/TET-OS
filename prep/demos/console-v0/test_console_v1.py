@@ -677,7 +677,7 @@ process.stdout.write(JSON.stringify(ctx.filingLines(JSON.parse(fs.readFileSync(0
         self.assertEqual((by["M" * 129]["state"], by["M" * 129]["reasons"]), ("unreadable", ["a folder name is longer than 128 characters"]))
         self.assertEqual(by["L" * 128]["state"], "ours-only")
         for n in ("x\u2028moved a", "y\u0085"):
-            self.assertEqual((by[n]["state"], by[n]["reasons"]), ("unreadable", ["a folder name holds a control character"]), repr(n))
+            self.assertEqual((by[n]["state"], by[n]["reasons"]), ("unreadable", ["a folder name holds a control or line-breaking character"]), repr(n))
         # the filing press names the same reason for each record it leaves
         left = {tuple(x["path"]): x.get("why") for x in self.c.post("/api/jobs/file")[1]["left"]}
         self.assertEqual(left[("M" * 129,)], "a folder name is longer than 128 characters")
@@ -722,6 +722,27 @@ process.stdout.write(JSON.stringify(ctx.filingLines(JSON.parse(fs.readFileSync(0
             C.os.fdopen = real
         self.assertEqual((j["moved"], [x["path"] for x in j["left"]]), ([], [["cs1"]]), j)
         self.assertFalse(os.path.lexists(os.path.join(self.records, "filed", "Acme", ".site-key")))
+        self.assertEqual([m["to"][1] for m in con.file_jobs()["moved"]], ["Acme"])
+
+
+    def test_a_site_key_file_that_cannot_be_made_leaves_no_label_folder_and_the_label_still_files_later(self):
+        import console as C
+        self.put(self.cs, "cs1")
+        with open(os.path.join(self.work, "labels.json"), "w") as f:
+            json.dump({self.site_ed: "Acme"}, f)
+        con = C.Console(self.work, self.records, v0.TET_CLI, notebook=self.firm)
+        real = C.os.open
+        def full(path, *a, **k):
+            if os.path.basename(path) == C.SITE_KEY_NAME:
+                raise OSError(28, "No space left on device")
+            return real(path, *a, **k)
+        C.os.open = full
+        try:
+            j = con.file_jobs()
+        finally:
+            C.os.open = real
+        self.assertEqual((j["moved"], [x["path"] for x in j["left"]]), ([], [["cs1"]]), j)
+        self.assertFalse(os.path.lexists(os.path.join(self.records, "filed", "Acme")))
         self.assertEqual([m["to"][1] for m in con.file_jobs()["moved"]], ["Acme"])
 
 

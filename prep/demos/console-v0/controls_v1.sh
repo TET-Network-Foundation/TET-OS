@@ -131,9 +131,10 @@ countersigned-gone|prep/demos/console-v0/console.py|                    if not c
 label-c1|prep/demos/console-v0/console.py|LABEL = re.compile(r"[^/\\\x00-\x1f\x7f-\x9f:]{1,64}")|LABEL = re.compile(r"[^/\\\x00-\x1f\x7f:]{1,64}")|JobRecords.test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name
 holder-c1|prep/demos/console-v0/console.py|HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,80}")  # the key sheet's name, as the firm types it|HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,80}")|JobRecords.test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name
 site-key-cleanup|prep/demos/console-v0/console.py|            for n in os.listdir(d) + [os.curdir]:|            for n in []:|JobRecords.test_a_site_key_file_that_cannot_be_written_whole_is_removed_and_the_label_still_files_later
-site-key-partial|prep/demos/console-v0/console.py|                os.unlink(q)|                pass|JobRecords.test_a_site_key_file_that_cannot_be_written_whole_is_removed_and_the_label_still_files_later
+site-key-partial|prep/demos/console-v0/console.py|                    os.unlink(q)|                    pass|JobRecords.test_a_site_key_file_that_cannot_be_written_whole_is_removed_and_the_label_still_files_later
 name-breaks|prep/demos/console-v0/console.py|NAME = re.compile(r"[^/\\\x00-\x1f\x7f-\x9f\u2028\u2029]{1,128}")  # no separator, no control or line-breaking character|NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,128}")|JobRecords.test_a_folder_name_over_128_characters_is_named_for_its_length
 left-why|prep/demos/console-v0/console.py|                    left.append({"path": names, "state": row["state"], **({"why": "; ".join(row["reasons"])}|                    left.append({"path": names, "state": row["state"], **({}|JobRecords.test_a_folder_name_over_128_characters_is_named_for_its_length JobRecords.test_filing_checks_each_record_again_and_leaves_one_changed_since_the_list
+site-key-create|prep/demos/console-v0/console.py|        except OSError:  # a failed create or write: a partial .site-key, or a label folder without one, would lock this label out for good|        except (OSError if fd is not None else ()):|JobRecords.test_a_site_key_file_that_cannot_be_made_leaves_no_label_folder_and_the_label_still_files_later
 CONTROLS
 echo "controls: $n"
 sleep 1
