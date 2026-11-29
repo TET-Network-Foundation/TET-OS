@@ -1267,7 +1267,8 @@ DOES_NOT_SHOW = [
 ]
 
 NOT_NEVER = ("a two-sided package cut down to its chunks (its customer-log, handover and customer.pin removed, and"
-             " the hand-over record and its chain.txt line taken off the robot log) checks VALID the same way")
+             " the hand-over record and its chain.txt line taken off the robot log) checks VALID as signed by the operator"
+             " only")
 
 # For a package signed by the operator only (make without --customer-key): what of SHOWS holds, and what
 # of DOES_NOT_SHOW, each picked by position, with the lines that say what such a package is.

@@ -403,9 +403,10 @@ The record caps are per side, because the two logs honestly hold very different 
 the made-up job holds 18 records (17 chunks and the hand-over), and its cap of 54 is a job three times as
 long; the customer's log holds exactly one record, the hand-over, so its cap is 1 (see What a log may hold). A log over its cap is refused before any record is verified, also an honest one, and the reason
 names the side, the count and the cap. Each record costs one `tet-cli agent verify`, two if it cites a
-permit. Each log is verified once: the robot's log is read for its chunks and again by the two-party check
-for the hand-over's place in it, and the second read reuses the result of the one before, since both judge the same
-signatures, key, chain and permits.
+permit. Each log is verified once: the robot's log only by the kit, which then judges the hand-over's place in it
+by the two-party rules; the customer's log by the kit, to read its record's form, and again by the two-party check
+for the hand-over's place in it, and that second read reuses the result of the first (also when the two-party check
+reads its own copy of the log), since both judge the same signatures, key, chain and permits.
 
 **Measured worst case: 18.1 s** for the whole check, on the machine this was built on: the slowest of
 every run below. Every shape fills both caps: the robot's log at 54 records, every reading citing its own
