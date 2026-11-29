@@ -475,7 +475,7 @@ def given_inside(path, folder, flag):
     return False
 
 
-ENTRY_NAME =re.compile(r"([1-9][0-9]{0,8})\.json")
+ENTRY_NAME = re.compile(r"([1-9][0-9]{0,8})\.json")
 ENTRY_SIG_NAME = re.compile(r"[1-9][0-9]{0,8}\.json\.sig\.json")
 STAMP_NAME = re.compile(r"[1-9][0-9]{0,8}\.hash\.sig\.json")
 PERMIT_NAME = re.compile(r"[0-9a-f]{32}\.json(\.sig\.json)?")
