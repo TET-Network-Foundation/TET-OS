@@ -6,7 +6,7 @@ const T = {
 en:{foot:"Prototype. Test keys only.",
  steps:["Your key","Add a machine","Give a job","See the record","Hand it over"],
  stepOf:"Step {n} of 5", planned:"planned, not connected yet", details:"Details", back:"Back", next:"Next",
- practice:"Practice record, made-up data: simulated machines made this folder here, with throwaway keys. It is not your machine's record.", shown:"Showing the first {n} of {total} folders.",
+ shown:"Showing the first {n} of {total} folders.",
  s1h:"Make your key", s1h2:"Your key",
  s1p:"No account and no password. Your key is made and kept on this computer. The console knows your key, not your name. You use it to sign: to say “I approve this”.",
  s1b:"Make my key", s1wait:"Making your key and signing in once with it…", s1checking:"Checking your key: signing in with it once…",
@@ -22,45 +22,36 @@ en:{foot:"Prototype. Test keys only.",
  s1f:{"cannot-save":["Could not save your key here.","Try again"],"exists":["This computer already has your key.","Use this key"],"mode":["Your key file can be read by other users of this computer. Nothing was changed.","Check again"],
   "link":["Your key file is a link to another place. The console uses only the key file kept here. Nothing was changed.","Check again"],"not-file":["Your key file is not a file. Nothing was changed.","Check again"],
   "signin":["Your key was made, but signing in with it did not work.","Try again"],"use":["Signing in with this key file did not work. Nothing was changed.","Check again"],"lost":null},
- s2h:"Add a machine", s2p:"Turn the robot on. Look at its screen and type the code you see there.", s2l:"Code", s2b:"Add machine (planned)",
- s2pre:"Practice: adding a machine here is planned, not connected yet. Pressing the button adds nothing.",
- s2after:"Practice: nothing was added. Adding a machine is planned, not connected yet.",
- s2q:"Each robot has its own key. Matching the code to check it is the robot in front of you is planned.",
- s2d:"Pairing by code is being built as its own tool and is not connected to this console. This button sends nothing and saves nothing.",
- s3h:"Give a job", s3p:"What should your robot do?", s3job:"Job", s3with:"Customer (signs it too)", s3b:"Sign and send (planned)",
- jobs:["Unload bay 3","Inspect dock door","Move pallets to zone B"], parties:["Harbour Logistics","North Pier Storage"],
- s3pre:"Practice: giving a job here is planned, not connected yet. Pressing the button signs and sends nothing.",
- s3after:"Practice: nothing was signed or sent. Giving a job is planned, not connected yet.",
- s3q:"When this is built, you and your customer both sign the job (planned).",
- s3d:"Jobs signed by both sides are being built in the operator kit and are not connected to this console. This button signs nothing, sends nothing and saves nothing.",
+ s2p:"Adding a machine to this console by a code on its screen. Today a machine's key reaches you as the .pin file beside its record folder.",
+ s3p:"A job that you and your customer both sign. Today the record of a finished job comes from the machine, as a record folder.",
  s4h:"See the record", s4p:"Choose a machine's record folder, then check it.", s4b:"Check this record",
- s4none:"There is no record in this folder yet.", s4practice:"Make a practice record",
+ s4none:"There is no record folder here yet. Put the record folder your machine made, with its .pin file beside it, in {records}. Then press Look again.", look:"Look again",
  s4ok:"Each part is exactly what its key signed: the key in the pin file kept next to this folder. Showing which machine a key belongs to is planned. This does not show that the work was done.",
  s4bad:"This record does not check.", s4again:"Choose another record",
  s4q:"Signed, not encrypted: anyone you give it to can read it.",
  s4d:"The check is notebook.py verify, with the pin file {name}.pin next to the folder. Times are the machine's own clock. A check shows which key signed, not who held it; whoever holds the key could have signed a different version.",
- s4f:{"no-pin":["This folder has no pin file next to it.","Choose another record"],"tool":["The check could not run.","Try again"],"unreadable":["This folder cannot be read.","Choose another folder"]},
+ s4f:{"no-pin":["This folder has no pin file next to it.","Choose another record"],"too-many-records":["This folder holds more records than the console checks at once.","Choose another record"],"path":["This folder's name cannot be checked here.","Choose another record"],"tool":["The check could not run.","Try again"],"unreadable":["This folder cannot be read.","Choose another folder"]},
  s5h:"Hand it over", s5p:"Check the folder you give your customer: the logs of two robots that worked one job, and the one record both of them signed.", s5b:"Check the hand-over folder",
- s5none:"There is no hand-over folder here yet.", s5practice:"Make a practice hand-over", s5make:"Making the hand-over folder from your own record",
+ s5none:"There is no hand-over folder here yet. Put the hand-over folder in {records}. Then press Look again.", s5make:"Making the hand-over folder from your own record",
  s5ok:"The two keys named in this folder signed the same record, and the two copies agree.",
  s5bad:"This hand-over does not check. Fix that before you hand it over.", s5again:"Choose another folder",
  s5q:"Your customer can check its signatures on their own computer, with the console's receiver page. It does not yet show who made the folder.",
- s5d:"The check is encounter.py check over the two logs (the tool names them aircraft-A and aircraft-B). The keys to check against travel inside the folder (registry/), so it does not yet show who made it. A practice hand-over is two simulated robots that met on one job; no real job happened. To give your customer the receiver's page: python3 console.py --receive <folder>.",
- s5f:{"too-big":["This folder is too large to check here (more than 20000 files or 64 MiB).","Choose another folder"],"not-handover":["This is not a hand-over folder.","Choose another folder"],"tool":["The check could not run.","Try again"],"unreadable":["This folder cannot be read.","Choose another folder"]},
+ s5d:"The check is encounter.py check over the two logs (the tool names them aircraft-A and aircraft-B). The keys to check against travel inside the folder (registry/), so it does not yet show who made it. To give your customer the receiver's page: python3 console.py --receive <folder>.",
+ s5f:{"too-big":["This folder is too large to check here (more than 20000 files or 64 MiB).","Choose another folder"],"too-many-records":["These logs hold more records than the console checks at once.","Choose another folder"],"path":["This folder's name cannot be checked here.","Choose another folder"],"not-handover":["This is not a hand-over folder.","Choose another folder"],"tool":["The check could not run.","Try again"],"unreadable":["This folder cannot be read.","Choose another folder"]},
  rh:"Check this folder", rp:"You were given the folder “{name}”. The check runs on this computer and changes nothing.", rb:"Check this folder",
  rok:"The two keys named in this folder signed the same record, and its two copies agree.", rbad:"This folder does not check.",
  rwho:"This folder does not yet show who made it: the keys it is checked against travel inside it.",
  scope:"VALID covers only the signed records in this folder; any other file in it is not checked. It does not show that the job was done.",
  rlists:"What this check shows, and what it does not",
- rf:{"not-handover":["This is not a hand-over folder.","Check again"],"tool":["The check could not run.","Check again"],"unreadable":["This folder cannot be read.","Check again"],"missing":["The folder is no longer there.","Check again"],"path":["This folder cannot be checked here.","Check again"],"too-big":["This folder is too large to check here (more than 20000 files or 64 MiB).","Check again"]},
+ rf:{"not-handover":["This is not a hand-over folder.","Check again"],"too-many-records":["These logs hold more records than the console checks at once.","Check again"],"tool":["The check could not run.","Check again"],"unreadable":["This folder cannot be read.","Check again"],"missing":["The folder is no longer there.","Check again"],"path":["This folder cannot be checked here.","Check again"],"too-big":["This folder is too large to check here (more than 20000 files or 64 MiB).","Check again"]},
  pick:"Records folder", up:"Up", kinds:{record:"record",handover:"hand-over",folder:"folder"},
- lists:"What this check shows, and what it does not (the tool's own words)", shows:"Shows", noshow:"Does not show", reason:"Reason (the tool's words)",
+ lists:"What this check shows, and what it does not", shows:"Shows", noshow:"Does not show", reason:"Reason (the tool's words)",
  busy:"Working…", err:"Something went wrong.", keyword:"Your key", keypage:"Your key: {id}. Kept in {file}. The key itself is never shown."
 },
 ja:{foot:"試作です。テスト用の鍵だけを使います。",
  steps:["あなたの鍵","機械を追加","仕事を渡す","記録を見る","引き渡す"],
  stepOf:"ステップ {n}/5", planned:"予定で、まだつながっていません", details:"くわしく", back:"戻る", next:"次へ",
- practice:"練習用の記録(作り物のデータ)です。模擬の機械が使い捨ての鍵でここで作りました。あなたの機械の記録ではありません。", shown:"{total} 個のうち、最初の {n} 個のフォルダを表示しています。",
+ shown:"{total} 個のうち、最初の {n} 個のフォルダを表示しています。",
  s1h:"鍵を作る", s1h2:"あなたの鍵",
  s1p:"アカウントもパスワードもいりません。鍵はこのパソコンで作られ、ここに置かれます。コンソールが知るのは鍵で、名前ではありません。この鍵で署名します。署名は「これを承認します」という印です。",
  s1b:"鍵を作る", s1wait:"鍵を作り、その鍵で一度サインインしています…", s1checking:"鍵を確かめています。この鍵で一度サインインしています…",
@@ -76,43 +67,34 @@ ja:{foot:"試作です。テスト用の鍵だけを使います。",
  s1f:{"cannot-save":["ここには鍵を保存できませんでした。","もう一度"],"exists":["このパソコンには、あなたの鍵がもうあります。","この鍵を使う"],"mode":["鍵のファイルを、このパソコンの他の利用者が読めます。何も変えていません。","もう一度確かめる"],
   "link":["鍵のファイルが、別の場所へのリンクになっています。コンソールは、ここに置いた鍵のファイルだけを使います。何も変えていません。","もう一度確かめる"],"not-file":["鍵のファイルが、ファイルではありません。何も変えていません。","もう一度確かめる"],
   "signin":["鍵はできましたが、その鍵でのサインインがうまくいきませんでした。","もう一度"],"use":["この鍵のファイルでのサインインがうまくいきませんでした。何も変えていません。","もう一度確かめる"],"lost":null},
- s2h:"機械を追加", s2p:"ロボットの電源を入れ、その画面に出るコードを入力してください。", s2l:"コード", s2b:"機械を追加(予定)",
- s2pre:"練習: ここでの機械の追加は予定で、まだつながっていません。ボタンを押しても何も追加されません。",
- s2after:"練習: 何も追加していません。機械の追加は予定で、まだつながっていません。",
- s2q:"ロボットにはそれぞれの鍵があります。コードで目の前のロボットだと確かめるのは予定です。",
- s2d:"コードでつなぐ仕組みは別のツールとして作っている途中で、このコンソールにはまだつながっていません。このボタンは何も送らず、何も保存しません。",
- s3h:"仕事を渡す", s3p:"ロボットに何をさせますか?", s3job:"仕事", s3with:"お客さま(お客さまも署名します)", s3b:"署名して送る(予定)",
- jobs:["3番ベイの荷下ろし","ドックの扉の点検","パレットをBエリアへ移す"], parties:["ハーバー物流","北桟橋倉庫"],
- s3pre:"練習: ここで仕事を渡すのは予定で、まだつながっていません。ボタンを押しても、何も署名も送信もしません。",
- s3after:"練習: 何も署名も送信もしていません。仕事を渡すのは予定で、まだつながっていません。",
- s3q:"できあがると、この仕事にはあなたとお客さまの両方が署名します(予定)。",
- s3d:"両者が署名する仕事は、オペレーターキットで作っている途中で、このコンソールにはまだつながっていません。このボタンは何も署名せず、送らず、保存しません。",
+ s2p:"機械の画面のコードで、このコンソールに機械を追加します。今は、機械の鍵は記録のフォルダの隣の .pin ファイルとして届きます。",
+ s3p:"あなたとお客さまの両方が署名する仕事です。今は、終わった仕事の記録は、機械から記録のフォルダとして届きます。",
  s4h:"記録を見る", s4p:"機械の記録のフォルダを選んで、確かめます。", s4b:"この記録を確かめる",
- s4none:"このフォルダには、まだ記録がありません。", s4practice:"練習用の記録を作る",
+ s4none:"ここには、まだ記録のフォルダがありません。機械が作った記録のフォルダを、隣の .pin ファイルといっしょに {records} に置いてください。それから「もう一度見る」を押します。", look:"もう一度見る",
  s4ok:"どの部分も、その鍵が署名したとおりです。鍵は、このフォルダの隣に置いたピンのファイルの鍵です。鍵がどの機械のものかを示すのは予定です。仕事が本当に行われたことまでは示しません。",
  s4bad:"この記録は確認が通りません。", s4again:"別の記録を選ぶ",
  s4q:"署名はしてありますが、暗号化はしていません。渡した相手は読むことができます。",
  s4d:"確認には notebook.py verify を使い、フォルダの隣のピンのファイル {name}.pin と照らします。時刻は機械の時計です。確認で分かるのはどの鍵が署名したかで、誰が持っていたかではありません。鍵を持つ人なら、別の版に署名することもできました。",
- s4f:{"no-pin":["このフォルダの隣にピンのファイルがありません。","別の記録を選ぶ"],"tool":["確認を実行できませんでした。","もう一度"],"unreadable":["このフォルダは読めません。","別のフォルダを選ぶ"]},
+ s4f:{"no-pin":["このフォルダの隣にピンのファイルがありません。","別の記録を選ぶ"],"too-many-records":["このフォルダの記録は、コンソールが一度に確かめる数より多いです。","別の記録を選ぶ"],"path":["このフォルダの名前は、ここでは確かめられません。","別の記録を選ぶ"],"tool":["確認を実行できませんでした。","もう一度"],"unreadable":["このフォルダは読めません。","別のフォルダを選ぶ"]},
  s5h:"引き渡す", s5p:"お客さまに渡すフォルダを確かめます。1つの仕事をした2台のロボットのログと、その2台が両方署名した1つの記録です。", s5b:"引き渡しフォルダを確かめる",
- s5none:"ここには、まだ引き渡しフォルダがありません。", s5practice:"練習用の引き渡しを作る", s5make:"自分の記録から引き渡しフォルダを作る",
+ s5none:"ここには、まだ引き渡しフォルダがありません。引き渡しフォルダを {records} に置いてください。それから「もう一度見る」を押します。", s5make:"自分の記録から引き渡しフォルダを作る",
  s5ok:"このフォルダにある2つの鍵が同じ記録に署名し、2つの写しが一致します。",
  s5bad:"この引き渡しは確認が通りません。渡す前に直してください。", s5again:"別のフォルダを選ぶ",
  s5q:"お客さまは自分のパソコンで、コンソールの受け取り用ページを使って署名を確かめられます。誰がフォルダを作ったかは、まだ示せません。",
- s5d:"確認には encounter.py check を2つのログに使います(ツールはそれぞれを aircraft-A、aircraft-B と呼びます)。確認に使う鍵もフォルダの中(registry/)にあるので、誰が作ったかはまだ示せません。練習用の引き渡しは、模擬のロボット2台が1つの仕事で出会った記録で、実際の仕事はありません。お客さまに受け取り用ページを使ってもらうには: python3 console.py --receive <フォルダ>。",
- s5f:{"too-big":["このフォルダは大きすぎて、ここでは確かめられません(20000 個または 64 MiB を超えています)。","別のフォルダを選ぶ"],"not-handover":["これは引き渡しフォルダではありません。","別のフォルダを選ぶ"],"tool":["確認を実行できませんでした。","もう一度"],"unreadable":["このフォルダは読めません。","別のフォルダを選ぶ"]},
+ s5d:"確認には encounter.py check を2つのログに使います(ツールはそれぞれを aircraft-A、aircraft-B と呼びます)。確認に使う鍵もフォルダの中(registry/)にあるので、誰が作ったかはまだ示せません。お客さまに受け取り用ページを使ってもらうには: python3 console.py --receive <フォルダ>。",
+ s5f:{"too-big":["このフォルダは大きすぎて、ここでは確かめられません(20000 個または 64 MiB を超えています)。","別のフォルダを選ぶ"],"too-many-records":["このログの記録は、コンソールが一度に確かめる数より多いです。","別のフォルダを選ぶ"],"path":["このフォルダの名前は、ここでは確かめられません。","別のフォルダを選ぶ"],"not-handover":["これは引き渡しフォルダではありません。","別のフォルダを選ぶ"],"tool":["確認を実行できませんでした。","もう一度"],"unreadable":["このフォルダは読めません。","別のフォルダを選ぶ"]},
  rh:"このフォルダを確かめる", rp:"あなたが受け取ったフォルダ「{name}」です。確認はこのパソコンで行い、何も変えません。", rb:"このフォルダを確かめる",
  rok:"このフォルダにある2つの鍵が同じ記録に署名し、その2つの写しが一致します。", rbad:"このフォルダは確認が通りません。",
  rwho:"このフォルダは、誰が作ったかをまだ示せません。確認に使う鍵がフォルダの中にあるからです。",
  scope:"VALID が示すのは、このフォルダの中の署名された記録だけです。ほかのファイルは確かめていません。仕事が本当に行われたことまでは示しません。",
  rlists:"この確認で分かること、分からないこと",
- rf:{"not-handover":["これは引き渡しフォルダではありません。","もう一度確かめる"],"tool":["確認を実行できませんでした。","もう一度確かめる"],"unreadable":["このフォルダは読めません。","もう一度確かめる"],"missing":["フォルダがもうありません。","もう一度確かめる"],"path":["このフォルダはここでは確かめられません。","もう一度確かめる"],"too-big":["このフォルダは大きすぎて、ここでは確かめられません(20000 個または 64 MiB を超えています)。","もう一度確かめる"]},
+ rf:{"not-handover":["これは引き渡しフォルダではありません。","もう一度確かめる"],"too-many-records":["このログの記録は、コンソールが一度に確かめる数より多いです。","もう一度確かめる"],"tool":["確認を実行できませんでした。","もう一度確かめる"],"unreadable":["このフォルダは読めません。","もう一度確かめる"],"missing":["フォルダがもうありません。","もう一度確かめる"],"path":["このフォルダはここでは確かめられません。","もう一度確かめる"],"too-big":["このフォルダは大きすぎて、ここでは確かめられません(20000 個または 64 MiB を超えています)。","もう一度確かめる"]},
  pick:"記録のフォルダ", up:"上へ", kinds:{record:"記録",handover:"引き渡し",folder:"フォルダ"},
- lists:"この確認で分かること、分からないこと(ツールの言葉、英語のまま)", shows:"分かること", noshow:"分からないこと", reason:"理由(ツールの言葉)",
+ lists:"この確認で分かること、分からないこと(英語のまま)", shows:"分かること", noshow:"分からないこと", reason:"理由(ツールの言葉)",
  busy:"処理中…", err:"うまくいきませんでした。", keyword:"あなたの鍵", keypage:"あなたの鍵: {id}。{file} に保存。鍵そのものは表示しません。"
 }};
 const S = {lang: localStorage.getItem("lang") === "ja" ? "ja" : "en", mode:"console", step:0, key:null, keyFile:false, start:"new", lost:null, last:null,
-  fail:null, detail:"", busy:false, checking:false, backupTried:false, notYet:false, path:[], folders:[], chosen:null, result:null, folder:""};
+  fail:null, detail:"", busy:false, checking:false, backupTried:false, path:[], folders:[], chosen:null, result:null, folder:""};
 const $ = s => document.querySelector(s);
 const t = (k, v={}) => { const x = T[S.lang][k]; return typeof x === "string" ? x.replace(/\{(\w+)\}/g,(_,n)=>v[n]??"") : x; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -132,7 +114,7 @@ function savePlace(){
 }
 function readPlace(){
   try { const p = JSON.parse(sessionStorage.getItem("place") || "null");
-    if (p && Number.isInteger(p.step) && p.step>=0 && p.step<=4 && Array.isArray(p.path) && p.path.every(n=>typeof n==="string")) return p; } catch(e) {}
+    if (p && Number.isInteger(p.step) && p.step>=0 && p.step<=4 && !PLANNED.includes(p.step) && Array.isArray(p.path) && p.path.every(n=>typeof n==="string")) return p; } catch(e) {}
   return null;
 }
 
@@ -156,6 +138,8 @@ function failBox(table){
 }
 const nav = () => `<div class="row">${S.step>0?`<button class="secondary" data-a="back">${esc(t("back"))}</button>`:""}${S.step<4&&S.step>0?`<button class="link" data-a="next">${esc(t("next"))}</button>`:""}</div>`;
 const kicker = () => `<p class="kicker stepof">${esc(t("stepOf",{n:S.step+1}))}</p>`;
+const PLANNED = [1, 2];  // steps 2 and 3: not built; shown as planned, never offered as a place to go
+const step = (from, by) => { let n = from + by; while (PLANNED.includes(n)) n += by; return Math.min(4, Math.max(0, n)); };
 const plannedTag = () => `<span class="tag">${esc(t("planned"))}</span>`;
 
 function picker(){
@@ -178,13 +162,11 @@ function lists(r, title){
 function result(okKey, badKey, againKey){
   const r = S.result;
   if (!r) return "";
-  const f = S.chosen !== null ? S.folders[S.chosen] : null;
-  const practice = f && f.name.startsWith("practice-") ? `<p class="warn">${esc(t("practice"))}</p>` : "";
   if (r.verdict === "VALID")
-    return `<div class="okbox" role="status"><span class="verdict">VALID</span> — ${esc(t(okKey))}</div>${practice}${lists(r)}`;
+    return `<div class="okbox" role="status"><span class="verdict">VALID</span> — ${esc(t(okKey))}</div>${lists(r)}`;
   return `<div class="fail" role="alert"><p><span class="verdict">INVALID</span> — ${esc(t(badKey))}</p>
     <p>${esc(t("reason"))}: <span class="tool">${esc(r.problems[0] || "")}</span></p>
-    <button class="primary" data-a="again">${esc(t(againKey))}</button></div>${practice}${lists(r)}`;
+    <button class="primary" data-a="again">${esc(t(againKey))}</button></div>${lists(r)}`;
 }
 
 /* the receiver's page: one folder, one check, nothing else */
@@ -201,7 +183,8 @@ function renderReceive(){
       : `<div class="fail" role="alert"><p><span class="verdict">INVALID</span> — ${esc(t("rbad"))}</p><p>${esc(t("reason"))}: <span class="tool">${esc(r.problems[0] || "")}</span></p></div>`;
     h += lists(r, t("rlists"));
   }
-  h += `<p class="warn" data-who>${esc(t("rwho"))}</p><p class="warn" data-scope>${esc(t("scope"))}</p>`;
+  h += `<p class="warn" data-who>${esc(t("rwho"))}</p>`;
+  if (S.result && S.result.verdict === "VALID") h += `<p class="warn" data-scope>${esc(t("scope"))}</p>`;
   $("#card").innerHTML = h;
 }
 
@@ -210,8 +193,10 @@ function render(){
   document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
   $("#lang").textContent = S.lang === "en" ? "日本語" : "English";
   if (S.mode === "receive") return renderReceive();
-  $("#bar").innerHTML = t("steps").map((s,i)=>`<li class="${i<=S.step?"on":""}"><span>${esc(s)}</span></li>`).join("");
-  $("#side").innerHTML = t("steps").map((s,i)=>`<li class="${i===S.step?"on":i<S.step?"done":""}"><button class="link" data-a="go:${i}" ${i===S.step?'aria-current="step"':""}><b>${i+1}</b> ${esc(s)}</button></li>`).join("");
+  $("#bar").innerHTML = t("steps").map((s,i)=>`<li class="${PLANNED.includes(i)?"planned":i<=S.step?"on":""}"><span>${esc(s)}</span></li>`).join("");
+  $("#side").innerHTML = t("steps").map((s,i)=> PLANNED.includes(i)
+    ? `<li class="planned" aria-disabled="true"><span><b>${i+1}</b> ${esc(s)}</span>${plannedTag()}</li>`
+    : `<li class="${i===S.step?"on":i<S.step?"done":""}"><button class="link" data-a="go:${i}" ${i===S.step?'aria-current="step"':""}><b>${i+1}</b> ${esc(s)}</button></li>`).join("");
   if (S.key){ $("#keychip").hidden=false; $("#chipmark").innerHTML=mark(S.key.hex,22); $("#chipid").textContent=S.key.short; }
   else $("#keychip").hidden = true;
   let h = "";
@@ -231,25 +216,12 @@ function render(){
       if (day2 && S.last) h += `<p data-last>${esc(t("last",{what:t("whats")[S.last.what], name:S.last.path[S.last.path.length-1], verdict:S.last.verdict}))}</p>`;
       h += `<p class="warn">${esc(t("s1keep"))} ${esc(t("s1warn"))}</p>`;
       if (S.backupTried) h += `<div class="notyet" role="status">${esc(t("s1saved"))}</div>`;
+      h += `<div class="notyet" data-planned>${[1,2].map(i=>`<p><b>${esc(t("steps")[i])}</b>${plannedTag()} ${esc(t(i===1?"s2p":"s3p"))}</p>`).join("")}</div>`;
       h += `<button class="primary" data-a="next">${esc(t("next"))}</button>`;
       if (day2 && S.last) h += `<button class="secondary" data-a="openlast">${esc(t("lastopen"))}</button> `;
       if (!S.backupTried) h += `<button class="secondary" data-a="backup">${esc(t("s1save"))}</button>`;
     }
     h += quiet(t("s1q"), t("s1d", S.key ? {id:S.key.id, file:S.key.file, mode:S.key.mode} : {id:"—", file:"—", mode:"—"}));
-  } else if (S.step===1){
-    h = kicker() + `<h1>${esc(t("s2h"))}</h1><p>${esc(t("s2p"))}</p>`;
-    h += S.notYet ? `<div class="notyet" role="status">${esc(t("s2after"))}</div>`
-      : `<div class="notyet">${esc(t("s2pre"))}</div><label for="code">${esc(t("s2l"))}</label><input id="code" class="code" type="text" maxlength="6" autocomplete="off" spellcheck="false">
-         <button class="primary" data-a="off:/api/machine/add">${esc(t("s2b"))}</button>`;
-    h += nav() + quiet(t("s2q"), t("s2d"));
-  } else if (S.step===2){
-    const opt = a => a.map((x,i)=>`<option value="${i}">${esc(x)}</option>`).join("");
-    h = kicker() + `<h1>${esc(t("s3h"))}</h1><p>${esc(t("s3p"))}</p>`;
-    h += S.notYet ? `<div class="notyet" role="status">${esc(t("s3after"))}</div>`
-      : `<div class="notyet">${esc(t("s3pre"))}</div><label for="job">${esc(t("s3job"))}</label><select id="job">${opt(t("jobs"))}</select>
-         <label for="with">${esc(t("s3with"))}</label><select id="with">${opt(t("parties"))}</select>
-         <button class="primary" data-a="off:/api/job/send">${esc(t("s3b"))}</button>`;
-    h += nav() + quiet(t("s3q"), t("s3d"));
   } else if (S.step===3 || S.step===4){
     const four = S.step===3, want = four ? "record" : "handover", p = four ? "s4" : "s5";
     h = kicker() + `<h1>${esc(t(p+"h"))}</h1><p>${esc(t(p+"p"))}</p>` + picker() + busy;
@@ -258,7 +230,7 @@ function render(){
     else if (S.result) h += result(p+"ok", p+"bad", p+"again") + (four ? "" : `<p class="warn" data-scope>${esc(t("scope"))}</p>`);
     else if (S.busy) {}
     else if (chosen && chosen.kind===want) h += `<button class="primary" data-a="check">${esc(t(p+"b"))}</button>`;
-    else if (!any) h += `<p>${esc(t(p+"none"))}</p><button class="primary" data-a="practice">${esc(t(p+"practice"))}</button>`;
+    else if (!any) h += `<p data-put>${esc(t(p+"none",{records:S.records}))}</p><button class="primary" data-a="look">${esc(t("look"))}</button>`;
     if (!four) h += `<p class="kicker">${esc(t("s5make"))}${plannedTag()}</p>`;
     h += nav() + quiet(t(p+"q"), t(p+"d", {name: chosen ? chosen.name : "<folder>"}));
   }
@@ -266,7 +238,8 @@ function render(){
 }
 function focusTop(){ const x=$("#card h1"); if(x){ x.tabIndex=-1; x.focus(); } }
 async function go(step, path=[], chosenName=null){
-  Object.assign(S, {step, fail:null, detail:"", notYet:false, result:null, chosen:null, path});
+  if (PLANNED.includes(step)) return;  // a planned step is not a place to go, from any caller
+  Object.assign(S, {step, fail:null, detail:"", result:null, chosen:null, path});
   if (step>=3){ await list(); if (chosenName!==null){ const i = S.folders.findIndex(f=>f.name===chosenName); if (i>=0) S.chosen = i; } }
   savePlace(); render(); focusTop();
 }
@@ -284,6 +257,7 @@ async function loadState(){
   if (!r.ok) return;
   S.mode = r.data.mode || "console";
   if (S.mode === "receive") { S.folder = r.data.folder; return; }
+  S.records = r.data.records;
   S.key = r.data.key; S.keyFile = r.data.key_file_present; S.start = r.data.start; S.lost = r.data.lost; S.last = r.data.last;
   S.fail = null; S.detail = "";
   if (S.start === "lost") S.fail = "lost";
@@ -322,15 +296,6 @@ async function rcheck(){
   if (r.ok) S.result = r.data; else { S.fail = r.data.error || "tool"; S.detail = r.data.detail || ""; }
   render(); const b = $(".fail button, .okbox, .fail"); if (b) { if (!b.matches("button")) b.tabIndex = -1; b.focus(); }
 }
-async function practice(){
-  S.busy = true; render();
-  const r = await api(S.step===3 ? "/api/practice/record" : "/api/practice/handover");
-  S.busy = false;
-  if (r.ok) { S.path = []; await list(); const i = S.folders.findIndex(f=>f.name===r.data.path[0]); if (i>=0) S.chosen = i; savePlace(); }
-  else { S.fail = r.data.error || "tool"; S.detail = r.data.detail || ""; }
-  render();
-}
-
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-a]"); if (!b || S.busy) return;
   const a = b.dataset.a;
@@ -342,10 +307,10 @@ document.addEventListener("click", async e => {
   else if (a==="fail:signin" || a==="fail:cannot-save") { S.fail=null; S.detail=""; await loadState(); render(); }
   else if (a==="backup") { S.backupTried = true; render(); }
   else if (a==="openlast" && S.last) await go(S.last.what==="record" ? 3 : 4, S.last.path.slice(0,-1), S.last.path[S.last.path.length-1]);
-  else if (a==="next") await go(Math.min(4, S.step+1));
-  else if (a==="back") await go(Math.max(0, S.step-1));
+  else if (a==="next") await go(step(S.step, 1));
+  else if (a==="back") await go(step(S.step, -1));
   else if (a.startsWith("go:")) await go(+a.slice(3));
-  else if (a.startsWith("off:")) { await api(a.slice(4)); S.notYet = true; render(); }
+  else if (a==="look") { S.fail=null; await list(); savePlace(); render(); }
   else if (a.startsWith("cd:")) { S.path = S.path.slice(0, +a.slice(3)); S.fail=null; await list(); savePlace(); render(); }
   else if (a.startsWith("pick:")) {
     const i = +a.slice(5), f = S.folders[i], want = S.step===3 ? "record" : "handover";
@@ -354,7 +319,6 @@ document.addEventListener("click", async e => {
     savePlace(); render();
   }
   else if (a==="check") await check();
-  else if (a==="practice") await practice();
   else if (a==="again" || a.startsWith("fail:")) { S.fail=null; S.detail=""; S.result=null; S.chosen=null; savePlace(); render(); }
 });
 $("#lang").addEventListener("click", ()=>{ S.lang = S.lang==="en"?"ja":"en"; localStorage.setItem("lang", S.lang); render(); });

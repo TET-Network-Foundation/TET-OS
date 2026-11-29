@@ -12,7 +12,8 @@ cryptography of its own and never reads the key file):
      with mode 0600 and never replaces a file). The console then signs in once with
      `signin.py login --key-file` against the tool's own challenge server (`signin.py serve`, started on
      127.0.0.1 for that one sign-in and stopped after it), and shows the key id that sign-in accepted.
-  2. Add a machine, 3. Give a job: not connected yet. Their buttons change nothing.
+  2. Add a machine, 3. Give a job: planned, not built. The page shows them as planned, with nothing to
+     press; their routes answer 409 "not-connected" and change nothing.
   4. See the record: `tools/machine-notebook/notebook.py verify --dir <folder> --pin <folder>.pin`.
   5. Hand it over: `prep/demos/robot-sim/encounter/encounter.py check` over a folder with two logs.
   A second start opens on the key that is there: the page signs in once with it (`signin.py login`) and
@@ -23,8 +24,8 @@ cryptography of its own and never reads the key file):
   hand-over folder. It has one control, "Check this folder", which runs `encounter.py check` on it. In
   this mode the console makes no folder and writes no file, and every route but the state and the one
   check answers 404 "receive-only".
-  The "practice" buttons make a folder with the same tools (`notebook.py init/record/export`,
-  `encounter.py run`), with throwaway keys made for that folder.
+  The console makes no record and no hand-over of its own: every folder it shows is one that was put in
+  its records folder, and every verdict is a tool's, run on that folder now.
 
 The request rule (every request, in this order): local_server's rule (Host must be this server's own
 127.0.0.1/localhost and port, Origin absent or the same, state routes POST only); then every route but
@@ -44,7 +45,6 @@ existing --work folder keeps its own mode; the key file in it is 0600.
 import argparse
 import errno
 import fcntl
-import hashlib
 import hmac
 import json
 import os
@@ -55,7 +55,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unicodedata
@@ -83,16 +82,14 @@ MAX_RECORDS = 1000
 RECORD_FILE = re.compile(r"[0-9]+\.json")  # notebook.py's own name for a record
 FINISHED = re.compile(r"^(AGREE|MISMATCH)  ", re.M)
 TOOL_S = 300
-NAME = re.compile(r"[^/\\\x00]{1,128}")
+NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,128}")  # no separator and no control character
 ENC_HEADER = re.compile(r"record [0-9]+: encounter [0-9a-f?]+( checked)?")
 KEYID = re.compile(r"tet-ed25519:([0-9a-f]{64})")
 LAST_NAME = "last.json"
+LOG_END = "that each log is complete: its newest records may be missing (notebook.py verify's own caveat)"
 LOCK_NOW = fcntl.LOCK_EX | fcntl.LOCK_NB  # one console per folder holds .console-temp/.lock
-TEMP_DIR = ".console-temp"  # the console's own folder for practice steps; nothing else is ever removed
+TEMP_DIR = ".console-temp"  # where console v0b's practice steps ran; only their leftovers are ever removed
 PRACTICE_TMP = re.compile(r"(device|flight)-[a-z0-9_]{8}")
-# A practice chain for the practice folders only (the notebook signs for a chain id; this one is made up).
-PRACTICE_CHAIN = {"TET_CHAIN_ID": "tet-console-practice",
-                  "TET_GENESIS_HASH": hashlib.sha256(b"tet console practice chain").hexdigest()}
 PAGE_FILES = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
               "/app.css": ("app.css", "text/css; charset=utf-8")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
@@ -128,7 +125,7 @@ class Console:
         if receive is not None:
             # The receiver's page: one folder, checked, nothing made or written. records is the folder's
             # parent and the folder is named by its own name, so resolve() applies every path rule to it.
-            folder = os.path.abspath(receive)
+            folder = os.path.realpath(receive)  # "x/link/.." is the folder the system opens, not "x"
             self.records, self.receive, self.work = os.path.dirname(folder), [os.path.basename(folder)], None
             return
         self.work = os.path.abspath(work)
@@ -143,12 +140,13 @@ class Console:
             raise StartRefused(f"--records may not be, hold or sit inside {self.temp}")
         os.makedirs(self.work, mode=0o700, exist_ok=True)
         os.makedirs(self.records, mode=0o700, exist_ok=True)
-        # A practice step that was killed half-way can leave its temp folder (and its throwaway key)
-        # in <work>/.console-temp, which only the console makes. Only folders there that are named as
+        # A practice step of console v0b that was killed half-way can leave its temp folder (and its
+        # throwaway key) in <work>/.console-temp. This console makes no practice folder.
+        # Only folders there that are named as
         # mkdtemp names them are removed; nothing else in <work> or the records folder is touched.
         # One console per folder holds <work>/.console-temp/.lock for its whole life. A second console on
         # the same folder does not get it and so does not clean up: the folders there may be the first
-        # one's practice steps, still running.
+        # practice steps of a console v0b, still running.
         self.held = None
         self.checked = None  # the key id a sign-in accepted in this start
         if os.path.isdir(self.temp) and not os.path.islink(self.temp):
@@ -158,14 +156,6 @@ class Console:
                 q = os.path.join(self.temp, n)
                 if PRACTICE_TMP.fullmatch(n) and os.path.isdir(q) and not os.path.islink(q):
                     shutil.rmtree(q, ignore_errors=True)
-
-    def temp_dir(self, prefix):
-        if os.path.islink(self.temp):
-            raise Refused(409, "tool", f"{TEMP_DIR} in the console folder is a link; remove it")
-        os.makedirs(self.temp, mode=0o700, exist_ok=True)
-        if self.held is None:  # the first practice step of a start that found no temp folder takes the lock
-            self.take_lock()
-        return tempfile.mkdtemp(prefix=prefix, dir=self.temp)
 
     def take_lock(self):
         """Hold <work>/.console-temp/.lock until this console stops, if no other console holds it."""
@@ -427,13 +417,19 @@ class Console:
             raise Refused(400, "path", "choose a hand-over folder")
         d = self.resolve(names)
         reg = os.path.join(d, "registry")
-        logs = sorted(n for n in os.listdir(d) if n.startswith("aircraft-") and os.path.isdir(os.path.join(d, n))
+        names_here = os.listdir(d)
+        logs = sorted(n for n in names_here if n.startswith("aircraft-") and os.path.isdir(os.path.join(d, n))
                       and not os.path.islink(os.path.join(d, n)))
         if not os.path.isdir(reg) or os.path.islink(reg) or len(logs) != 2:
             raise Refused(409, "not-handover", "a hand-over folder holds registry/ and two logs, aircraft-<name>")
+        if not all(NAME.fullmatch(n) for n in names_here):
+            raise Refused(409, "not-handover", "a name in this folder holds a control character")
         pins = [os.path.join(reg, n[len("aircraft-"):] + ".pin") for n in logs]
         if not all(os.path.isfile(p) and not os.path.islink(p) for p in pins):
             raise Refused(409, "not-handover", "registry/ has no pin for each log")
+        # a hand-over is checked against the two logs' keys and no other
+        if sorted(os.listdir(reg)) != sorted(os.path.basename(p) for p in pins):
+            raise Refused(409, "not-handover", "registry/ holds a pin for each of the two logs and nothing else")
         self.bounded(d, reg)
         self.few_records([os.path.join(d, n) for n in logs])
         rc, out, err = self.run([ENCOUNTER, "check", "--dir", os.path.join(d, logs[0]), "--pin", pins[0], "--registry", reg,
@@ -442,50 +438,11 @@ class Console:
         if rc not in (0, 1) or not out.startswith(("VALID  ", "INVALID  ")) or not FINISHED.search(out):
             raise Refused(409, "tool", (err.strip().splitlines() or ["no answer"])[-1][:300])
         res = parse_encounter(rc, out)
+        # notebook.py's caveat on the end of each log holds for a hand-over's two logs too
+        res["does_not_show"].append(LOG_END)
         if self.receive is None:
             self.save_last("handover", names, res["verdict"])
         return res
-
-    # ── practice folders (the same tools, throwaway keys) ─────────────────────────────────
-
-    def practice_record(self):
-        with self.lock:
-            name = self.free_name("practice-machine")
-            dev = self.temp_dir("device-")
-            try:
-                d = os.path.join(dev, "device")
-                steps = [([NOTEBOOK, "--tet-cli", self.tet_cli, "init", "--dir", d], None)]
-                for v in (21, 22, 21):
-                    steps.append(([NOTEBOOK, "--tet-cli", self.tet_cli, "record", "--dir", d, "--source", "stdin-json"],
-                                  json.dumps({"value": v, "unit": "celsius"})))
-                steps.append(([NOTEBOOK, "--tet-cli", self.tet_cli, "export", "--dir", d, "--out", os.path.join(self.records, name)], None))
-                for argv, stdin in steps:
-                    rc, _, err = self.run(argv, PRACTICE_CHAIN, stdin)
-                    if rc != 0:
-                        raise Refused(409, "tool", (err.strip().splitlines() or ["no answer"])[-1][:300])
-                shutil.copyfile(os.path.join(d, "device.pin"), os.path.join(self.records, name + ".pin"))
-            finally:
-                shutil.rmtree(dev, ignore_errors=True)  # the practice device's key goes with it
-            return {"path": [name]}
-
-    def practice_handover(self):
-        with self.lock:
-            name = self.free_name("practice-handover")
-            tmp = self.temp_dir("flight-")
-            try:
-                rc, _, err = self.run([ENCOUNTER, "run", "--work", tmp], {"TET_CLI": self.tet_cli})
-                if rc != 0:
-                    raise Refused(409, "tool", (err.strip().splitlines() or ["no answer"])[-1][:300])
-                out = os.path.join(self.records, name)
-                os.makedirs(out)
-                # a hand-over holds the two logs and the registry of pins, not the aircraft's own keys
-                for n in sorted(os.listdir(tmp)):
-                    if n.startswith("aircraft-") or n == "registry":
-                        shutil.copytree(os.path.join(tmp, n), os.path.join(out, n), symlinks=True,
-                                        ignore=shutil.ignore_patterns("device.key"))
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
-            return {"path": [name]}
 
     def bounded(self, d, reg):
         """Refuse a hand-over folder before the tool copies it (encounter.py check reads each log from a
@@ -521,13 +478,6 @@ class Console:
                 pass  # a folder that cannot be listed is the tool's to report, in its own words
         if n > MAX_RECORDS:
             raise Refused(409, "too-many-records", f"{n} records; this console checks at most {MAX_RECORDS} at once")
-
-    def free_name(self, base):
-        for i in range(1, 1000):
-            n = base if i == 1 else f"{base}-{i}"
-            if not os.path.lexists(os.path.join(self.records, n)) and not os.path.lexists(os.path.join(self.records, n + ".pin")):
-                return n
-        raise Refused(409, "full", "too many practice folders")
 
 
 def parse_verify(rc, out):
@@ -649,8 +599,6 @@ def make_handler(console):
                 "/api/folders": lambda: console.list_folder(body.get("path", [])),
                 "/api/record/check": lambda: console.check_record(body.get("path")),
                 "/api/handover/check": lambda: console.check_handover(body.get("path")),
-                "/api/practice/record": lambda: console.practice_record(),
-                "/api/practice/handover": lambda: console.practice_handover(),
             }
             if self.path in ("/api/machine/add", "/api/job/send"):
                 return self.send_json(409, {"error": "not-connected"})
@@ -688,8 +636,9 @@ def main():
     a = ap.parse_args()
     if not os.path.isfile(a.tet_cli):
         sys.exit("tet-cli not found: set TET_CLI or give --tet-cli")
-    if a.receive is not None and (os.path.islink(a.receive.rstrip("/") or "/") or not os.path.isdir(a.receive)):
-        sys.exit("--receive: give a folder (not a link)")
+    if a.receive is not None and (os.path.islink(a.receive.rstrip("/") or "/") or not os.path.isdir(a.receive)
+                                  or not NAME.fullmatch(os.path.basename(os.path.realpath(a.receive)))):
+        sys.exit("--receive: give a folder (not a link, and a name with no control character)")
     try:
         console = Console(a.work, a.records or os.path.join(a.work, "records"), a.tet_cli, a.receive)
     except StartRefused as e:

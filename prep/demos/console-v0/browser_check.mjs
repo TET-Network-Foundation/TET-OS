@@ -3,14 +3,17 @@
 //   PLAYWRIGHT_DIR=/path/to/node_modules/playwright TET_CLI=path/to/tet-cli \
 //     node prep/demos/console-v0/browser_check.mjs OUT_DIR
 //
-// It starts console.py on a fresh folder, clicks through the five steps in a real browser at 390 px
+// It starts console.py on a fresh folder, follows the page from "Make my key" to a checked record and a
+// checked hand-over (the machine's folders are made by fixtures.py, with the real tools, where the page
+// says to put them), and clicks through the three built steps (steps 2 and 3 are planned: it asserts they
+// are tagged so and offer nothing to press) in a real browser at 390 px
 // and at 1280 px, light and dark (and Japanese at one of each width), and writes one picture per step and view into OUT_DIR. On every
 // view it asserts: no sideways scroll; every visible button, field, list and Details toggle at least
 // 44 px high and wide; a visible focus ring on the control the keyboard reaches. Over the whole run it
 // asserts that no page source and no response the page received holds the phrase from the key file,
 // or three of its words in a row, and that a record changed after it was checked reads INVALID.
 // It prints one line per assertion group and exits 1 on any failure. It never prints the phrase.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
@@ -44,7 +47,7 @@ const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if
 const bodies = [];
 const views = [{ w: 390, h: 844, name: "phone" }, { w: 1280, h: 860, name: "desktop" }];
 const themes = ["light", "dark"];
-const screens = ["1-key", "2-machine", "3-job", "4-record", "5-handover"];
+const screens = { 0: "1-key", 3: "4-record", 4: "5-handover" };
 
 async function measure(page, label) {
   const r = await page.evaluate(() => {
@@ -91,21 +94,29 @@ for (const { v, theme: th, lang } of runs) {
     await page.waitForSelector("[data-keyid]", { timeout: 120000 });
     check(fs.statSync(path.join(work, "my.key")).mode % 0o1000 === 0o600, "key file made, mode 0600");
   }
-  for (let i = 0; i < screens.length; i++) {
+  for (const i of [0, 3, 4]) {
     await show(page, i);
+    if (i === 3 && first) {
+      // a fresh folder: the page names where the machine's record goes; put it there, then Look again
+      const put = await page.isVisible("[data-put]") ? await page.textContent("[data-put]") : "";
+      check(put.includes(path.join(work, "records")), "empty step 4 names the records folder to put the record in");
+      const r = spawnSync("python3", [path.join(here, "fixtures.py"), path.join(work, "records")], { env, encoding: "utf8" });
+      check(r.status === 0, "the machine's record and a hand-over folder were made by the real tools");
+      await page.click('[data-a="look"]');
+      await page.waitForSelector('[data-a="check"]', { timeout: 60000 });
+    }
     if (i === 3 || i === 4) {
-      if (await page.$('[data-a="practice"]')) { await page.click('[data-a="practice"]'); await page.waitForSelector('[data-a="check"]', { timeout: 180000 }); }
       await page.click('[data-a="check"]');
       await page.waitForSelector(".okbox, .fail", { timeout: 180000 });
       check(await page.$(".okbox .verdict") !== null, `${v.name} ${theme} ${screens[i]}: VALID shown`);
     }
     if (i === 0) check(await page.isVisible('[data-a="next"]'), `${v.name} ${theme} 1-key: a way forward once the key exists`);
-    if (i === 3 || i === 4) check(await page.isVisible(".warn"), `${v.name} ${theme} ${screens[i]}: a practice result says it is practice`);
-    if (i === 1 || i === 2) {
-      const pre = await page.isVisible(".notyet") ? await page.textContent(".notyet") : "";
-      check(/planned, not connected yet|予定で、まだつながっていません/.test(pre), `${v.name} ${theme} ${screens[i]}: "planned, not connected yet" shown before any press`);
-      await page.click('[data-a^="off:"]');
-      await page.waitForSelector(".notyet");
+    if (i === 0) {
+      const pre = await page.isVisible("[data-planned]") ? await page.textContent("[data-planned]") : "";
+      check((pre.match(/planned, not connected yet|予定で、まだつながっていません/g) || []).length === 2, `${v.name} ${theme}: steps 2 and 3 are shown as planned`);
+      check(await page.$$eval("#side li.planned button, #side li.planned a", e => e.length) === 0, `${v.name} ${theme}: a planned step offers nothing to press`);
+      await page.evaluate(() => window.go(1));
+      check((await page.textContent("#card h1")) !== "", `${v.name} ${theme}: going to a planned step leaves the page where it was`);
     }
     await page.screenshot({ path: path.join(out, `${v.name}-${theme}-${screens[i]}.png`), fullPage: true });
     bodies.push(await page.content());
@@ -114,7 +125,7 @@ for (const { v, theme: th, lang } of runs) {
   if (first) {
     // change one value in a checked record, check again: the page must read INVALID with the tool's reason
     await show(page, 3);
-    const rec = path.join(work, "records", "practice-machine", "records", "2.json");
+    const rec = path.join(work, "records", "machine-1", "records", "2.json");
     const original = fs.readFileSync(rec);  // put back byte for byte afterwards (a text replace can hit another "23")
     fs.writeFileSync(rec, original.toString("utf8").replace("22", "23"));
     await page.click('[data-a="check"]');
@@ -159,7 +170,7 @@ srv.kill("SIGTERM");
 srv.kill("SIGTERM");
 
 // The receiver's page: one folder, one control that runs the check, nothing that writes.
-[srv, url] = await start(["--receive", path.join(work, "records", "practice-handover")]);
+[srv, url] = await start(["--receive", path.join(work, "records", "handover-1")]);
 for (const { v, theme: th, lang } of runs) {
   const theme = lang === "en" ? th : `${th}-ja`;
   const ctx = await browser.newContext({ viewport: { width: v.w, height: v.h }, colorScheme: th });
@@ -169,12 +180,13 @@ for (const { v, theme: th, lang } of runs) {
   await page.waitForSelector('[data-a="rcheck"]');
   if (lang === "ja") { await page.click("#lang"); await page.waitForFunction(() => document.documentElement.lang === "ja"); }
   check(await page.isVisible("[data-who]"), `${v.name} ${theme} receive: says it does not yet show who made the folder`);
-  check(await page.isVisible("[data-scope]"), `${v.name} ${theme} receive: says VALID covers only the signed records, not that the job was done`);
+  check(!(await page.isVisible("[data-scope]")), `${v.name} ${theme} receive: no word VALID on the page before a check`);
   const controls = await page.$$eval("button, input, select, a", els => els.filter(e => e.getBoundingClientRect().width > 0).map(e => e.dataset.a || e.id));
   check(JSON.stringify(controls.sort()) === JSON.stringify(["lang", "rcheck", "theme"]), `${v.name} ${theme} receive: only Check, language and light/dark (${controls})`);
   await page.click('[data-a="rcheck"]');
   await page.waitForSelector(".okbox, .fail", { timeout: 180000 });
   check(await page.$(".okbox .verdict") !== null, `${v.name} ${theme} receive: VALID shown`);
+  check(await page.isVisible("[data-scope]"), `${v.name} ${theme} receive: under VALID, it covers only the signed records, not that the job was done`);
   check(!(await page.isVisible(".lists ul")), `${v.name} ${theme} receive: Shows / Does not show one tap down`);
   await page.screenshot({ path: path.join(out, `${v.name}-${theme}-receive.png`), fullPage: true });
   bodies.push(await page.content());

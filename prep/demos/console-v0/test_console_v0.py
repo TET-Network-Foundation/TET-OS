@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The console v0 answers only its own page, never shows a key, and reports the tools' own verdicts.
 
-Each test starts console.py as a user does (python3 console.py --work <empty> --port 0), against the
+Each test (but one, which imports console.py to count the tools a check runs) starts console.py as a user does (python3 console.py --work <empty> --port 0), against the
 real tools (signin.py, notebook.py, encounter.py) and the real tet-cli. Throwaway keys live in the
 test's temp folder; no assertion message prints a response that could hold a phrase.
 
@@ -32,7 +32,15 @@ test's temp folder; no assertion message prints a response that could hold a phr
   - an unreadable folder gets an answer (409 "unreadable"), not a dropped request (skipped when run
     as a user who can read a mode-000 folder, such as root); the folder list is cut after it is
     filtered, and says how many there were; a start removes the temp folders a killed practice step
-    left in <work>/.console-temp, and no folder of the user's, whatever its name.
+    left in <work>/.console-temp, and no folder of the user's, whatever its name;
+  - from a fresh folder, the steps the page names reach a checked record and a checked hand-over
+    (FirstUse); the machine's folders are made by fixtures.py with the real tools, and the page holds no
+    made-up record, job or machine;
+  - a record folder, or a hand-over's two logs, over the record bound is refused before any tool runs,
+    naming the bound; a name with a control character is refused (in a request, inside a hand-over
+    folder, and as the folder given to --receive); a registry with a third key's pin is refused; a VALID
+    hand-over says each log may be missing its newest records; --receive checks the folder the system
+    opens for "<link>/..".
 
 Not judged here: the tools' own checks (their tests judge them); what a program running as this user
 can read (the key file is readable by it); the page's look (browser_check.mjs, run by hand).
@@ -62,6 +70,9 @@ NOTEBOOK = os.path.join(ROOT, "tools", "machine-notebook", "notebook.py")
 SIGNIN = os.path.join(ROOT, "tools", "sign-in", "signin.py")
 ENCOUNTER = os.path.join(ROOT, "prep", "demos", "robot-sim", "encounter", "encounter.py")
 TET_CLI = os.path.abspath(os.environ.get("TET_CLI") or os.path.join(ROOT, "target", "release", "tet-cli"))
+os.environ["TET_CLI"] = TET_CLI  # fixtures.py (the machine's side of a test) runs the same tet-cli
+sys.path.insert(0, HERE)
+import fixtures  # noqa: E402
 
 
 class Console:
@@ -141,6 +152,16 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="console-v0-test-")
         self.work = os.path.join(self.tmp, "work")
         self.c = Console(self.work)
+        self.records = os.path.join(self.work, "records")
+
+    def machine(self, name="machine-1"):
+        """A machine's exported record and its pin, put in the records folder as the page asks."""
+        fixtures.machine_record(self.records, name)
+        return [name]
+
+    def handover(self, name="handover-1"):
+        fixtures.handover(self.records, name)
+        return [name]
 
     def tearDown(self):
         self.c.stop()
@@ -361,11 +382,12 @@ class Key(Base):
         c = self.c
         self.assertEqual(c.post("/api/key/new")[0], 200)
         words = phrase_in(os.path.join(self.work, "my.key"))
+        self.machine(), self.handover()
         steps = [("POST", "/api/state", {}), ("POST", "/api/key/use", {}), ("POST", "/api/key/new", {}),
-                 ("POST", "/api/folders", {"path": []}), ("POST", "/api/practice/record", {}),
-                 ("POST", "/api/record/check", {"path": ["practice-machine"]}), ("POST", "/api/practice/handover", {}),
-                 ("POST", "/api/handover/check", {"path": ["practice-handover"]}), ("POST", "/api/machine/add", {"code": "K7Q4M2"}),
-                 ("POST", "/api/job/send", {"job": 0}), ("POST", "/api/folders", {"path": ["practice-machine"]})]
+                 ("POST", "/api/folders", {"path": []}),
+                 ("POST", "/api/record/check", {"path": ["machine-1"]}),
+                 ("POST", "/api/handover/check", {"path": ["handover-1"]}), ("POST", "/api/machine/add", {"code": "K7Q4M2"}),
+                 ("POST", "/api/job/send", {"job": 0}), ("POST", "/api/folders", {"path": ["machine-1"]})]
         for m, p, b in steps:
             c.post(p, b)
         for p in (f"/?t={c.token}", f"/app.js?t={c.token}", f"/app.css?t={c.token}", "/"):
@@ -378,7 +400,7 @@ class Key(Base):
         self.assertFalse(leaks(c.out, words), "a line the console printed holds the phrase")
         self.assertEqual(c.out.count(b"\n"), 1, "the console printed more than its address line")
         rec = os.path.join(self.work, "records")
-        self.assertEqual([p for p in snapshot(rec) if p.endswith("device.key")], [], "a practice folder kept a machine's key")
+        self.assertEqual([p for p in snapshot(rec) if p.endswith("device.key")], [], "a folder kept a machine's key")
 
 
 class Record(Base):
@@ -390,9 +412,7 @@ class Record(Base):
         return lines[1].strip()
 
     def test_a_tampered_record_reads_invalid_with_the_tools_own_reason(self):
-        st, j, _ = self.c.post("/api/practice/record")
-        self.assertEqual(st, 200, (j or {}).get("detail"))
-        name = j["path"][0]
+        name = self.machine()[0]
         st, good, _ = self.c.post("/api/record/check", {"path": [name]})
         self.assertEqual((st, good["verdict"], good["problems"]), (200, "VALID", []))
         self.assertIn("which key signed each record", good["shows"])
@@ -411,9 +431,7 @@ class Record(Base):
         self.assertEqual(bad["problems"][0], want)
 
     def test_a_tampered_handover_reads_invalid(self):
-        st, j, _ = self.c.post("/api/practice/handover")
-        self.assertEqual(st, 200, (j or {}).get("detail"))
-        name = j["path"][0]
+        name = self.handover()[0]
         st, good, _ = self.c.post("/api/handover/check", {"path": [name]})
         self.assertEqual((st, good["verdict"]), (200, "VALID"))
         enc = os.path.join(self.work, "records", name, "aircraft-A", "encounters")
@@ -437,7 +455,7 @@ class DayTwo(Base):
         first = snapshot(self.work)["my.key"]
         st, s1, _ = self.c.post("/api/state")
         self.assertEqual((s1["start"], s1["last"]), ("existing", None))
-        st, p, _ = self.c.post("/api/practice/record")
+        p = {"path": self.machine()}
         st, r, _ = self.c.post("/api/record/check", {"path": p["path"]})
         self.assertEqual(r["verdict"], "VALID")
         self.c.stop()
@@ -496,16 +514,11 @@ def tool_lines(d):
 
 
 class Receive(Base):
-    """The receiver's page, on copies of two practice hand-overs made by the console."""
+    """The receiver's page, on copies of two hand-overs made by the real tools (fixtures.py)."""
 
     def setUp(self):
         super().setUp()
-        made = []
-        for _ in range(2):
-            st, j, _ = self.c.post("/api/practice/handover")
-            self.assertEqual(st, 200, (j or {}).get("detail"))
-            made.append(os.path.join(self.work, "records", j["path"][0]))
-        self.good, self.other = made
+        self.good, self.other = (os.path.join(self.records, self.handover(n)[0]) for n in ("handover-1", "handover-2"))
         self.given = os.path.join(self.tmp, "given", "harbour-bay3")
         shutil.copytree(self.good, self.given, symlinks=True)
 
@@ -552,7 +565,7 @@ class Receive(Base):
             return f
 
         def other_job(d):
-            # B's log and pin come from another job (another practice hand-over)
+            # B's log and pin come from another job (another hand-over)
             shutil.rmtree(os.path.join(d, "aircraft-B"))
             shutil.copytree(os.path.join(self.other, "aircraft-B"), os.path.join(d, "aircraft-B"), symlinks=True)
             shutil.copyfile(os.path.join(self.other, "registry", "B.pin"), os.path.join(d, "registry", "B.pin"))
@@ -573,6 +586,17 @@ class Receive(Base):
         self.restore()
         st, again, _ = self.c.post("/api/receive/check")
         self.assertEqual(again["verdict"], "VALID")
+
+    def test_the_receivers_page_checks_the_folder_the_system_opens(self):
+        # "<link>/.." is the folder above the link's target, as the system opens it, not the folder above the link
+        link = os.path.join(self.tmp, "elsewhere", "to-registry")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(os.path.join(self.given, "registry"), link)
+        self.c.stop()
+        self.c = Console(os.path.join(self.tmp, "rw"), ("--receive", link + "/.."))
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((st, s.get("folder")), (200, "harbour-bay3"))
+        self.assertEqual(self.c.post("/api/receive/check")[1]["verdict"], "VALID")
 
     def test_the_receivers_page_answers_only_its_check_and_writes_nothing(self):
         parent = os.path.dirname(self.given)
@@ -698,9 +722,8 @@ class KeyFiles(Base):
 
 class ToolAnswers(Base):
     def test_a_tool_that_stops_without_a_verdict_is_not_read_as_invalid(self):
-        st, j, _ = self.c.post("/api/practice/record")
-        self.assertEqual(st, 200)
-        recs = os.path.join(self.work, "records", j["path"][0], "records")
+        j = {"path": self.machine()}
+        recs = os.path.join(self.records, j["path"][0], "records")
         os.chmod(recs, 0)
         try:
             if os.access(recs, os.R_OK):
@@ -710,11 +733,12 @@ class ToolAnswers(Base):
             os.chmod(recs, 0o700)
 
     def test_a_second_console_on_the_same_folder_does_not_clean_up_while_the_first_runs(self):
-        # the first console's practice step makes .console-temp and takes its lock for the console's life
-        st, j, _ = self.c.post("/api/practice/record")
-        self.assertEqual(st, 200, (j or {}).get("detail"))
+        # a console that starts on a folder holding .console-temp takes its lock for the console's life
+        self.c.stop()
+        os.makedirs(os.path.join(self.work, ".console-temp"))
+        self.c = Console(self.work)
         running = os.path.join(self.work, ".console-temp", "flight-abcd1234")
-        os.makedirs(running)  # stands for a practice step of the first console that is still running
+        os.makedirs(running)  # stands for a practice step of the first (older) console that is still running
         second = Console(self.work)
         second.stop()
         self.assertTrue(os.path.isdir(running), "a second console removed the first one's practice folder")
@@ -755,16 +779,108 @@ class ToolAnswers(Base):
         self.assertEqual(self.error_of(self.c.post("/api/receive/check")), (409, "tool"))
 
     def test_a_hand_over_folder_too_big_or_with_odd_registry_entries_is_refused_before_the_tool(self):
-        st, j, _ = self.c.post("/api/practice/handover")
-        self.assertEqual(st, 200)
-        d = os.path.join(self.work, "records", j["path"][0])
+        j = {"path": self.handover()}
+        d = os.path.join(self.records, j["path"][0])
         pad = os.path.join(d, "aircraft-A", "pad.bin")
         with open(pad, "wb") as f:
             f.truncate(100 * 2**20)  # sparse: 100 MiB that the tool's copy would write out
         self.assertEqual(self.error_of(self.c.post("/api/handover/check", {"path": j["path"]})), (409, "too-big"))
         os.unlink(pad)
-        os.mkfifo(os.path.join(d, "registry", "zz.pin"))
-        self.assertEqual(self.error_of(self.c.post("/api/handover/check", {"path": j["path"]})), (409, "not-handover"))
+        # a pin past the size of a pin file (the registry's names are right, so only the size rule refuses it)
+        with open(os.path.join(d, "registry", "A.pin"), "ab") as f:
+            f.write(b"x" * 5000)
+        st, r, _ = self.c.post("/api/handover/check", {"path": j["path"]})
+        self.assertEqual((st, (r or {}).get("error")), (409, "not-handover"))
+        self.assertIn("small plain files", r["detail"])
+
+    def test_a_registry_with_a_pin_for_a_third_key_is_refused(self):
+        d = os.path.join(self.records, self.handover()[0])
+        st, r, _ = self.c.post("/api/handover/check", {"path": ["handover-1"]})
+        self.assertEqual((st, r["verdict"]), (200, "VALID"))
+        shutil.copyfile(os.path.join(d, "registry", "A.pin"), os.path.join(d, "registry", "C.pin"))
+        st, r, _ = self.c.post("/api/handover/check", {"path": ["handover-1"]})
+        self.assertEqual((st, (r or {}).get("error")), (409, "not-handover"))
+        self.assertIn("nothing else", r["detail"])
+
+    def test_a_name_with_a_control_character_is_refused_and_never_reaches_a_tool(self):
+        forged = "job-17\nsecond line"
+        os.rename(os.path.join(self.records, self.machine()[0]), os.path.join(self.records, forged))
+        self.assertEqual(self.error_of(self.c.post("/api/record/check", {"path": [forged]})), (400, "path"))
+        d = os.path.join(self.records, self.handover()[0])
+        os.makedirs(os.path.join(d, "notes\nsecond line"))
+        st, r, _ = self.c.post("/api/handover/check", {"path": ["handover-1"]})
+        self.assertEqual((st, (r or {}).get("error")), (409, "not-handover"))
+        self.assertIn("control character", r["detail"])
+        given = os.path.join(self.tmp, "given", forged)
+        shutil.copytree(os.path.join(self.records, "handover-1"), given)
+        shutil.rmtree(os.path.join(given, "notes\nsecond line"))
+        code, out = start_refused(["--work", os.path.join(self.tmp, "rw"), "--port", "0", "--receive", given])
+        self.assertEqual(code, 1, out)
+        self.assertIn("control character", out)
+
+    def test_a_valid_hand_over_still_says_the_newest_records_may_be_missing(self):
+        d = os.path.join(self.records, self.handover()[0])
+        a = os.path.join(d, "aircraft-A")
+        # A's log one record shorter: its last record, envelope and chain line gone
+        with open(os.path.join(a, "chain.txt")) as f:
+            chain = f.read().splitlines(True)
+        n = len(chain)
+        with open(os.path.join(a, "chain.txt"), "w") as f:
+            f.writelines(chain[:-1])
+        for x in os.listdir(os.path.join(a, "records")):
+            if x.split(".")[0] == str(n):
+                os.unlink(os.path.join(a, "records", x))
+        st, r, _ = self.c.post("/api/handover/check", {"path": ["handover-1"]})
+        self.assertEqual(st, 200, (r or {}).get("detail"))
+        self.assertEqual(r["verdict"], "VALID", "the case needs a shortened log the tool still reads VALID")
+        self.assertTrue(any("newest records may be missing" in x for x in r["does_not_show"]),
+                        "a VALID hand-over with its newest record gone does not say records may be missing")
+
+
+class FirstUse(Base):
+    """From a fresh folder to a checked record and a checked hand-over, by the steps the page names:
+    make your key; put the machine's record folder and its .pin in the records folder the page names;
+    choose it and check it; then the same for a hand-over folder. Every answer is the console's own."""
+
+    def page_words(self):
+        st, _, body = self.c.request("GET", f"/app.js?t={self.c.token}", token=False)
+        self.assertEqual(st, 200)
+        return body.decode()
+
+    def test_a_fresh_folder_reaches_a_checked_record_and_hand_over_by_following_the_page(self):
+        js = self.page_words()
+        st, s, _ = self.c.post("/api/state")
+        self.assertEqual((st, s["start"], s["key"], s["last"]), (200, "new", None, None))
+        self.assertEqual(s["connected"], {"machine": False, "job": False})  # steps 2 and 3 are planned
+        # step 1
+        st, k, _ = self.c.post("/api/key/new")
+        self.assertEqual(st, 200, (k or {}).get("error"))
+        self.assertEqual(self.c.post("/api/state")[1]["key"]["id"], k["key"]["id"])
+        # step 4, empty: the page names the folder to put the record in, from the state's own answer
+        self.assertEqual(s["records"], self.records)
+        self.assertIn("{records}", js.split("s4none:", 1)[1].split("\n", 1)[0])
+        st, ls, _ = self.c.post("/api/folders", {"path": []})
+        self.assertEqual((st, ls["folders"]), (200, []))
+        name = self.machine()  # the machine's export, put where the page said
+        st, ls, _ = self.c.post("/api/folders", {"path": []})
+        self.assertEqual(ls["folders"], [{"name": name[0], "kind": "record"}])
+        st, r, _ = self.c.post("/api/record/check", {"path": name})
+        self.assertEqual((st, r["verdict"], r["problems"], r["tool"]), (200, "VALID", [], "notebook.py verify"))
+        self.assertTrue(r["shows"] and r["does_not_show"])
+        # step 5
+        ho = self.handover()
+        st, ls, _ = self.c.post("/api/folders", {"path": []})
+        self.assertIn({"name": ho[0], "kind": "handover"}, ls["folders"])
+        st, h, _ = self.c.post("/api/handover/check", {"path": ho})
+        self.assertEqual((st, h["verdict"], h["tool"]), (200, "VALID", "encounter.py check"))
+        # the next start opens on this key and names the last check
+        self.c.stop()
+        self.c = Console(self.work)
+        st, s2, _ = self.c.post("/api/state")
+        self.assertEqual((s2["start"], s2["last"]), ("existing", {"what": "handover", "path": ho, "verdict": "VALID"}))
+        # nothing on the page is a made-up record, job or machine
+        for made_up in ("practice", "Practice", "練習", "Harbour Logistics", "Unload bay 3", "made-up"):
+            self.assertNotIn(made_up, js)
 
 
 def console_module():

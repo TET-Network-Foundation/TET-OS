@@ -1,7 +1,9 @@
 # The console, v0 (prototype, test keys only)
 
 One page on your own computer. It makes your key, checks a machine's record, and checks a hand-over
-folder. A second page, the receiver's page, is for a customer who was given a hand-over folder. It does this by running the existing tools in this repository. It adds no cryptography of its own.
+folder. Every line it shows comes from a file on this computer and a tool run on it now: it makes no
+record, no job and no machine of its own, and a step that is not built is shown as planned, with
+nothing to press. A second page, the receiver's page, is for a customer who was given a hand-over folder. It does this by running the existing tools in this repository. It adds no cryptography of its own.
 
 ## Start it (one command)
 
@@ -33,18 +35,17 @@ Options: `--work FOLDER` (default `~/TET-console`), `--records FOLDER` (default 
   different id; if it is a link or other users can read it, the page says so and the sign-in tool
   refuses it. The console changes none of these.
 - **A reload** returns to the step and the folder the tab was on (kept in the tab's own storage).
-- **Step 4, see the record.** Pick a machine's record folder. The console runs
+- **Step 4, see the record.** Put the record folder your machine made (`notebook.py export`) in the
+  records folder, with its pin file beside it as `<folder>.pin`; the page names the records folder when
+  it is empty, and **Look again** lists it. Pick the folder. The console runs
   `tools/machine-notebook/notebook.py verify` on it, with the pin file kept next to the folder
   (`<folder>.pin`). You see VALID or INVALID, the tool's reason, and the tool's own lists of what the
   check shows and what it does not show.
 - **Step 5, hand it over.** Pick a hand-over folder: the logs of two robots that worked one job (the
   tool names them `aircraft-A` and `aircraft-B`) and `registry/` with a pin for each. The console runs `prep/demos/robot-sim/encounter/encounter.py check` on
-  both logs. You see VALID or INVALID, the reason, and the tool's own Shows / Does not show line.
-- **Practice folders.** If the records folder is empty, step 4 offers **Make a practice record**. A
-  simulated machine makes a throwaway key and writes three readings with `notebook.py`. The console
-  keeps an export without the machine's key, plus its pin. Step 5 offers **Make a practice hand-over**:
-  two simulated machines meet on one job (`encounter.py run`; no real job happened). The console copies their two
-  logs and the pins, without the machines' keys.
+  both logs. You see VALID or INVALID, the reason, and the tool's own Shows / Does not show line. To that
+  list the console adds one line of notebook.py's: that each log may be missing its newest records,
+  because the hand-over tool's own line does not say so.
 
 ## The receiver's page
 
@@ -68,9 +69,10 @@ run", never as INVALID.
 
 ## What is not connected yet
 
-- **Step 2, add a machine**, and **step 3, give a job.** Before any press they say "Practice: ... is
-  planned, not connected yet", and their buttons are labelled "(planned)". They send nothing, sign nothing and save nothing. Pairing by code and jobs
-  signed by both sides are being built separately. They will be connected when they are finished.
+- **Step 2, add a machine**, and **step 3, give a job.** The step list and the key screen show them
+  tagged "planned, not connected yet", with what each will do and what stands in for it today. They
+  cannot be opened and have nothing to press. Pairing by code and jobs signed by both sides are being
+  built separately. Their routes answer 409 "not-connected" and change nothing.
 - **A guided backup**, Check my backup, Retire a key: planned. The button says "planned, not connected
   yet" before it is pressed. Today the key screen says what is true: this file is the key, and a copy you
   keep somewhere safe is the only way back.
@@ -93,14 +95,18 @@ copies the file can sign as you.
 - It never answers a request from another computer. It listens on 127.0.0.1 only.
 - It never answers a page from another site. It refuses another Host name, and any request without
   this start's code.
-- It never opens a folder outside the records folder. It refuses `..`, hidden names and symbolic links.
+- It never opens a folder outside the records folder. It refuses `..`, hidden names, symbolic links and
+  any name with a control character in it (a hand-over folder with such a name inside is refused too).
+- It never checks a hand-over whose `registry/` holds anything but the two logs' pins.
+- `--receive` takes the folder as the system opens it (`x/link/..` is the folder above the link's
+  target), and refuses a folder whose name holds a control character.
 - It never fetches anything from the internet. The page loads nothing from another host.
 - It never says a record is true. A check shows which key signed each part, and that each part is
   what that key signed. Whoever holds the key could have signed a different version. The check does
   not show who held the key, or when anything happened.
-- It never removes anything of yours. It makes one folder of its own, `<work>/.console-temp`, for
-  practice steps; when it starts, it removes only the temp folders a stopped practice step left there.
-  The only other files it writes are `my.keyid` and `last.json` in `<work>`, and the practice folders.
+- It never removes anything of yours. When it starts, it removes only the temp folders a stopped
+  practice step of console v0b left in `<work>/.console-temp` (each held a throwaway key). The only
+  files it writes are `my.keyid` and `last.json` in `<work>`.
 - It never starts with a records folder that is, holds or sits inside `<work>/.console-temp`, and it
   says so in one line. A port that is taken is named in one line too.
 - It never leaves a check to time out on size: a record folder, or the two logs of a hand-over
@@ -120,6 +126,9 @@ copies the file can sign as you.
     PLAYWRIGHT_DIR=/path/to/node_modules/playwright TET_CLI=path/to/tet-cli \
       node prep/demos/console-v0/browser_check.mjs OUT_DIR
 
-The first is in CI. The second takes each check out, one at a time, and shows that its test then
-fails. The third needs a Playwright that is already on your computer. It clicks through all five
-steps at phone and desktop width, light and dark (and in Japanese), and saves one picture per step.
+The first is in CI. One of its tests, `FirstUse`, goes from a fresh folder to a checked record and a
+checked hand-over by the steps the page names, with the machine's folders made by `fixtures.py` (the
+real tools and a throwaway key; tests only). The second takes each check out, one at a time, and shows
+that its test then fails. The third needs a Playwright that is already on your computer. It follows the
+same path in a browser at phone and desktop width, light and dark (and in Japanese), checks that steps 2
+and 3 are tagged planned with nothing to press, and saves one picture per built step.

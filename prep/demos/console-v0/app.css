@@ -25,6 +25,7 @@ button,select,input,summary{font:inherit;color:inherit}
 .steps{list-style:none;margin:0;padding:0;display:flex;gap:6px}
 .steps li{flex:1;height:6px;border-radius:3px;background:var(--rule)}
 .steps li.on{background:var(--accent)}
+.steps li.planned{background:repeating-linear-gradient(90deg,var(--rule) 0 4px,transparent 4px 8px)}
 .steps li span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .steps-long{display:none}
 .card{background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:20px 16px}
@@ -67,6 +68,7 @@ ol.log{font-family:var(--mono);font-size:13px;line-height:1.6;background:var(--d
   .steps-long li.on{color:var(--ink);background:var(--paper);font-weight:600}
   .steps-long li.on b{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
   .steps-long li.done b{border-color:var(--ok);color:var(--ok)}
+  .steps-long li.planned{flex-wrap:wrap;opacity:.75}
   .card{padding:32px 36px;max-width:620px}
   .primary{width:auto;display:inline-block}
   .stepof{display:none}
