@@ -29,8 +29,12 @@ An inspection robot writes a job log. The kit does three things with it:
    no customer-log, no handover and no customer.pin. Its check takes `--robot-pin` alone, says
    `VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package` and names no
    customer key; it refuses a `--customer-pin`, and refuses a robot log holding anything but the chunks (a
-   two-sided package with its customer side removed). The customer's key enters later, when the customer
+   two-sided package with its customer side removed is refused while its hand-over record is still in the robot
+   log; cut down to its chunks, it checks VALID as the operator's alone, so "no countersign in this package" does
+   not mean the customer never countersigned). The customer's key enters later, when the customer
    countersigns a record of `job.log`; that countersign is made and checked outside this kit.
+   PLANNED (設計中), not built: a mark in each signed chunk that a countersign is expected, so that a package cut
+   down to its chunks would be refused. It changes the signed format, so it is not in this version.
 3. **Writes one folder** that anyone can check offline with `tet-cli` built: no key, no account and
    no server, but the check runs `tet-cli agent verify`, so it needs `tet-cli`.
 
@@ -401,9 +405,14 @@ The record caps are per side, because the two logs honestly hold very different 
 the made-up job holds 18 records (17 chunks and the hand-over), and its cap of 54 is a job three times as
 long; the customer's log holds exactly one record, the hand-over, so its cap is 1 (see What a log may hold). A log over its cap is refused before any record is verified, also an honest one, and the reason
 names the side, the count and the cap. Each record costs one `tet-cli agent verify`, two if it cites a
-permit. Each log is verified once: the robot's log is read for its chunks and again by the two-party check
-for the hand-over's place in it, and the second read reuses the result of the one before, since both judge the same
-signatures, key, chain and permits.
+permit. Each log is verified once: the robot's log only by the kit, which then judges the hand-over's place in it
+by the two-party rules; the customer's log by the kit, to read its record's form, and again by the two-party check
+for the hand-over's place in it, and that second read reuses the result of the first (also when the two-party check
+reads its own copy of the log), since both judge the same signatures, key, chain and permits. Measured beside two-party v0.4e, which verifies a
+private copy of each export it is given: the kit gives it only the customer's log, its copy is served by the
+kit's verify, and the check runs no `tet-cli` call of its own for it (the made-up job: 2 chain verifies, 21
+`tet-cli` runs; both caps full without permits: 2 chain verifies, 57 runs). Were that copy verified again, it
+would be bounded by the customer's cap of 1 record (two-party's own bound is 54); a test counts and prints this.
 
 **Measured worst case: 18.1 s** for the whole check, on the machine this was built on: the slowest of
 every run below. Every shape fills both caps: the robot's log at 54 records, every reading citing its own

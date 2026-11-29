@@ -273,6 +273,29 @@ class Kit(unittest.TestCase):
             f"handover: {p}: record {rec[p + '.seq']} is not this record",
             f"handover: {q}: record {rec[q + '.seq']} is not this record"], None))
 
+    def robot_place_refusal(self, change):
+        """check's problems for a hand-over record.bin re-encoded with `change(rec, robot party)` applied."""
+        p = self.robot_party()
+
+        def edit(b):
+            rec = tp.decode(b)
+            change(rec, p)
+            return tp.encode(rec)
+        self.rewrite(edit, "handover", "record.bin")
+        return p, check(self.pkg)
+
+    def test_handover_naming_a_robot_place_past_the_log_is_refused_for_that_place(self):
+        """The record names a robot seq past the end of the robot's log: the kit's own judging of the robot's
+        place (the two-party check no longer reads the robot log) names it."""
+        p, (problems, _) = self.robot_place_refusal(lambda rec, p: rec.update({p + ".seq": "999"}))
+        self.assertIn(f"handover: {p}: log ends at record 18, before record 999", problems)
+
+    def test_handover_naming_another_robot_prev_is_refused_for_that_prev(self):
+        prev = json.loads(kit.read(self.pkg, "robot-log", "records", "18.json"))["prev"]
+        p, (problems, _) = self.robot_place_refusal(lambda rec, p: rec.update({p + ".prev": "0" * 64}))
+        self.assertIn(f"handover: {p}: record 18 follows {prev[:16]}, not the 0000000000000000 the record names",
+                      problems)
+
     def test_changed_document_does_not_open_the_agreed_hash(self):
         self.rewrite(lambda b: b.replace(b"job=J-0412", b"job=J-0413"), "handover", "document.txt")
         self.assertEqual(check(self.pkg),
@@ -305,6 +328,28 @@ class Kit(unittest.TestCase):
                          ([f"robot log: record {last} is a hand-over, but the package holds no customer-log and no "
                            "handover; a package signed by the operator only holds the chunks and nothing else"], None))
         self.assertEqual(kit.check(self.pkg, robot_pin, customer_pin), ([CUSTOMER_PIN_FOR_ALONE], None))
+
+    def test_a_package_cut_down_to_its_chunks_checks_as_the_operators_alone_and_says_so(self):
+        """The two-sided package cut down further: the customer side, the hand-over record and its chain.txt line
+        removed. The chunks are signed the same either way, so it checks VALID as the operator's alone, and the
+        line under the verdict says that this does not mean the site never countersigned (INSTALL.md, 2a)."""
+        shutil.rmtree(self.path("customer-log"))
+        shutil.rmtree(self.path("handover"))
+        os.remove(self.path("pins", "customer.pin"))
+        rec_dir = self.path("robot-log", "records")
+        last = max(int(n.split(".")[0]) for n in os.listdir(rec_dir) if n.endswith(".json") and not n.endswith(".sig.json"))
+        os.remove(os.path.join(rec_dir, f"{last}.json"))
+        os.remove(os.path.join(rec_dir, f"{last}.json.sig.json"))
+        with open(self.path("robot-log", "chain.txt"), "rb") as f:
+            kept = f.read().splitlines(keepends=True)[:-1]
+        with open(self.path("robot-log", "chain.txt"), "wb") as f:
+            f.write(b"".join(kept))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = kit.main(["check", self.pkg, "--robot-pin", pins_for(self.pkg)[0]])
+        lines = out.getvalue().splitlines()
+        self.assertEqual((rc, lines[:2]), (0, [kit.ALONE_VERDICT, "  no countersign in this package does not mean the "
+                                              "site never countersigned: " + kit.NOT_NEVER]))
 
     def test_handover_naming_another_job_than_the_log_is_refused(self):
         """Both sides correctly sign a hand-over whose document names a job the log does not: every
@@ -600,20 +645,60 @@ class Kit(unittest.TestCase):
 
     def test_each_log_is_verified_once(self):
         """The robot's log is read for its chunks and again by the two-party check: the notebook's chain check
-        runs once per log, two in all, so the worst case measured for the caps is the one that runs."""
+        runs once per log, two in all, so the worst case measured for the caps is the one that runs.
+        Counted apart: every log handed to the chain check (by the kit, and by the two-party check, which
+        verifies a private copy of each export it is given), the exports the two-party check reads, and every
+        tet-cli run. The two-party check is given only the customer's export, and its chain check of that copy
+        is served by the kit's verify, so it adds no tet-cli run of its own."""
         real, calls = kit.nb.check_chain, []
+        real_log_bytes, asked = kit.log_bytes, []
+        # shortcut: two-party before v0.4d verifies the customer's folder itself, not a copy; drop this branch
+        # once the kit's own base carries two-party v0.4e.
+        copies = hasattr(tp, "read_export")
+        real_read_export, exports = getattr(tp, "read_export", None), []
+        real_run, runs = kit.nb.run_cli, []
 
         def counted(d, cli, pin):
             calls.append(os.path.basename(d))
             return real(d, cli, pin)
 
-        kit.nb.check_chain = counted
+        def looked_up(d):  # once per log handed to the chain check, verified or served by the cache
+            asked.append("two-party copy" if os.path.basename(d).startswith("two-party-export-")
+                         else os.path.basename(d))
+            return real_log_bytes(d)
+
+        def read_export(folder, shown, env):
+            exports.append(os.path.basename(folder))
+            return real_read_export(folder, shown, env)
+
+        def run(cli, argv, env=None):
+            runs.append(argv[:2])
+            return real_run(cli, argv, env)
+
+        kit.nb.check_chain, kit.log_bytes, kit.nb.run_cli = counted, looked_up, run
+        if copies:
+            tp.read_export = read_export
         try:
             problems, _ = check(self.pkg)
         finally:
-            kit.nb.check_chain = real
+            kit.nb.check_chain, kit.log_bytes, kit.nb.run_cli = real, real_log_bytes, real_run
+            if copies:
+                tp.read_export = real_read_export
         self.assertEqual(problems, [])
-        self.assertEqual(sorted(calls), ["customer-log", "robot-log"])
+        self.assertEqual(sorted(calls), ["customer-log", "robot-log"])  # the kit's promise: each log verified once
+        self.assertEqual(sorted(asked), sorted(["customer-log", "robot-log",
+                                                "two-party copy" if copies else "customer-log"]))
+        if copies:
+            self.assertEqual(exports, ["customer-log"])  # the robot's log is never a two-party export
+        # One run per record (no reading here cites a permit) and two for the hand-over's signatures.
+        self.assertEqual(len(runs), self.records(self.pkg, "robot-log") + self.records(self.pkg, "customer-log") + 2)
+        self.assertEqual({tuple(r) for r in runs}, {("agent", "verify")})
+        # The two-party check's own bound, were its copy verified again: its export bound, under the kit's cap.
+        theirs = getattr(tp, "MAX_ENTRIES", None)
+        bound = kit.MAX_CUSTOMER_RECORDS if theirs is None else min(kit.MAX_CUSTOMER_RECORDS, theirs)
+        print(f"\ntwo-party check: 1 export (the customer's), verified 0 times more (served by the kit's verify); "
+              f"bound if it were: kit cap {kit.MAX_CUSTOMER_RECORDS}, two-party {theirs or 'none'}, effective "
+              f"{bound} record(s); tet-cli runs in this check: {len(runs)}", file=sys.stderr)
         self.assertIs(kit.nb.check_chain, real)
 
     # ── keys in their files, pins from outside the package ──
@@ -1823,6 +1908,15 @@ class OperatorOnly(unittest.TestCase):
         self.assertIn("  customer key: none; this package is signed by the operator only", lines)
         self.assertNotIn("  - " + kit.SHOWS[1], lines)  # the two-sided hand-over line is not claimed
         self.assertIn("  - " + kit.DOES_NOT_SHOW_ALONE[0], lines)
+
+    def test_its_check_names_the_one_pin_file_it_was_given(self):
+        """A check with --robot-pin alone reads one pin file: its list says so, and never 'both pin files'."""
+        rc, lines = self.run_main("--robot-pin", self.pin)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("  - that the pin handed to the check is the right one: it takes the robot's pin from the file "
+                      "given with --robot-pin, outside the package, and trusts that file; here one person made that "
+                      "pin file and handed it over", lines)
+        self.assertEqual([x for x in lines if "both pin files" in x or "each side's pin" in x], [])
 
     def test_a_customer_pin_for_it_is_refused(self):
         _, other_pin = new_robot(self.t, "a-customer")  # a real pin of another key, kept outside the package

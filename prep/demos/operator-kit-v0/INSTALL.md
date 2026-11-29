@@ -47,7 +47,7 @@ the key's public id:
 
 The genesis hash is written `0x` and 64 digits, as a TET node gives it. A package made by kit v0i or v0j
 wrote it without `0x`: with two-party v0.4d, such a package still checks if the operator signed it alone,
-and is refused if the site countersigned it; nobody outside has one. The refusal reads `robot-log/chain.json:
+and is refused if the site countersigned it; nobody outside has one. The refusal reads `customer-log/chain.json:
 names chain 'kit-demo', not 'kit-demo', ...`: the names are the same, and what differs is the genesis hash
 (without `0x` in the package, with `0x` in the check).
 
@@ -83,9 +83,13 @@ The folder holds `job.log`, `robot-log/`, `pins/robot.pin` and `anchor/`, and no
 with `--robot-pin` alone (step 3); its first line is then
 `VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package`, and under
 `FOR:` the line `customer key: none; this package is signed by the operator only`. Giving `--customer-pin`
-for such a folder is refused: `pins: --customer-pin given, but this package is signed by the operator only`.
-A folder that once held the site's side and had it removed is refused too (`robot log: record 18 is a
-hand-over, but the package holds no customer-log and no handover`).
+for such a folder is refused with a line that begins `pins: --customer-pin given, but this package is signed by the operator only` (the start of the line, not all of it).
+A folder that once held the site's side and had it removed is refused while the hand-over record is still in
+the robot log (`robot log: record 18 is a hand-over, but the package holds no customer-log and no handover`).
+Cut down further, to its chunks (the hand-over record and its line in `chain.txt` taken off the robot log too),
+it checks VALID as signed by the operator only: the chunks are signed the same with or without a countersign.
+So "no countersign in this package" does not mean the site never countersigned; the check prints that under
+its first line. To know whether the site countersigned, ask the site.
 
 **2b. Make the record, both sides at once** (the site's key file is on the operator's machine):
 
