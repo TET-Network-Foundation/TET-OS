@@ -1233,8 +1233,8 @@ DOES_NOT_SHOW_ALONE = [
     "compare the job and the job.log SHA-256 printed under FOR with your own record; a package of another job "
     "signed by the same robot key also checks VALID",
     "who holds the robot's key: compare its key ids with ones you got another way",
-] + [DOES_NOT_SHOW[i] for i in (0, 1, 2, 7, 9, 11, 12, 13, 14, 15, 16, 19)]
-ALONE_VERDICT = "VALID: signed by the operator only (the robot's key, from --robot-pin); not countersigned"
+] + [DOES_NOT_SHOW[i] for i in (0, 1, 2, 7, 9, 11, 12, 13, 16, 17, 19)]
+ALONE_VERDICT = "VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package"
 
 
 ESCAPED = ("Zl", "Zp")  # line and paragraph separators; every C category is escaped as well

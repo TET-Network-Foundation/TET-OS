@@ -1808,7 +1808,7 @@ class OperatorOnly(unittest.TestCase):
             log_sha = kit.sha(f.read())
         rc, lines = self.run_main("--robot-pin", self.pin, "--expect-job", "J-0412", "--expect-log-sha256", log_sha)
         self.assertEqual(rc, 0, lines)
-        self.assertEqual(lines[0], "VALID: signed by the operator only (the robot's key, from --robot-pin); not countersigned")
+        self.assertEqual(lines[0], "VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package")
         self.assertIn("  customer key: none; this package is signed by the operator only", lines)
         self.assertNotIn("  - " + kit.SHOWS[1], lines)  # the two-sided hand-over line is not claimed
         self.assertIn("  - " + kit.DOES_NOT_SHOW_ALONE[0], lines)

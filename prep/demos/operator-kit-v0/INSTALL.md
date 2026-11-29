@@ -75,7 +75,7 @@ Works: it prints
 
 The folder holds `job.log`, `robot-log/`, `pins/robot.pin` and `anchor/`, and nothing of the site's. Check it
 with `--robot-pin` alone (step 3); its first line is then
-`VALID: signed by the operator only (the robot's key, from --robot-pin); not countersigned`, and under
+`VALID: signed by the operator only (the robot's key, from --robot-pin); no countersign in this package`, and under
 `FOR:` the line `customer key: none; this package is signed by the operator only`. Giving `--customer-pin`
 for such a folder is refused: `pins: --customer-pin given, but this package is signed by the operator only`.
 A folder that once held the site's side and had it removed is refused too (`robot log: record 18 is a
@@ -141,8 +141,8 @@ and that they are the ones in the pin file you gave it. Whether that pin is the 
   call you placed yourself to a number you already had. A pin that only came by email, or inside the
   record folder, could have been swapped by anyone in between.
 - Keep it as your copy of the site's pin, outside every record folder. When a check names the key that
-  countersigned, compare its two ids with your sheet by eye, all 64 characters of each, not only the
-  first few.
+  countersigned, it prints the ids of the pin file you gave it; so compare that pin file with your sheet
+  by eye first, all 64 characters of each line, not only the first few, and give the check only that file.
 
 The same holds the other way: the site gets the operator's pin (`robot.pin`) the same way.
 
