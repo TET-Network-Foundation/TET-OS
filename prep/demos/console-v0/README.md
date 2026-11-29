@@ -74,11 +74,11 @@ For the customer who was given a hand-over folder or a job-record folder. The pa
 **Check this folder**.
 
 A folder that holds `record.bin` is a job record. It is checked with `jobrecord.py check`, against
-`--pin-operator`, `--pin-contact` and `--chain` when they are given at start (files kept outside the
-folder). The answer is the checker's state (countersigned, signed by the operator only, refused with the
-checker's reasons, cannot be read), its full output, and whether the keys came from outside. Without
-those three files the checker uses the keys inside the folder, and the page says the folder then vouches
-for its own keys.
+`--pin-operator`, `--pin-contact` and `--chain` when they are given at start (all three together; the
+console refuses to start if any of them is inside the folder). The answer is the checker's state (countersigned, signed by the operator only, refused with the
+checker's reasons, cannot be read), its full output, and its `FROM:` line as the checker printed it:
+where the keys came from is the checker's statement, and the console adds none of its own. Without those
+three files the checker uses the keys inside the folder.
 
 Any other folder is a hand-over. The page runs `encounter.py check` on that folder and shows VALID or INVALID with the tool's reason. Shows / Does
 not show are one tap down. Under the result, always: the folder does not yet show who made it, because

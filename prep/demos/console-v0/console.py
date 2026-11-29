@@ -23,8 +23,8 @@ cryptography of its own and never reads the key file):
   The receiver's page: `console.py --receive FOLDER` starts the console for someone who was handed a
   hand-over folder or a job-record folder. It has one control, "Check this folder". A folder holding
   record.bin is checked with `jobrecord.py check`, against --pin-operator, --pin-contact and --chain when
-  they are given (kept outside the folder); without them the checker uses the keys inside the folder, and
-  the page says the folder then vouches for its own keys. Any other folder is checked with
+  they are given (kept outside the folder); without them the checker uses the keys inside the folder. The
+  page shows the checker's FROM line as the checker printed it, and no provenance line of its own. Any other folder is checked with
   `encounter.py check`. In this mode the console makes no folder and writes no file, and every route but the state and the one
   check answers 404 "receive-only".
   The console makes no record and no hand-over of its own: every folder it shows is one that was put in
@@ -89,7 +89,7 @@ MAX_RECORDS = 1000
 RECORD_FILE = re.compile(r"[0-9]+\.json")  # notebook.py's own name for a record
 FINISHED = re.compile(r"^(AGREE|MISMATCH)  ", re.M)
 TOOL_S = 300
-NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,128}")  # no separator and no control character
+NAME = re.compile(r"[^/\\\x00-\x1f\x7f-\x9f\u2028\u2029]{1,128}")  # no separator, no control or line-breaking character
 ENC_HEADER = re.compile(r"record [0-9]+: encounter [0-9a-f?]+( checked)?")
 KEYID = re.compile(r"tet-ed25519:([0-9a-f]{64})")
 LAST_NAME = "last.json"
@@ -113,11 +113,12 @@ SHEET_SAY = ("On the countersign page, under \u201cWho signed it first\u201d, yo
              "call us on a number you already have.")
 LABELS_NAME = "labels.json"  # the firm's own names for contact keys: a local list, never signed, never sent
 MAX_LABELS = 500
-LABEL = re.compile(r"[^/\\\x00-\x1f\x7f:]{1,64}")
+SITE_KEY_NAME = ".site-key"  # in filed/<label>/: the contact key that label's folder was made for
+LABEL = re.compile(r"[^/\\\x00-\x1f\x7f-\x9f:]{1,64}")
 ED_KEY = re.compile(r"tet-ed25519:[0-9a-f]{64}")
-HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,80}")  # the key sheet's name, as the firm types it
+HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,80}")  # the key sheet's name, as the firm types it
 SHEET_SAY_JA = ("確認の署名のページの「Who signed it first」の下に、鍵の番号が2つ出ます。この紙の2行と、1文字ずつ"
-                "見比べてください。1文字でも違えば署名せず、前から知っている番号に電話してください。")
+                "見比べてください。1文字でも違えば署名せず、前から知っている私たちの番号に電話してください。")
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 NOTICE = (b"<!doctype html><meta charset=utf-8><title>TET console</title>"
@@ -566,8 +567,10 @@ class Console:
             row["date"] = time.strftime("%Y-%m-%d", time.localtime(os.lstat(os.path.join(path, "record.bin")).st_mtime))
         except OSError:
             row["date"] = None
+        if any(len(n) > 128 for n in names):
+            return dict(row, state="unreadable", reasons=["a folder name is longer than 128 characters"])
         if not all(NAME.fullmatch(n) for n in names):
-            return dict(row, state="unreadable", reasons=["a folder name holds a control character"])
+            return dict(row, state="unreadable", reasons=["a folder name holds a control or line-breaking character"])
         try:
             pins = self.receive_pins if self.receive is not None else ["--pin-operator", self.notebook[0], "--chain", self.notebook[1]]
             rc, out, err = self.run([JOBRECORD, "check", path, *pins], {"TET_CLI": self.tet_cli})
@@ -576,7 +579,7 @@ class Console:
         row.update(classify_job(rc, out, err))
         if self.receive is not None:  # the receiver's page shows the checker's whole answer
             row["lines"] = out.splitlines()[:80]
-            row["outside"] = "FROM: the pins and the chain came from outside this folder" in row["lines"]
+            row["from"] = [ln for ln in row["lines"] if ln.startswith("FROM:")]  # the checker's words, never the console's
         return row
 
     def check_received(self):
@@ -622,15 +625,21 @@ class Console:
             todo = [(n, p) for n, p in self.job_folders() if n[0].casefold() != FILED]
             for names, path in todo[:MAX_JOBS]:
                 row = self.check_job(names, path)
-                if row["state"] != "countersigned":
-                    left.append({"path": names, "state": row["state"]})
+                if row["state"] != "countersigned":  # refused or unreadable: the checker's (or the console's) reason goes with it
+                    left.append({"path": names, "state": row["state"], **({"why": "; ".join(row["reasons"])}
+                                                                         if row["state"] in ("refused", "unreadable") and row["reasons"] else {})})
                     continue
                 try:
                     cs = [n for n in os.listdir(path) if COUNTERSIGNED_NAME.fullmatch(n)]
+                    if not cs:
+                        raise ValueError("its countersigned file went away after the check; not filed")
                     month = time.strftime("%Y-%m", time.localtime(os.lstat(os.path.join(path, cs[0])).st_mtime))
                     label = labels.get(row["site"][0])
                     dest_names = [FILED, label if label else "site-" + row["site_hex"][:16], month, names[-1]]
-                    why = self.filing_path(dest_names[:-1])
+                    why = self.label_folder_problem(label, row["site"][0]) if label else None
+                    why = why or self.filing_path(dest_names[:-1])
+                    if why is None and label:
+                        self.claim_label_folder(label, row["site"][0])
                     dest = os.path.join(self.records, *dest_names)
                     if why is None and os.path.lexists(dest):
                         why = "a folder of that name is already filed there"
@@ -686,9 +695,56 @@ class Console:
         except (ValueError, UnicodeDecodeError):
             j = None
         if not isinstance(j, dict) or len(j) > MAX_LABELS or not all(
-                isinstance(k, str) and ED_KEY.fullmatch(k) and isinstance(v, str) and label_problem(v) is None for k, v in j.items()):
+                isinstance(k, str) and ED_KEY.fullmatch(k) and isinstance(v, str) and label_problem(v) is None for k, v in j.items()) \
+                or len({fold_name(v) for v in j.values()}) != len(j):
             return None
         return j
+
+    def label_folder_problem(self, label, key):
+        """Why records of key may not be filed in filed/<label>, or None. The folder holds SITE_KEY_NAME, the key it
+        was made for; a folder made for another key, or not by this console, is refused."""
+        d = os.path.join(self.records, FILED, label)
+        if not os.path.lexists(d):
+            return None
+        raw = read_small(os.path.join(d, SITE_KEY_NAME), 200)
+        if raw != (key + "\n").encode():
+            return (f"records/filed/{label} holds records of another site key, or was not made by this console; "
+                    "give this site another label")
+        return None
+
+    def claim_label_folder(self, label, key):
+        """Write SITE_KEY_NAME in a label's filing folder the first time a record is filed there."""
+        q = os.path.join(self.records, FILED, label, SITE_KEY_NAME)
+        fd = None
+        try:
+            fd = os.open(q, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(key + "\n")
+        except FileExistsError:  # only the open raises it: the folder's own .site-key, checked before
+            return
+        except OSError:  # a failed create or write: a partial .site-key, or a label folder without one, would lock this label out for good
+            if fd is not None:
+                try:
+                    os.unlink(q)
+                except OSError:
+                    pass
+            d = os.path.dirname(q)  # made by this press (an older one holds .site-key): remove its empty folders
+            try:
+                names = os.listdir(d)
+            except OSError:  # the original error is the one to raise
+                names = []
+            for n in names + [os.curdir]:
+                try:
+                    os.rmdir(os.path.normpath(os.path.join(d, n)))
+                except OSError:
+                    pass
+            raise
+
+    def filed_names(self):
+        try:
+            return os.listdir(os.path.join(self.records, FILED))
+        except OSError:
+            return []
 
     def set_label(self, key, label):
         """Give a contact key the firm's own label ("" removes it). Labels are unique, folded as the disk folds names."""
@@ -709,11 +765,14 @@ class Console:
                     raise Refused(400, "label", why)
                 if any(fold_name(v) == fold_name(label) for k, v in labels.items() if k != key):
                     raise Refused(409, "label-taken", "another site key already has that label")
+                if labels.get(key) != label and any(fold_name(n) == fold_name(label) for n in self.filed_names()):
+                    raise Refused(409, "label-taken", "a folder of that name is already in filed/ (records filed under an "
+                                  "earlier label stay there); choose another label")
                 if key not in labels and len(labels) >= MAX_LABELS:
                     raise Refused(409, "label", f"at most {MAX_LABELS} labels")
                 labels[key] = label
-            tmp = os.path.join(self.work, LABELS_NAME + ".new")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            tmp = os.path.join(self.work, f".{LABELS_NAME}.{secrets.token_hex(8)}.new")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(labels, f, ensure_ascii=False, indent=1, sort_keys=True)
                 f.flush()
@@ -726,7 +785,7 @@ class Console:
         pin = self.firm_pin()
         if pin is None:
             raise Refused(409, "no-pin", "device.pin is not two key ids")
-        if holder is not None and (not HOLDER_NAME.fullmatch(holder) or holder.strip() != holder):
+        if holder is not None and (not HOLDER_NAME.fullmatch(holder) or holder.strip() != holder or invisible(holder)):
             raise Refused(400, "name", "a name is 1 to 80 characters, with no control character and no space at either end")
         made = time.strftime("%Y-%m-%d")
         e = lambda x: x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
@@ -743,16 +802,45 @@ class Console:
                 f"<pre class=sheet-keys>{e(pin[0])}\n{e(pin[1])}</pre>"
                 f"<p class=sheet-say>{e(SHEET_SAY_JA if ja else SHEET_SAY)}</p>"
                 + name +
-                f"<p class=sheet-note>{w('This sheet holds public key ids only: no private key, no words, nothing that can sign. Print it with your browser (File, Print) and hand it to the site.', 'この紙にあるのは公開の鍵の番号だけです。秘密鍵も、合言葉も、署名に使えるものもありません。ブラウザで印刷(ファイル、印刷)して、現場に渡してください。')}</p>"
+                f"<p class=sheet-note>{w('This sheet holds public key ids only: no private key, no words, nothing that can sign. Print it with your browser (File, Print) and hand it to the site.', 'この紙にあるのは公開の鍵の番号だけです。秘密鍵も、鍵を元に戻す単語も、署名に使えるものもありません。ブラウザで印刷(ファイル、印刷)して、現場に渡してください。')}</p>"
                 "</main></body></html>").encode()
+
+
+def inside(path, folder):
+    """Whether path lies in folder, by device and inode of each parent (not by spelling: a volume that ignores
+    case or Unicode form opens one folder under several names)."""
+    try:
+        top = os.stat(folder)
+    except OSError:
+        return False
+    p = os.path.realpath(path)
+    while True:
+        try:
+            st = os.stat(p)
+            if (st.st_dev, st.st_ino) == (top.st_dev, top.st_ino):
+                return True
+        except OSError:
+            pass
+        up = os.path.dirname(p)
+        if up == p:
+            return False
+        p = up
 
 
 def fold_name(n):
     return unicodedata.normalize("NFD", n).casefold()
 
 
+def invisible(text):
+    """A character that is not seen as written: format (direction, zero width), or a space other than U+0020."""
+    return any(unicodedata.category(c) in ("Cf", "Zl", "Zp", "Mn", "Me", "Cn", "Co", "Cs") or (unicodedata.category(c) == "Zs" and c != " ")
+               or c in "\u115f\u1160\u3164\uffa0\u2800" for c in unicodedata.normalize("NFC", text))
+
+
 def label_problem(label):
     """Why a label cannot name a filing folder, or None. A label never looks like a key's own folder."""
+    if invisible(label):
+        return "a label may not hold an invisible or direction-changing character"
     if not LABEL.fullmatch(label) or label.strip() != label or label.startswith("."):
         return "a label is 1 to 64 characters, with no / \\ : or control character, no space at either end, not starting with ."
     if fold_name(label) == FILED or fold_name(label).startswith("site-"):
@@ -1011,6 +1099,12 @@ def main():
              if v is not None for x in (opt, os.path.abspath(v))]
     if given and a.receive is None:
         sys.exit("--pin-operator, --pin-contact and --chain go with --receive")
+    if given and len(given) != 6:
+        sys.exit("--pin-operator, --pin-contact and --chain go together: give all three, or none")
+    if given:
+        for f in given[1::2]:
+            if inside(f, a.receive):
+                sys.exit(f"{f}: a pin or chain file given with --receive must be kept outside the folder it checks")
     if not os.path.isfile(a.tet_cli):
         sys.exit("tet-cli not found: set TET_CLI or give --tet-cli")
     if a.receive is not None and (os.path.islink(a.receive.rstrip("/") or "/") or not os.path.isdir(a.receive)
