@@ -804,7 +804,9 @@ class ToolAnswers(Base):
 
     def test_a_name_with_a_control_character_is_refused_and_never_reaches_a_tool(self):
         forged = "job-17\nsecond line"
-        os.rename(os.path.join(self.records, self.machine()[0]), os.path.join(self.records, forged))
+        made = os.path.join(self.records, self.machine()[0])
+        os.rename(made, os.path.join(self.records, forged))
+        os.rename(made + ".pin", os.path.join(self.records, forged + ".pin"))  # so only the name rule stands in the way
         self.assertEqual(self.error_of(self.c.post("/api/record/check", {"path": [forged]})), (400, "path"))
         d = os.path.join(self.records, self.handover()[0])
         os.makedirs(os.path.join(d, "notes\nsecond line"))
