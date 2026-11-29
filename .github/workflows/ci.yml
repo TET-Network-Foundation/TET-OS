@@ -306,6 +306,16 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/two-party-v0/hunt/test_hunt.py
 
+      # The operator kit (prep/demos/operator-kit-v0) signs a made-up job log in chunks and a hand-over
+      # record both sides sign, through the machine notebook, the two-party sketch and tet-cli. A changed
+      # byte, one swapped signature half (each half on its own), a changed hand-over field, a document
+      # naming another log and an anchor claim must each be refused for their own reason.
+      - if: needs.gate.outputs.code == 'true'
+        name: operator kit — each tamper of the package refused for its own reason
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/operator-kit-v0/test_kit.py
+
       # The demo folders: a file of a listed video type, a flight log outside a
       # fixtures/ folder or over 300 KiB, and any file over 1 MiB (except a vendored file whose sha256 its
       # SHA256SUMS lists) are refused. Videos are kept outside git.
