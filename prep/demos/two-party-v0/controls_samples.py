@@ -86,6 +86,22 @@ CONTROLS = [
      "problems += log_problems(p, rec, h, exports[i], pins[i], chain_env)", "pass",
      ["test_d_second_use_of_a_permit_is_a_log_conflict_at_the_permit_holder",
       "test_e_record_number_past_the_next_one_is_a_log_conflict_at_that_side"]),
+    # Where a pin came from: the place test and the FROM line, one at a time.
+    ("the place test before v0.4f: resolved path, and inodes of the folder's top-level files only", "samples.py",
+     "    return not nb.pin_is_inside(path, folder)\n",
+     "    real, root = os.path.realpath(path), os.path.realpath(folder)\n"
+     "    if os.path.commonpath([real, root]) == root:\n        return False\n"
+     "    try:\n        st = os.stat(path)\n    except OSError:\n        return True\n"
+     "    for n in (\"record.bin\", \"sig-a.json\", \"sig-b.json\", \"pin-1.txt\", \"pin-2.txt\", \"chain.json\", \"WHAT.txt\"):\n"
+     "        try:\n            e = os.lstat(os.path.join(folder, n))\n        except OSError:\n            continue\n"
+     "        if (e.st_dev, e.st_ino) == (st.st_dev, st.st_ino):\n            return False\n    return True\n",
+     ['test_a_pin_through_an_absolute_symlink_the_folder_holds_is_from_the_folder', 'test_a_pin_through_a_relative_symlink_the_folder_holds_is_from_the_folder', 'test_a_pin_hard_linked_into_a_subfolder_of_the_folder_is_from_the_folder']),
+    ("FROM follows the flags given, not where the file is", "samples.py",
+     "            self.outside.append(out)\n", "            self.outside.append(bool(given))\n",
+     ['test_a_pin_through_an_absolute_symlink_the_folder_holds_is_from_the_folder', 'test_a_pin_through_a_relative_symlink_the_folder_holds_is_from_the_folder', 'test_a_pin_hard_linked_into_a_subfolder_of_the_folder_is_from_the_folder']),
+    ("every file given is called inside the folder", "samples.py",
+     "    return not nb.pin_is_inside(path, folder)\n", "    return False\n",
+     ["test_the_same_pins_kept_outside_are_from_outside"]),
     ("twoparty: two different Ed25519 keys in key-id order are not required", "twoparty.py",
      'if not rec["a.ed"] < rec["b.ed"]:', "if False:",
      ["test_f_one_key_for_both_parties_is_refused_as_a_record"]),
