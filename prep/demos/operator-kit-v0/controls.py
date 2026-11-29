@@ -138,6 +138,10 @@ CONTROLS = [
     ("each log verified twice (the robot's log for its chunks and again for the hand-over)",
      "        with each_log_verified_once(), files_held():\n", "        with contextlib.nullcontext(), files_held():\n",
      ["Kit.test_each_log_is_verified_once"]),
+    ("the robot's log handed to the two-party check as an export too",
+     '{1: os.path.join(pkg, "customer-log")}',
+     '{0: os.path.join(pkg, "robot-log"), 1: os.path.join(pkg, "customer-log")}',
+     ["Kit.test_each_log_is_verified_once"]),
     # The catch. Taken out, the reader's process ends with a traceback; the tests run kit.py in its own
     # process and assert on the report line, so they FAIL by their own assertion, not by error.
     ("the catch of a crash in a reading tool taken out",
