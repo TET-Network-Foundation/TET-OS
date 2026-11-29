@@ -5,7 +5,7 @@
 const TOKEN = document.querySelector('meta[name="console-token"]').content;
 const EVERY_MS = 2000, MAX_FOLDERS = 50, MAX_FILES = 16, MAX_BYTES = 6 << 20, SKIP = "countersign.html";
 const rows = new Map();  // folder name -> {tr, fp (bytes now), checked (bytes of the answer shown)}
-let inbox = null, busy = false;
+let inbox = null, busy = false, gen = 0;
 const $ = (id) => document.getElementById(id);
 
 function hex(buf) { return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
@@ -65,6 +65,7 @@ async function check(name, r, read) {
 async function pass() {
   if (!inbox || busy) return;
   busy = true;
+  const mine = gen;
   try {
     const dirs = [];
     for await (const [name, h] of inbox.entries()) if (h.kind === "directory" && !name.startsWith(".")) dirs.push([name, h]);
@@ -73,6 +74,7 @@ async function pass() {
       `${dirs.length} record folders, checked as they arrive.`;
     const seen = new Set();
     for (const [name, h] of dirs.slice(0, MAX_FOLDERS)) {
+      if (mine !== gen) return;  // another inbox was chosen during this pass
       seen.add(name);
       const r = row(name);
       let read;
@@ -86,6 +88,8 @@ async function pass() {
 }
 
 async function watch(handle) {
+  gen += 1;
+  while (busy) await new Promise((r) => setTimeout(r, 50));
   inbox = handle; $("inbox").textContent = handle.name;
   for (const r of rows.values()) r.tr.remove();
   rows.clear();

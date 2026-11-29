@@ -70,6 +70,19 @@ class LiveCheck(unittest.TestCase):
         self.assertEqual(j["state"], "countersigned", j)
         self.assertEqual(j["sides"]["operator"]["state"], "valid", j)
         self.assertEqual(j["sides"]["contact"]["state"], "valid", j)
+        with open(os.path.join(self.site, "device.pin")) as f:
+            ed, ml = f.read().split()
+        self.assertEqual(j["sides"]["contact"]["why"], ["Ed25519 and ML-DSA-44: both halves checked",
+                         f"signed by {ed} {ml}; compare it with the key the site gave you"], j)
+
+    def test_an_operator_signature_that_cannot_be_read_is_refused_on_the_operator_side(self):
+        files = dict(self.cs)
+        del files["sig-operator.json"]
+        j = self.live(files)
+        self.assertEqual(j["state"], "refused", j)
+        self.assertEqual(j["sides"]["operator"]["state"], "refused", j)
+        self.assertEqual(j["sides"]["operator"]["why"], j["reasons"], j)
+        self.assertTrue(j["reasons"][0].startswith("sig-operator.json: "), j)
 
     def test_a_record_only_the_operator_signed_is_waiting_for_countersign(self):
         j = self.live(self.ours)

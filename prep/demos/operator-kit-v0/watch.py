@@ -7,7 +7,7 @@
 It reads log files that the operator's own software writes; it does not reach into a robot. For each
 finished log it makes the job record with the existing signing path, `jobrecord.py make` (the operator's
 notebook signs through tet-cli, both halves; the v0.4 job record the console checks), into
-<outbox>/<16 leading hex of the log's SHA-256>-<log name>/. No new cryptography and no new format.
+<outbox>/<the log's SHA-256>-<log name>/. No new cryptography and no new format.
 
 Finished, the rule: a `*.log` file is signed only when (1) its last line is the whole line
 `<ms> job <id> end` and (2) its size, modification time and inode are the same as on the previous pass.
@@ -67,7 +67,7 @@ class Watcher:
             f"a folder of more than {MAX_LISTED} entries is not scanned; records go to {outbox}")
 
     def signed(self, digest):
-        return any(n.startswith(digest[:16] + "-") for n in os.listdir(self.outbox))
+        return any(n.startswith(digest + "-") for n in os.listdir(self.outbox))
 
     def one_pass(self):
         """One scan. Returns the number of records made."""
@@ -105,19 +105,30 @@ class Watcher:
         if st.st_size > jr.MAX_LOG:
             self.out(f"not signed: {name}: over {jr.MAX_LOG >> 20} MiB")
             return 0
-        with open(p, "rb") as f:
+        # opened without following a link and without blocking, then judged again by what was opened: a
+        # file swapped in after lstat (a link out of the folder, a FIFO) is not read
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as e:
+            self.out(f"not signed: {name}: could not be opened ({e.strerror})")
+            return 0
+        with os.fdopen(fd, "rb") as f:
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode) or (fst.st_size, fst.st_mtime_ns, fst.st_ino) != ident:
+                self.out(f"not signed: {name}: changed while being opened")
+                return 0
             b = f.read(jr.MAX_LOG + 1)
         if len(b) != st.st_size or not finished(b):  # rule (1), on the bytes read now
             return 0
         digest = hashlib.sha256(b).hexdigest()
-        if self.signed(digest):
+        if self.signed(digest):  # once only; a folder left by a stopped make also counts, and is named
             return 0
         scratch = tempfile.mkdtemp(prefix="watch-")
         try:
             copy = os.path.join(scratch, name)
             with open(copy, "wb") as f:
                 f.write(b)
-            dest = os.path.join(self.outbox, f"{digest[:16]}-{name}")
+            dest = os.path.join(self.outbox, f"{digest}-{name}")
             try:
                 jr.make(self.notebook, copy, f"job log {name}", dest)
             except (jr.Refused, jr.tp.ToolFault, jr.nb.Fail, OSError) as e:

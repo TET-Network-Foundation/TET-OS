@@ -95,6 +95,43 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.records(), [])
         self.assertEqual(w.one_pass(), 1)
 
+    def swapped_after_lstat(self, name, swap):
+        """lstat sees the honest log; `swap` then puts something else at its path before the open."""
+        p = os.path.join(self.logs, name)
+        write(p, LOG)
+        w = self.watcher()
+        w.one_pass()
+        real = watch.os.lstat
+        def lstat(q):
+            st = real(q)
+            if q == p:
+                swap(p)
+                watch.os.lstat = real
+            return st
+        watch.os.lstat = lstat
+        try:
+            return w.one_pass()
+        finally:
+            watch.os.lstat = real
+
+    def test_a_fifo_swapped_in_after_lstat_is_not_read_and_does_not_hang(self):
+        def fifo(p):
+            os.remove(p)
+            os.mkfifo(p)
+        self.assertEqual(self.swapped_after_lstat("f.log", fifo), 0)  # a blocking open would hang here
+        self.assertEqual(self.records(), [])
+        self.assertIn("not signed: f.log: changed while being opened", self.lines)
+
+    def test_a_link_out_of_the_folder_swapped_in_after_lstat_is_not_signed(self):
+        outside = os.path.join(os.path.dirname(self.logs), "outside.log")
+        write(outside, LOG.replace(b"probe 1", b"probe 2"))  # same size, ends in an end line
+        def link(p):
+            os.remove(p)
+            os.symlink(outside, p)
+        self.assertEqual(self.swapped_after_lstat("s.log", link), 0)
+        self.assertEqual(self.records(), [])
+        self.assertTrue(any(ln.startswith("not signed: s.log: could not be opened") for ln in self.lines), self.lines)
+
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):
             write(os.path.join(self.logs, f"l{i}.log"), LOG.replace(b"J-1", f"J-{i}".encode()))

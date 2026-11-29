@@ -71,7 +71,7 @@ the total.
 Start with `--notebook` as for job records and open `/live?t=...` (the printed address, with `/live` in place
 of `/`). **Choose the inbox folder** opens the browser's folder picker (Chromium-based browsers have the one it
 needs); nothing leaves the computer, and there is no account. Every two seconds the page reads each record
-folder in the inbox (at most 50, and at most 16 files and 8 MiB each; it says so when it stops short) and,
+folder in the inbox (at most 50, and at most 16 files and 6 MiB each; it says so when it stops short) and,
 whenever a folder's bytes differ from the ones last checked, sends them to `POST /api/live/check`. The console
 writes them to a new scratch folder, runs `jobrecord.py check` on that alone against the notebook's pin and
 chain, and removes it. A row shows each side's two signature halves as the checker judged them: VALID, the

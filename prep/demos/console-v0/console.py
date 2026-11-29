@@ -952,13 +952,20 @@ def live_sides(row, lines):
     is "valid" only from the checker's own "signed, both halves" / "countersigned, both halves" line."""
     problems = row.get("reasons", []) if row["state"] in ("refused", "ours-only") else []
     def side(who, ok_line):
-        mine = [p for p in problems if p.startswith(who + ": ")]
+        # the checker prefixes a contact problem "contact: " and a log problem "log: "; an operator problem is
+        # prefixed "operator: " or, when sig-operator.json cannot be read, names that file
+        mine = [p for p in problems if p.startswith(who + ": ") or
+                (who == "operator" and not p.startswith(("contact: ", "log: ")))]
         if who == "contact" and (row["state"] == "ours-only" or NOT_COUNTERSIGNED in mine):
             return {"state": "waiting", "why": ["waiting for countersign"]}
         if mine:
             return {"state": "refused", "why": mine}
-        if any(ln.startswith(ok_line) for ln in lines):
-            return {"state": "valid", "why": ["Ed25519 and ML-DSA-44: both halves checked"]}
+        ok = next((ln[len(ok_line):] for ln in lines if ln.startswith(ok_line)), None)
+        if ok is not None:
+            # the checker pins the operator to the notebook, not the contact: the row names the contact's key
+            # so it can be compared with the key the site gave
+            return {"state": "valid", "why": ["Ed25519 and ML-DSA-44: both halves checked"] +
+                    ([f"signed by {ok}; compare it with the key the site gave you"] if who == "contact" else [])}
         return {"state": "unknown", "why": ["not checked"]}
     if row["state"] == "unreadable":
         return {"operator": {"state": "unknown", "why": ["not checked"]}, "contact": {"state": "unknown", "why": ["not checked"]}}
