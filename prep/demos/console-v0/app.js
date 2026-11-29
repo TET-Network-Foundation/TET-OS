@@ -50,7 +50,7 @@ en:{foot:"Prototype. Test keys only.",
  rjtool:"The checker's own answer (jobrecord.py check)",
  rf:{"not-handover":["This is not a hand-over folder.","Check again"],"too-many-records":["These logs hold more records than the console checks at once.","Check again"],"tool":["The check could not run.","Check again"],"unreadable":["This folder cannot be read.","Check again"],"missing":["The folder is no longer there.","Check again"],"path":["This folder cannot be checked here.","Check again"],"too-big":["This folder is too large to check here (more than 20000 files or 64 MiB).","Check again"],"timeout":["The check took longer than five minutes and was stopped. A folder with fewer records checks faster.","Check again"],"not-record":["The records in this folder are not in a plain folder.","Check again"]},
  pick:"Records folder", up:"Up", kinds:{record:"record",handover:"hand-over",folder:"folder"},
- lists:"What this check shows, and what it does not", shows:"Shows", noshow:"Does not show", reason:"Reason (the tool's words)",
+ lists:"What this check shows, and what it does not", shows:"Shows", listsBad:"What a pass would show, and what it would not", showsBad:"A pass would show", noshow:"Does not show", reason:"Reason (the tool's words)",
  busy:"Working…", err:"Something went wrong.", keyword:"Your key", keypage:"Your key: {id}. Kept in {file}. The key itself is never shown."
 },
 ja:{foot:"試作です。テスト用の鍵だけを使います。",
@@ -100,7 +100,7 @@ ja:{foot:"試作です。テスト用の鍵だけを使います。",
  rjtool:"確認ツールそのものの答え(jobrecord.py check、英語のまま)",
  rf:{"not-handover":["これは引き渡しフォルダではありません。","もう一度確かめる"],"too-many-records":["このログの記録は、コンソールが一度に確かめる数より多いです。","もう一度確かめる"],"tool":["確認を実行できませんでした。","もう一度確かめる"],"unreadable":["このフォルダは読めません。","もう一度確かめる"],"missing":["フォルダがもうありません。","もう一度確かめる"],"path":["このフォルダはここでは確かめられません。","もう一度確かめる"],"too-big":["このフォルダは大きすぎて、ここでは確かめられません(20000 個または 64 MiB を超えています)。","もう一度確かめる"],"timeout":["確認が5分を超えたので止めました。記録の少ないフォルダなら早く終わります。","もう一度確かめる"],"not-record":["このフォルダの記録は、普通のフォルダに入っていません。","もう一度確かめる"]},
  pick:"記録のフォルダ", up:"上へ", kinds:{record:"記録",handover:"引き渡し",folder:"フォルダ"},
- lists:"この確認で分かること、分からないこと(英語のまま)", shows:"分かること", noshow:"分からないこと", reason:"理由(ツールの言葉)",
+ lists:"この確認で分かること、分からないこと(英語のまま)", shows:"分かること", listsBad:"確認が通れば分かること、通っても分からないこと(英語のまま)", showsBad:"通れば分かること", noshow:"分からないこと", reason:"理由(ツールの言葉)",
  busy:"処理中…", err:"うまくいきませんでした。", keyword:"あなたの鍵", keypage:"あなたの鍵: {id}。{file} に保存。鍵そのものは表示しません。"
 }};
 const S = {lang: localStorage.getItem("lang") === "ja" ? "ja" : "en", mode:"console", step:0, key:null, keyFile:false, start:"new", lost:null, last:null,
@@ -164,9 +164,9 @@ function picker(){
 }
 /* the tool's own Shows / Does not show lists and its full output: one tap down, closed on first view */
 function lists(r, title){
-  const li = a => a.map(x=>`<li>${esc(x)}</li>`).join("");
-  return `<details class="lists"><summary>${esc(title || t("lists"))}</summary>
-    <h2>${esc(t("shows"))}</h2><ul>${li(r.shows)}</ul><h2>${esc(t("noshow"))}</h2><ul>${li(r.does_not_show)}</ul>
+  const li = a => a.map(x=>`<li>${esc(x)}</li>`).join(""), pass = r.verdict === "VALID";  // "shows" only when the checker said so
+  return `<details class="lists"><summary>${esc(pass ? title || t("lists") : t("listsBad"))}</summary>
+    <h2>${esc(t(pass ? "shows" : "showsBad"))}</h2><ul>${li(r.shows)}</ul><h2>${esc(t("noshow"))}</h2><ul>${li(r.does_not_show)}</ul>
     <p class="tool">${esc(r.lines.join("\n"))}</p></details>`;
 }
 function result(okKey, badKey, againKey){

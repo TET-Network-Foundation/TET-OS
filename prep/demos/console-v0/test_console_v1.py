@@ -21,8 +21,10 @@ countersign page's own code). The console is started as a user starts it (consol
 """
 
 import hashlib
+import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -508,7 +510,7 @@ process.stdout.write(card.innerHTML);
                 self.assertIn(f'<span class="tool">{html.escape(want[len("NOT CHECKED: "):], quote=False)}</span>', page)
                 self.assertNotIn("VALID", page)
 
-    def office_rows(self, answer):
+    def office_rows(self, answer, lang="en"):
         """The job list as office.js draws it: its own draw, run in node on a stub page. Each row's cells' text."""
         harness = r"""
 const fs = require("fs"), vm = require("vm");
@@ -516,14 +518,14 @@ const el = () => { const e = {content:"tok", textContent:"", hidden:false, datas
   addEventListener(){}, appendChild(c){ e.kids.push(c); }}; return e; };
 const tbody = el(), page = {};
 const ctx = vm.createContext({document:{querySelector:s => s === "#jobs tbody" ? tbody : (page[s] ??= el()), querySelectorAll:() => [],
-  documentElement:{}, createElement:el}, localStorage:{getItem:() => "en", setItem(){}}, fetch:() => new Promise(() => {}), window:{}, console});
+  documentElement:{}, createElement:el}, localStorage:{getItem:() => process.argv[2], setItem(){}}, fetch:() => new Promise(() => {}), window:{}, console});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 ctx.answer = JSON.parse(fs.readFileSync(0, "utf8"));
 vm.runInContext("rows = answer; draw();", ctx);
 const text = e => [e.textContent].concat(e.kids.map(text)).filter(Boolean).join(" | ");
 process.stdout.write(JSON.stringify(tbody.kids.map(tr => [tr.dataset.state, text(tr)])));
 """
-        r = subprocess.run(["node", "-e", harness, os.path.join(HERE, "office.js")], input=json.dumps(answer),
+        r = subprocess.run(["node", "-e", harness, os.path.join(HERE, "office.js"), lang], input=json.dumps(answer),
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
@@ -566,6 +568,44 @@ process.stdout.write(JSON.stringify(tbody.kids.map(tr => [tr.dataset.state, text
                 self.assertEqual(text.startswith("Countersigned by the site"), state == "countersigned", text)
                 for why in answers[state]["reasons"]:
                     self.assertIn(why, text)
+
+    def test_the_job_list_calls_a_summary_agreed_only_when_the_checker_called_the_record_countersigned(self):
+        unread = os.path.join(self.tmp, "unread")
+        shutil.copytree(self.ours, unread)
+        with open(os.path.join(unread, "record.bin"), "wb") as f:
+            f.write(b"not a record")
+        answers = {}
+        for want, src in (("countersigned", self.cs), ("ours-only", self.ours), ("refused", self.alien), ("unreadable", unread)):
+            st, j = self.receive(src, *self.pins(self.firm))
+            self.assertEqual((st, j.get("kind"), j.get("state")), (200, "job", want), j)
+            answers[want] = j
+        # the checker printed a summary for the waiting and the refused record: the case the label must not call agreed
+        for state, summary in (("countersigned", "box 7 placed on shelf 3"), ("ours-only", "box 8 placed on shelf 4"),
+                               ("refused", "box 9 placed on shelf 5")):
+            self.assertEqual(answers[state]["summary"], summary, answers[state])
+        rows = [dict(j, path=["J-" + s], date="") for s, j in answers.items()]
+        for lang, agreed, claims, head in (("en", "What was agreed: ", "What this file claims: ", "The record's summary"),
+                                           ("ja", "合意した内容: ", "このファイルが主張している内容: ", "記録の要約")):
+            drawn = dict(self.office_rows(rows, lang))
+            self.assertEqual(sorted(drawn), sorted(answers))
+            for state, text in drawn.items():
+                with self.subTest(lang=lang, state=state):
+                    summary = answers[state]["summary"]
+                    self.assertEqual(agreed in text, state == "countersigned", text)
+                    if state == "countersigned":
+                        self.assertIn(agreed + summary, text)
+                    elif summary:
+                        self.assertIn(claims + summary, text)
+                    else:
+                        self.assertNotIn(claims, text)
+        # the column's own heading states nothing about a record, in the page and in both languages of office.js
+        with open(os.path.join(HERE, "office.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn('<th data-t="thWhat">The record\'s summary</th>', page)
+        with open(os.path.join(HERE, "office.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn('thWhat:"The record\'s summary"', js)
+        self.assertIn('thWhat:"記録の要約"', js)
 
     # ── the firm's own labels (v1b) ──────────────────────────────────────────────────────
 
@@ -874,6 +914,90 @@ process.stdout.write(JSON.stringify(ctx.filingLines(JSON.parse(fs.readFileSync(0
 def v0_notice():
     import console as C
     return C.NOTICE
+
+
+@unittest.skipUnless(os.path.isfile(v0.TET_CLI) and shutil.which("node"), "set TET_CLI and put node on PATH")
+class CheckLists(v0.Base):
+    """The tool's Shows list on the console's record and hand-over steps and on the receiver's page, as app.js draws
+    it, on the real tools' answers: headed "Shows" only under VALID, "A pass would show" under INVALID."""
+
+    def draw(self, code, answer, lang):
+        harness = r"""
+const fs = require("fs"), vm = require("vm");
+const card = {innerHTML:""};
+const el = () => ({content:"tok", textContent:"", hidden:false, dataset:{}, value:"", checked:false, href:"",
+  classList:{add(){}, remove(){}, toggle(){}}, addEventListener(){}, appendChild(){}});
+const ctx = vm.createContext({document:{querySelector:s => s === "#card" ? card : el(), querySelectorAll:() => [],
+  documentElement:{}, createElement:el, body:el(), addEventListener(){}}, localStorage:{getItem:() => process.argv[3], setItem(){}},
+  fetch:() => new Promise(() => {}), window:{}, console});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+ctx.answer = JSON.parse(fs.readFileSync(0, "utf8"));
+const out = vm.runInContext("S.busy = false; S.fail = null; S.folder = 'f'; S.result = answer; " + process.argv[2], ctx);
+process.stdout.write(typeof out === "string" ? out : card.innerHTML);
+"""
+        r = subprocess.run(["node", "-e", harness, os.path.join(HERE, "app.js"), code, lang], input=json.dumps(answer),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def tamper_record(self, name):
+        rec = os.path.join(self.records, name, "records", "2.json")
+        with open(rec, "rb") as f:
+            raw = f.read()
+        self.assertIn(b"22", raw)
+        with open(rec, "wb") as f:
+            f.write(raw.replace(b"22", b"23", 1))
+
+    def tamper_handover(self, d):
+        enc = os.path.join(d, "aircraft-A", "encounters")
+        target = os.path.join(enc, sorted(os.listdir(enc))[0], "seen.0.json")
+        with open(target) as f:
+            body = f.read()
+        m = re.search(r'"alt_m"\s*:\s*(-?[0-9.]+)', body)
+        self.assertIsNotNone(m)
+        with open(target, "w") as f:
+            f.write(body[:m.start(1)] + "999" + body[m.end(1):])
+
+    def test_a_check_that_did_not_pass_heads_the_tools_list_as_what_a_pass_would_show(self):
+        rec, ho = self.machine()[0], self.handover()[0]
+        answers = {}
+        for what, route, name, tamper in (("record", "/api/record/check", rec, lambda: self.tamper_record(rec)),
+                                          ("handover", "/api/handover/check", ho,
+                                           lambda: self.tamper_handover(os.path.join(self.records, ho)))):
+            for verdict in ("VALID", "INVALID"):
+                if verdict == "INVALID":
+                    tamper()
+                st, j, _ = self.c.post(route, {"path": [name]})
+                self.assertEqual((st, j.get("verdict")), (200, verdict), j)
+                self.assertTrue(j["shows"], j)  # the tool printed its Shows list in both cases: the case that matters
+                answers[what, verdict] = j
+        # the receiver's page, on a copy of the hand-over as given, checked by the real tool through --receive
+        given = os.path.join(self.tmp, "given", "bay3")
+        fixtures.handover(os.path.dirname(given), "bay3")
+        for verdict in ("VALID", "INVALID"):
+            if verdict == "INVALID":
+                self.tamper_handover(given)
+            c = v0.Console(os.path.join(self.tmp, "rwork-" + verdict), ("--receive", given))
+            try:
+                st, j, _ = c.post("/api/receive/check")
+            finally:
+                c.stop()
+            self.assertEqual((st, j.get("verdict")), (200, verdict), j)
+            answers["receive", verdict] = j
+        words = {"en": ("<h2>Shows</h2>", "<h2>A pass would show</h2>", "What this check shows", "What a pass would show"),
+                 "ja": ("<h2>分かること</h2>", "<h2>通れば分かること</h2>", "この確認で分かること", "確認が通れば分かること")}
+        for (what, verdict), j in answers.items():
+            p = "s4" if what == "record" else "s5"
+            code = "renderReceive()" if what == "receive" else f'result("{p}ok", "{p}bad", "{p}again")'
+            for lang, (shows, would, title, wtitle) in words.items():
+                with self.subTest(page=what, verdict=verdict, lang=lang):
+                    page = self.draw(code, j, lang)
+                    ok = verdict == "VALID"
+                    self.assertEqual(shows in page, ok, page)
+                    self.assertEqual(would in page, not ok, page)
+                    self.assertEqual(title in page, ok, page)
+                    self.assertEqual(wtitle in page, not ok, page)
+                    self.assertIn(html.escape(j["shows"][0], quote=False).replace("'", "&#39;"), page)  # the tool's own list, still drawn
 
 
 if __name__ == "__main__":

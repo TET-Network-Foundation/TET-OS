@@ -4,10 +4,11 @@
 const TOKEN = document.querySelector('meta[name="console-token"]').content;
 const T = {
 en:{brand:"TET · Job records", sheet:"Key sheet", console:"Console", h1:"Job records", look:"Look again", file:"File the countersigned records",
- thState:"State", thDate:"Date", thWhat:"What was agreed", thFolder:"Folder", thWhy:"Why",
+ thState:"State", thDate:"Date", thWhat:"The record's summary", thFolder:"Folder", thWhy:"Why",
  quiet:"Every state is the answer of the record checker (jobrecord.py check), run on this computer now, against your notebook's own two key ids. The console does not read a record itself. The date is the date this computer gives the record file; the record holds no date.",
  filing:"Filing is a convenience of this computer, not part of the record. A record is filed by the site contact's key (or by your own label for that key) and by the month of the date this computer gives its countersigned file. The record holds no place and no date, and a copy or a restore can change a file's date. Records filed before a label was given or changed stay where they are.",
  holderL:"Your firm's name on the key sheet (optional, as you write it; it is printed apart from the key ids and is not signed)",
+ agreed:"What was agreed: {s}", claims:"What this file claims: {s}",
  states:{"countersigned":"Countersigned by the site","ours-only":"Signed by us only: waiting for the site","refused":"Refused","unreadable":"Cannot be read"},
  waiting:"Not yet countersigned ({n})", site:"Site key (signed): {key}", label:"Your own label (not signed): {label}", nolabel:"No label of your own",
  name:"Give a label", rename:"Change the label", ask:"Your own label for the site key {key}. It is kept on this computer only, is not signed, and names the folder this site's records are filed in from now on. Leave it empty to remove it.",
@@ -21,10 +22,11 @@ en:{brand:"TET · Job records", sheet:"Key sheet", console:"Console", h1:"Job re
  left:"left {path}: {why}", notReached:"not reached: {n} more records (at most {max} are checked in one press)",
  nothing:"Nothing to file: there is no record outside filed/."},
 ja:{brand:"TET · 仕事の記録", sheet:"鍵の紙", console:"コンソール", h1:"仕事の記録", look:"もう一度見る", file:"確認の署名がある記録を整理する",
- thState:"状態", thDate:"日付", thWhat:"合意した内容", thFolder:"フォルダ", thWhy:"理由",
+ thState:"状態", thDate:"日付", thWhat:"記録の要約", thFolder:"フォルダ", thWhy:"理由",
  quiet:"どの状態も、記録の確認ツール(jobrecord.py check)をいまこのパソコンで、あなたのノートの2つの鍵の番号と照らして実行した答えです。コンソール自身は記録を読みません。日付は、このパソコンが記録のファイルにつけている日付です。記録そのものに日付はありません。",
  filing:"整理は、このパソコンでの便宜で、記録の一部ではありません。記録は、現場の担当者の鍵(またはその鍵にあなたがつけた呼び名)と、確認の署名のファイルにこのパソコンがつけている日付の月で分けられます。記録には場所も日付もありません。写しや復元で、ファイルの日付が変わることがあります。呼び名をつける前や変える前に整理した記録は、そのままの場所に残ります。",
  holderL:"鍵の紙に載せる会社名(任意、あなたが書いたとおりに載ります。鍵の番号とは別に印刷され、署名はありません)",
+ agreed:"合意した内容: {s}", claims:"このファイルが主張している内容: {s}",
  states:{"countersigned":"現場の確認の署名あり","ours-only":"こちらの署名だけ: 現場の署名待ち","refused":"確認が通りません","unreadable":"読めません"},
  waiting:"まだ確認の署名がない ({n})", site:"現場の鍵(署名されたもの): {key}", label:"あなたがつけた呼び名(署名なし): {label}", nolabel:"呼び名はまだありません",
  name:"呼び名をつける", rename:"呼び名を変える", ask:"現場の鍵 {key} に、あなたがつける呼び名です。このパソコンにだけ保存され、署名はなく、これから先この現場の記録を整理するフォルダの名前になります。空にすると消えます。",
@@ -67,7 +69,7 @@ function draw(){
     const tr = document.createElement("tr"); tr.dataset.state = r.state;
     cell(tr, t("states")[r.state] || t("states").unreadable, "st " + ({"countersigned":"ok","ours-only":"wait"}[r.state] || "bad"));
     cell(tr, r.date || "");
-    cell(tr, r.summary || "");
+    cell(tr, r.summary ? t(r.state === "countersigned" ? "agreed" : "claims", {s:r.summary}) : "");  // "agreed" only when the checker said so
     cell(tr, r.path.join("/"), "mono");
     const why = cell(tr, r.state === "countersigned" ? "" : r.reasons.join("\n"), "why");
     if (r.state === "countersigned") {
