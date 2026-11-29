@@ -1,0 +1,174 @@
+# The record beside the job: install and use (draft)
+
+**DRAFT, not for hand-over.** Two of the three parts this folder joins are still under review. Test keys
+only. The job is made up (job `J-0412`, a tank inspection that never happened). Nothing is put on a chain.
+
+This page is for two people: the **operator**, who ran the job, and the site's **contact**, who receives
+the record of it. Each works on their own computer. Do the steps in order. After each command, this page
+shows what the screen prints when it worked.
+
+## What each computer needs
+
+Both computers:
+
+1. **This repository**, as one folder. Open a terminal in that folder; every command below is typed there.
+2. **Python 3.** Type `python3 --version`. It must print `Python 3.` and a number. Nothing is installed
+   with `pip`.
+3. **`tet-cli`**, the program that makes and checks signatures. No ready-made copy comes with this folder.
+   It is built from this repository with the Rust toolchain (from rustup.rs), once, in the repository folder:
+
+       RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release
+
+   It takes a few minutes. It ends with a line starting `Finished`. Then, in every terminal you open:
+
+       export TET_CLI="$PWD/target/release/tet-cli"
+
+4. **The chain name both sides use.** In every terminal you open, also type this line (it is the same on
+   both computers; nothing is sent anywhere):
+
+       export TET_CHAIN_ID=product-folder-demo TET_GENESIS_HASH=0x$(printf '%064d' 0)
+
+The operator's computer also needs:
+
+5. **node 20 or later.** Type `node --version`. It must print `v20` or a higher number. The operator's tool
+   uses it to build the page the contact opens.
+
+The contact's computer also needs:
+
+6. **A web browser** (Chrome, Firefox, Safari or Edge). The page works with no network.
+
+## The operator: once
+
+Make your own key. It goes in a folder only you can read:
+
+    python3 tools/machine-notebook/notebook.py init --dir ~/record/operator-key
+
+The screen shows one line, `tet-ed25519:` and 64 letters and digits: your key's public id.
+
+Give the contact two files from that folder, by a way you both trust (on a USB stick, in person, or
+printed on paper and typed in): `device.pin` (your two public key ids) and `chain.json`. Neither holds a
+secret. **Never give anyone `device.key`**: whoever has it can sign as you.
+
+## The contact: once
+
+Make your own key the same way, on your computer:
+
+    python3 tools/machine-notebook/notebook.py init --dir ~/record/contact-key
+
+The screen shows one line, `tet-ed25519:` and 64 letters and digits.
+
+Keep the two files the operator gave you in a folder of their own:
+
+    mkdir -p ~/record/pins
+
+and copy them there as `~/record/pins/operator.pin` and `~/record/pins/chain.json`.
+
+Give the operator your `device.pin` the same way. **Never give anyone `device.key`.**
+
+## For each job
+
+### 1. The operator signs the job log
+
+The kit signs its sample job log in one-second pieces. In this version it needs a second key of its own
+for that, which you also hold; it is not the contact's key and is used for nothing else:
+
+    python3 tools/machine-notebook/notebook.py init --dir ~/record/robot-J-0412
+    python3 tools/machine-notebook/notebook.py init --dir ~/record/kit-side-b-J-0412
+    python3 prep/demos/operator-kit-v0/kit.py make ~/record/pkg-J-0412 \
+        --robot-dir ~/record/robot-J-0412 --customer-key ~/record/kit-side-b-J-0412/device.key
+
+Each `init` shows one `tet-ed25519:` line. `make` shows three lines:
+
+    made /Users/you/record/pkg-J-0412: 17 chunks signed, hand-over signed by both sides, not anchored
+      job: J-0412; job.log SHA-256: <64 letters and digits>
+      give these two to the customer with the package; ...
+
+The job log is now the file `~/record/pkg-J-0412/job.log`.
+
+### 2. The operator makes the record for the site
+
+    python3 prep/demos/two-party-v0/countersign/jobrecord.py make ~/record/operator-key \
+        ~/record/pkg-J-0412/job.log --summary "job J-0412 tank inspection" --out ~/record/out/J-0412
+
+The screen shows one line:
+
+    made /Users/you/record/out/J-0412: give the folder to the site's contact; they open countersign.html
+
+Send the whole folder `~/record/out/J-0412` to the contact (a zip file by email, or a USB stick).
+
+### 3. The contact countersigns, in the browser, offline
+
+Put the folder you received at `~/record/from-operator/J-0412`. Then:
+
+1. Open the file `countersign.html` in that folder in your browser (double-click it, or drag it onto a
+   browser window).
+2. Under **1. Open the files you were given**, press the file button and choose **every file in the folder** (select all).
+   The page shows `Files read.`, what was agreed (`job J-0412 tank inspection`), the log, the operator's
+   two key ids, and `valid` beside each half of the operator's signature (Ed25519 and ML-DSA-44).
+   **Compare the two key ids with the ones in `~/record/pins/operator.pin`.** They must be the same.
+3. Under **2. Your key**, at **Or load a key file**, choose `~/record/contact-key/device.key`. The page shows `Key loaded.` and
+   your two key ids. (On a Mac, the folder starting `~` is your home folder. If the file chooser hides it,
+   press Cmd+Shift+G and type `~/record/contact-key`.)
+4. Under **3. Countersign**, press **Countersign this record with both halves of my key**. The page shows
+   `Countersigned. Save the file below.`
+5. Press **Save countersigned.json**. Move the saved file into `~/record/from-operator/J-0412`. The check reads
+   any file whose name starts `countersigned` and ends `.json`, so a name your browser changed, such as
+   `countersigned (1).json`, still works; keep only one such file in the folder.
+
+Without a browser, the same code runs in a terminal (it needs node 20 or later):
+
+    node prep/demos/two-party-v0/countersign/countersign_cli.mjs ~/record/from-operator/J-0412 \
+        ~/record/contact-key/device.key
+
+It prints nothing when it worked and writes `countersigned.json` into the folder.
+
+Send `countersigned.json` back to the operator.
+
+### 4. Both sides check
+
+The contact:
+
+    python3 prep/demos/two-party-v0/countersign/jobrecord.py check ~/record/from-operator/J-0412 \
+        --pin-operator ~/record/pins/operator.pin --pin-contact ~/record/contact-key/device.pin \
+        --chain ~/record/pins/chain.json
+
+The operator puts the returned `countersigned.json` into `~/record/out/J-0412`, keeps the contact's
+`device.pin` as `~/record/contact.pin`, and runs:
+
+    python3 prep/demos/two-party-v0/countersign/jobrecord.py check ~/record/out/J-0412 \
+        --pin-operator ~/record/operator-key/device.pin --pin-contact ~/record/contact.pin \
+        --chain ~/record/operator-key/chain.json
+
+When it worked, the screen shows, among other lines:
+
+    OPERATOR: signed, both halves: tet-ed25519:... tet-mldsa44:...
+    CONTACT: countersigned, both halves: tet-ed25519:... tet-mldsa44:...
+    LOG: job.log in the folder is the one signed (SHA-256 ...)
+    VERDICT: both keys signed this record (the operator's and the contact's)
+
+When it did not, the line is `VERDICT: problems found`, and each line under it names one problem. The
+usual ones:
+
+- `log: job.log in the folder is not the one signed: its SHA-256 differs`: the log was changed after the
+  operator signed it.
+- `contact: signed by tet-ed25519:... tet-mldsa44:..., not --pin-contact`: someone other than the contact
+  countersigned.
+- `contact: not countersigned: no countersigned.json in the folder`: the saved file is missing or has
+  another name.
+
+Opening the page a second time on a folder that already holds `countersigned.json` shows
+`this record is already countersigned by ...; it is not signed twice`, and nothing is signed.
+
+### 5. The console
+
+The console does not read this record yet. Started on the folder, it answers that the folder is not a
+hand-over folder. This step is not connected (see `README.md`).
+
+## What the record does not show
+
+- That the work was done, or done well, or that the log is complete or true. Only that these bytes were
+  signed by these keys.
+- When anything was signed. The record holds no date.
+- Who holds each key. That is why each side gets the other's `device.pin` another way, and compares.
+- That the contact read the log.
+- Anything on a chain. Nothing is anchored in this version.
