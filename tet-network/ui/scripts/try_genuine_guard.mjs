@@ -3,7 +3,10 @@
 //   node --experimental-strip-types scripts/try_genuine_guard.mjs
 //
 // 1. A copy "matches" only if it is byte for byte the marked file or text; one changed byte, one
-//    byte more or less, says "doesn't match". Control: a check by length or by prefix is caught.
+//    byte more or less, says "doesn't match", and so does a mark that shares only a prefix of the
+//    fingerprint. It runs the page's own sameAsMarked (no copy, no fallback), and the copy check
+//    decides by it alone. Control: a check by length or by prefix is caught; sameAsMarked with a
+//    prefix match, `return true`, or a list check that matches every mark → 1 FAILED.
 // 2. No jargon on these pages (en, and the strings they use): no signature, key, wallet, .sig.json,
 //    nullifier, payload, hash, Ed25519 or ML-DSA. Control: a jargon string is caught.
 // 3. The honest lines stay: what a mark shows and doesn't (not who is behind the ID, not that the
@@ -20,7 +23,6 @@ register("./lib/ts_hooks.mjs", import.meta.url);
 process.env.NEXT_PUBLIC_TET_CHAIN_ID ||= "tet-local-dev";
 process.env.NEXT_PUBLIC_TET_TREASURY_ADDRESS ||= "fedcba0987654321fedcba0987654321fedcba0987654321fedcba0987654321";
 const { createHash } = await import("node:crypto");
-const G = await import("../app/try/GenuineCheck.tsx").catch(() => null);
 const PANEL = readFileSync(new URL("../app/try/GenuinePanel.tsx", import.meta.url), "utf8");
 const CHECK = readFileSync(new URL("../app/try/GenuineCheck.tsx", import.meta.url), "utf8");
 
@@ -46,9 +48,19 @@ function mustThrow(name, fn) {
   });
 }
 
-// 1. exact match (the same rule as sameAsMarked, which is SHA-256 of the copy against the mark)
+// 1. exact match: the page's own sameAsMarked, taken from GenuineCheck.tsx (a .tsx that this
+// runner cannot import) and run with the same sha256 and hex. No fallback: if the function is not
+// found or does not run, this guard fails.
 const sha = (b) => createHash("sha256").update(b).digest("hex");
-const same = G?.sameAsMarked ?? ((m, c) => sha(c) === m.toLowerCase());
+const fnSrc = /export function sameAsMarked\((\w+): string, (\w+): Uint8Array\): boolean \{\n([\s\S]*?)\n\}/.exec(CHECK);
+assert.ok(fnSrc, "sameAsMarked was not found in GenuineCheck.tsx");
+const { sha256: nobleSha256 } = await import("@noble/hashes/sha2");
+const pageHex = /^const hex = (\(b: Uint8Array\) => [^\n]+);$/m.exec(CHECK);
+assert.ok(pageHex, "the page's hex helper was not found");
+const hex = new Function(`return ${pageHex[1].replace("(b: Uint8Array)", "(b)")}`)();
+const same = new Function("sha256", "hex", fnSrc[1], fnSrc[2], fnSrc[3]).bind(null, nobleSha256, hex);
+// The list's check calls sameAsMarked for each mark and nothing else decides a match.
+assert.ok(CHECK.includes("props.marked.filter((m) => sameAsMarked(m.fileSha256, bytes))"), "the copy check doesn't decide by sameAsMarked alone");
 assert.ok(CHECK.includes("return hex(sha256(copy)) === markedSha256.toLowerCase();"), "sameAsMarked isn't a full-fingerprint comparison");
 const marked = new TextEncoder().encode("The TET sample file.\nChange one letter and it won't match.\n");
 const exact = (fn) => {
@@ -58,6 +70,10 @@ const exact = (fn) => {
   assert.equal(fn(sha(marked), one), false, "one changed byte matched");
   assert.equal(fn(sha(marked), marked.slice(0, -1)), false, "one byte less matched");
   assert.equal(fn(sha(marked), new Uint8Array([...marked, 10])), false, "one byte more matched");
+  // A mark that agrees with the copy's fingerprint on its first characters but not all of them.
+  const near = sha(one).slice(0, 16) + (sha(one)[16] === "0" ? "1" : "0") + sha(one).slice(17);
+  assert.equal(fn(near, one), false, "a mark sharing only a prefix of the fingerprint matched");
+  assert.equal(fn(sha(one).toUpperCase(), one), true, "the same fingerprint in capitals must match");
 };
 await check("a copy matches only if it is byte for byte the marked one", () => exact(same));
 await mustThrow("a check by length is caught", () => exact((m, c) => c.length === marked.length));
