@@ -501,7 +501,8 @@ process.stdout.write(card.innerHTML);
                 self.assertEqual((st, j.get("kind"), j.get("state"), j.get("reasons"), j.get("lines"), j.get("from")),
                                  (200, "job", "unreadable", [want[len("NOT CHECKED: "):]], [want], []), j)
                 page = self.receive_page(j)
-                self.assertIn('data-state="unreadable"', page)
+                self.assertIn('<div class="fail" role="alert" data-state="unreadable">', page)  # the refusal box, not the ok one
+                self.assertNotIn("okbox", page)
                 self.assertIn("This record could not be read.", page)
                 self.assertIn(f'<span class="tool">{html.escape(want[len("NOT CHECKED: "):], quote=False)}</span>', page)
                 self.assertNotIn("VALID", page)

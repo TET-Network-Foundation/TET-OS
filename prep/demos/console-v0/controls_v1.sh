@@ -138,6 +138,7 @@ site-key-create|prep/demos/console-v0/console.py|        except OSError:  # a fa
 receive-reason|prep/demos/console-v0/app.js|      + (r.reasons.length ? `<p>${esc(t("reason"))}: <span class="tool">${esc(r.reasons.join("\n"))}</span></p>` : "") + `</div>`;|      + `</div>`;|JobRecords.test_the_receivers_page_shows_the_checkers_refusal_of_a_pin_with_a_second_name_in_the_folder
 receive-not-checked|prep/demos/console-v0/console.py|        return {"state": "unreadable", "reasons": [lines[0][len("NOT CHECKED: "):]], "summary": None}|        return {"state": "unreadable", "reasons": ["the check gave no verdict"], "summary": None}|JobRecords.test_the_receivers_page_shows_the_checkers_refusal_of_a_pin_with_a_second_name_in_the_folder
 pin-two-names|prep/demos/two-party-v0/countersign/jobrecord.py|            if links > 1:|            if False:|JobRecords.test_the_receivers_page_shows_the_checkers_refusal_of_a_pin_with_a_second_name_in_the_folder
+receive-okbox|prep/demos/console-v0/app.js|    const r = S.result, ok = r.state === "countersigned";|    const r = S.result, ok = true;|JobRecords.test_the_receivers_page_shows_the_checkers_refusal_of_a_pin_with_a_second_name_in_the_folder
 CONTROLS
 echo "controls: $n"
 sleep 1
