@@ -442,6 +442,70 @@ class JobRecords(unittest.TestCase):
             self.assertEqual(len(j["from"]), 1, j)
             self.assertTrue(j["from"][0].startswith("FROM: some of the pins and the chain came from this folder"), j)
 
+    def receive_page(self, answer):
+        """The receiver's page as app.js draws it: its own renderReceive, run in node on a stub page."""
+        harness = r"""
+const fs = require("fs"), vm = require("vm");
+const card = {innerHTML:""};
+const el = () => ({content:"tok", textContent:"", hidden:false, dataset:{}, value:"", checked:false, href:"",
+  classList:{add(){}, remove(){}, toggle(){}}, addEventListener(){}, appendChild(){}});
+const ctx = vm.createContext({document:{querySelector:s => s === "#card" ? card : el(), querySelectorAll:() => [],
+  documentElement:{}, createElement:el, body:el(), addEventListener(){}}, localStorage:{getItem:() => "en", setItem(){}},
+  fetch:() => new Promise(() => {}), window:{}, console});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+ctx.answer = JSON.parse(fs.readFileSync(0, "utf8"));
+vm.runInContext("S.busy = false; S.fail = null; S.result = answer; renderReceive();", ctx);
+process.stdout.write(card.innerHTML);
+"""
+        r = subprocess.run(["node", "-e", harness, os.path.join(HERE, "app.js")], input=json.dumps(answer),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_the_receivers_page_shows_the_checkers_refusal_of_a_pin_with_a_second_name_in_the_folder(self):
+        import html
+        pins = os.path.join(self.tmp, "pins")
+        os.makedirs(pins)
+        for n, src in (("op", os.path.join(self.firm, "device.pin")), ("ct", os.path.join(self.site, "device.pin")),
+                       ("chain.json", os.path.join(self.firm, "chain.json"))):
+            shutil.copyfile(src, os.path.join(pins, n))
+        # the contact's pin, kept outside the folder, with a second name inside it: at the top, and in a folder the
+        # checker's walk cannot list. The console's start check looks only at the path given, so both reach the checker.
+        for where in ("top", "hidden"):
+            with self.subTest(where=where):
+                given = os.path.join(self.tmp, "given-" + where, "J-7")
+                shutil.copytree(self.cs, given)
+                d = given if where == "top" else os.path.join(given, ".x")
+                os.makedirs(d, exist_ok=True)
+                ct = os.path.join(pins, "ct-" + where)  # one outside copy per case, so each has exactly two names
+                shutil.copyfile(os.path.join(pins, "ct"), ct)
+                os.link(ct, os.path.join(d, "contact.pin"))
+                if where == "hidden":
+                    os.chmod(d, 0)
+                    self.addCleanup(os.chmod, d, 0o700)
+                    if os.access(d, os.R_OK):
+                        os.chmod(d, 0o700)
+                        self.skipTest("running as a user who can read a mode-000 folder")
+                argv = ("--pin-operator", os.path.join(pins, "op"), "--pin-contact", ct,
+                        "--chain", os.path.join(pins, "chain.json"))
+                r = subprocess.run([sys.executable, JOBRECORD, "check", given, *argv], capture_output=True, text=True,
+                                   env=dict(os.environ, TET_CLI=v0.TET_CLI), timeout=300)
+                want = {"top": "NOT CHECKED: --pin-contact: is inside the folder being checked; give a copy kept outside it",
+                        "hidden": "NOT CHECKED: --pin-contact: has 2 names (a hard link), so its other name may be inside "
+                                  "the folder; give a plain copy kept outside it"}[where]
+                self.assertEqual((r.returncode, r.stdout.splitlines()), (1, [want]))  # the checker's own answer, run here
+                self.c = v0.Console(os.path.join(self.tmp, "rwork"), ("--receive", given) + argv)
+                st, j, _ = self.c.post("/api/receive/check")
+                self.c.stop()
+                self.c = None
+                self.assertEqual((st, j.get("kind"), j.get("state"), j.get("reasons"), j.get("lines"), j.get("from")),
+                                 (200, "job", "unreadable", [want[len("NOT CHECKED: "):]], [want], []), j)
+                page = self.receive_page(j)
+                self.assertIn('data-state="unreadable"', page)
+                self.assertIn("This record could not be read.", page)
+                self.assertIn(f'<span class="tool">{html.escape(want[len("NOT CHECKED: "):], quote=False)}</span>', page)
+                self.assertNotIn("VALID", page)
+
     # ── the firm's own labels (v1b) ──────────────────────────────────────────────────────
 
     def test_a_label_names_the_filing_folder_and_is_never_shown_as_the_signed_key(self):

@@ -729,7 +729,11 @@ class Console:
                 except OSError:
                     pass
             d = os.path.dirname(q)  # made by this press (an older one holds .site-key): remove its empty folders
-            for n in os.listdir(d) + [os.curdir]:
+            try:
+                names = os.listdir(d)
+            except OSError:  # the original error is the one to raise
+                names = []
+            for n in names + [os.curdir]:
                 try:
                     os.rmdir(os.path.normpath(os.path.join(d, n)))
                 except OSError:
