@@ -341,5 +341,52 @@ class Samples(unittest.TestCase):
         self.assertEqual((rc, out.strip()), (2, f"{self.set} exists; make writes a new folder"))
 
 
+    # ── where the pins came from: the place test is notebook.pin_is_inside, the one the job record uses ──
+
+    def given_through_the_folder(self, shape):
+        """(folder, pin-1 path): a copy of honest-1, its pins and chain copied to a folder kept outside it,
+        and a --pin-1 path that runs through the folder by `shape`. Every other input is the honest one,
+        so only the place test can refuse it."""
+        t = tempfile.mkdtemp(dir=self.t)
+        f, out = os.path.join(t, "folder"), os.path.join(t, "kept")
+        shutil.copytree(self.folder("honest-1"), f)
+        os.makedirs(out)
+        for n in ("pin-1.txt", "pin-2.txt", "chain.json"):
+            shutil.copyfile(os.path.join(f, n), os.path.join(out, n))
+        if shape == "absolute symlink":
+            os.symlink(out, os.path.join(f, "door"))
+            return f, out, os.path.join(f, "door", "pin-1.txt")
+        if shape == "relative symlink":
+            os.symlink(os.path.join("..", "kept"), os.path.join(f, "door"))
+            return f, out, os.path.join(f, "door", "pin-1.txt")
+        os.makedirs(os.path.join(f, "sub"))  # a hard link whose other name is in a subfolder
+        os.link(os.path.join(out, "pin-1.txt"), os.path.join(f, "sub", "x"))
+        return f, out, os.path.join(out, "pin-1.txt")
+
+    def check_given_through_the_folder(self, shape):
+        f, out, pin1 = self.given_through_the_folder(shape)
+        rc, text, _ = run("check", f, "--pin-1", pin1, "--pin-2", os.path.join(out, "pin-2.txt"),
+                          "--chain", os.path.join(out, "chain.json"))
+        lines = text.splitlines()
+        self.assertEqual((rc, lines[0]), (1, "FROM: pin-1 came from this folder, so for it the folder vouches for "
+                                             "itself; pin-2, the chain id came from outside it"), text)
+        self.assertEqual(lines[2:5], ["SIGNATURES: not checked", "LOGS: not checked: an input could not be read",
+                                      "  --pin-1: the file given is in the folder being checked; give one kept outside it"], text)
+
+    def test_a_pin_through_an_absolute_symlink_the_folder_holds_is_from_the_folder(self):
+        self.check_given_through_the_folder("absolute symlink")
+
+    def test_a_pin_through_a_relative_symlink_the_folder_holds_is_from_the_folder(self):
+        self.check_given_through_the_folder("relative symlink")
+
+    def test_a_pin_hard_linked_into_a_subfolder_of_the_folder_is_from_the_folder(self):
+        self.check_given_through_the_folder("hard link in a subfolder")
+
+    def test_the_same_pins_kept_outside_are_from_outside(self):
+        f, out, _ = self.given_through_the_folder("absolute symlink")
+        rc, text, _ = run("check", f, "--pin-1", os.path.join(out, "pin-1.txt"), "--pin-2", os.path.join(out, "pin-2.txt"),
+                          "--chain", os.path.join(out, "chain.json"))
+        self.assertEqual((rc, text.splitlines()[0]), (0, samples.FROM_OUTSIDE), text)
+
 if __name__ == "__main__":
     unittest.main()

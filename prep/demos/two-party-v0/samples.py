@@ -56,7 +56,6 @@ import sample_clock  # noqa: E402
 nb = tp.nb
 CHAIN = {"TET_CHAIN_ID": "tet-two-party-samples",
          "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"two-party samples, a made-up chain").hexdigest()}
-FILES = {"record.bin", "sig-a.json", "sig-b.json", "pin-1.txt", "pin-2.txt", "chain.json", "WHAT.txt"}
 EXPORTS = ("export-1", "export-2")
 # tet-cli agent verify's own words when one half is bad and the other is valid, and when the record's
 # bytes are not the ones signed (the first FAIL line it prints).
@@ -76,24 +75,10 @@ MAX_FOLDERS = 16  # folders check-all reads
 
 
 def is_outside(path, folder):
-    """Whether the file at `path` is not one of the folder's files: by its resolved path and by its
-    (device, inode) against the folder's own files that the check reads, so a symlink or a hard link
-    to one of them is inside."""
-    real, root = os.path.realpath(path), os.path.realpath(folder)
-    if os.path.commonpath([real, root]) == root:
-        return False
-    try:
-        st = os.stat(path)
-    except OSError:
-        return True  # read_input says it is missing
-    for n in FILES:
-        try:
-            e = os.lstat(os.path.join(folder, n))
-        except OSError:
-            continue
-        if (e.st_dev, e.st_ino) == (st.st_dev, st.st_ino):
-            return False
-    return True
+    """Whether the file at `path` is not in the folder: notebook.pin_is_inside, the place test the job
+    record check uses, so the two cannot disagree (a path that runs through the folder, a symlink or a
+    hard link into it, is inside)."""
+    return not nb.pin_is_inside(path, folder)
 
 
 class Inputs:
@@ -101,6 +86,7 @@ class Inputs:
 
     def __init__(self, folder, pin_paths=(None, None), chain_path=None):
         self.unread = []  # NotChecked problems
+        self.pins, self.outside = [], []  # outside: where each pin and the chain came from, not which flags were given
         self.record = self.get(folder, "record.bin", "record")
         self.sigs = {}
         for p in ("a", "b"):
@@ -111,17 +97,17 @@ class Inputs:
                 self.sigs[p] = tp.read_input(path, f"sig-{p}.json", "envelope")
             except tp.Refused as e:
                 self.sigs[p] = tp.Unread(str(e))
-        self.pins, self.outside = [], []
         for i, given in enumerate(pin_paths, start=1):
             self.pins.append(self.get(folder, f"pin-{i}.txt", "pin", given, f"--pin-{i}"))
-            self.outside.append(bool(given))
         self.chain_env = self.get(folder, "chain.json", "chain", chain_path, "--chain")
-        self.outside.append(bool(chain_path))
         self.exports = {i: os.path.join(folder, n) for i, n in enumerate(EXPORTS)
                         if os.path.lexists(os.path.join(folder, n))}
 
     def get(self, folder, name, kind, given=None, option=None):
-        if given and not is_outside(given, folder):
+        out = bool(given) and is_outside(given, folder)
+        if option:
+            self.outside.append(out)
+        if given and not out:
             self.unread.append(tp.NotChecked(f"{option}: the file given is in the folder being checked; give one kept outside it"))
             return None
         try:
