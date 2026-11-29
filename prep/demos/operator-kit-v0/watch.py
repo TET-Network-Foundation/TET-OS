@@ -55,7 +55,8 @@ PART = ".part-"  # a record being made; renamed to <SHA-256>-<name> when whole
 LOG_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}\.log")
 LIST_TAG = "tet-demo/watcher-list/v0"  # the kind tag inside the list; checked before use
 LIST_TYPE = "application/vnd.tet.demo-watcher-list-v0"
-MAX_LIST_FILE = 4 << 20  # MAX_LISTED entries of about 170 bytes, base64 in an envelope
+MAX_RECORDS = MAX_LISTED  # records on the list; at the bound signing stops with a line
+MAX_LIST_FILE = 4 << 20  # MAX_RECORDS entries of about 170 bytes, base64 in an envelope
 HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -160,16 +161,17 @@ class Watcher:
         except OSError as e:
             return self.stop_signing(f"cannot be read ({e.strerror})", out)
         if b is None:
-            # a first start: no record in the outbox is this watcher's yet. shortcut: a removed list, or an older
-            # one signed by the same key, is not told apart from the latest; bind it to a counter if that matters
+            # a first start: no record in the outbox is this watcher's yet. shortcut: the list's freshness is not
+            # checked; upgrade before the watcher leaves the sketch
             return
         try:
             if len(b) > MAX_LIST_FILE:
                 raise jr.Refused(f"is over {MAX_LIST_FILE >> 20} MiB")
             payload = jr.base64.b64decode(jr.nb.parse_env(jr.tp.parse_envelope(b, "the list"))["payload"], validate=True)
-            why = list_problem(payload, self.where) or jr.envelope_problem(
-                payload, b, LIST_TYPE, jr.tp.pin_of(self.notebook), jr.tp.notebook_chain(self.notebook), "the list")
-        except (jr.Refused, jr.nb.Fail, OSError, ValueError, KeyError, TypeError) as e:
+            # the signature first: only bytes the notebook's key signed are parsed as a list
+            why = jr.envelope_problem(payload, b, LIST_TYPE, jr.tp.pin_of(self.notebook),
+                                      jr.tp.notebook_chain(self.notebook), "the list") or list_problem(payload, self.where)
+        except (jr.Refused, jr.nb.Fail, OSError, ValueError, KeyError, TypeError, RecursionError) as e:
             why = str(e)
         if why:
             return self.stop_signing(f"is not one this watcher signed ({why})", out)
@@ -187,11 +189,15 @@ class Watcher:
                 b = f.read(MAX_LIST_FILE + 1)
             if len(b) > MAX_LIST_FILE:
                 raise jr.Refused(f"the signed list is over {MAX_LIST_FILE >> 20} MiB")
-            if self.read_list() != self.held:  # changed since this watcher wrote it: not written over
+            try:
+                now = self.read_list()
+            except OSError as e:
+                now = e
+            if now != self.held:  # changed since this watcher wrote it: not written over
                 self.stop_signing("was changed since this watcher wrote it")
                 return False
-            tmp = f"{self.list_path}.new-{os.getpid()}"
-            with open(tmp, "xb") as f:
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.list_path), prefix=os.path.basename(self.list_path) + ".new-")
+            with os.fdopen(fd, "wb") as f:
                 f.write(b)
             os.rename(tmp, self.list_path)
             self.held = b
@@ -295,6 +301,8 @@ class Watcher:
         todo, rest = order[:self.max], len(order) - min(len(order), self.max)
         made = 0
         for name in todo:
+            if self.halt is not None:  # stopped during this pass (the list changed, or the bound): no more signing
+                break
             self.cursor = name
             made += self.consider(name)
         if rest:
@@ -369,8 +377,8 @@ class Watcher:
         self.listed.add((digest, name))
         self.out(f"signed: {name} sha256 {digest} -> {dest}")
         self.dirty = not self.write_list()  # not written: kept here, so this run signs no log twice, and tried again next pass
-        if len(self.listed) >= MAX_LISTED:
-            self.stop_signing(f"holds {MAX_LISTED} records, the bound of this sketch")
+        if len(self.listed) >= MAX_RECORDS:
+            self.stop_signing(f"holds {MAX_RECORDS} records, the bound of this sketch")
         return 1
 
 

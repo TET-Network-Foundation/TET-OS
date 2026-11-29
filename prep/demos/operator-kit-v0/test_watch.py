@@ -387,6 +387,31 @@ class Watch(unittest.TestCase):
         with open(path, "rb") as f:
             self.assertEqual(f.read(), bad, "the changed list is left for the person to look at")
 
+    def test_a_list_nested_too_deep_is_refused_at_start_not_a_crash(self):
+        # a payload no JSON reader can take whole; the signature is checked before it is read as a list
+        path = os.path.normpath(self.outbox) + ".watcher-list.json"
+        env = {"payload": jr.base64.b64encode(b"[" * 200000).decode(), "payloadType": watch.LIST_TYPE,
+               "signatures": [{"keyid": "tet-ed25519:" + "0" * 64, "sig": "AA=="}]}
+        write(path, jr.json.dumps(env).encode())
+        w = self.watcher()
+        self.assertEqual(self.lines[1:], [f"outbox: the list of records this watcher signed ({path}) is not one this "
+                                          f"watcher signed (the list: tet-cli agent verify refused it); nothing more is "
+                                          f"signed until a person looks at the outbox and the list, then restarts the "
+                                          f"watcher"])
+        write(os.path.join(self.logs, "a.log"), LOG)
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+
+    def test_signing_stops_inside_the_pass_that_reaches_the_bound(self):
+        old, watch.MAX_RECORDS = watch.MAX_RECORDS, 1
+        self.addCleanup(setattr, watch, "MAX_RECORDS", old)
+        for i in range(3):
+            write(os.path.join(self.logs, f"l{i}.log"), LOG.replace(b"J-1", f"J-{i}".encode()))
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        self.assertEqual(w.one_pass(), 1, "the pass stops at the bound, not after every log")
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 0)
+        self.assertEqual(len([ln for ln in self.lines if "the bound of this sketch" in ln]), 1)
+
     def test_a_second_watcher_on_the_same_outbox_is_refused_at_start(self):
         self.watcher()
         with self.assertRaises(SystemExit) as e:
