@@ -54,7 +54,7 @@ CONTROLS = [
      'if entry["prev"] != rec[p + ".prev"]:', "if False:",
      ["Logs.test_log_rewritten_before_the_record_shows"]),
     ("a log conflict counted as a bad signature",
-     "sig = [x for x in problems if not isinstance(x, (LogConflict, RecordRefusal, NotChecked))]", "sig = list(problems)",
+     "sig = [x for x in problems if not isinstance(x, (LogConflict, RecordRefusal, NotChecked, ExportNotRead))]", "sig = list(problems)",
      ["Logs.test_report_says_signatures_valid_and_a_log_conflict_for_a_withheld_copy"]),
     ("a missing export reported as a pass",
      "    elif notes:\n", "    elif False:\n",

@@ -355,6 +355,21 @@ jobs:
         with:
           node-version: "20"
 
+      # The countersign page (prep/demos/two-party-v0/countersign): the built page's own scripts run in
+      # node. Each half of a signature broken alone, a record changed after the operator signed, and a
+      # second countersign must each be refused for its own reason; the page must name no network address.
+      - if: needs.gate.outputs.code == 'true'
+        name: countersign page — each half checked on its own, a changed record and a second countersign refused
+        run: node --test prep/demos/two-party-v0/countersign/test_countersign.mjs
+
+      # The job record end to end: the operator's notebook signs through tet-cli, the contact countersigns
+      # with the page's own code, and the check verifies both through tet-cli and names both sides.
+      - if: needs.gate.outputs.code == 'true'
+        name: job record — operator and contact each verified by tet-cli, both sides named
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/two-party-v0/countersign/test_jobrecord.py
+
       # The whole point of GET /chain: an agent cannot DERIVE the genesis hash, because tet-core
       # computes it from treasury configuration. This starts a real node, lets the SDK discover the
       # binding with TET_CHAIN_ID and TET_GENESIS_HASH UNSET — the signing step refuses to run if

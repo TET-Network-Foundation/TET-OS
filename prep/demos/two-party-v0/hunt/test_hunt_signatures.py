@@ -21,7 +21,7 @@ import twoparty as tp  # noqa: E402
 
 nb = tp.nb
 CHAIN = {"TET_CHAIN_ID": "tet-two-party-signature-cases",
-         "TET_GENESIS_HASH": hashlib.sha256(b"two-party signature cases").hexdigest()}
+         "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"two-party signature cases").hexdigest()}
 AGREED = tp.agreed_of(b"a made-up document", bytes(32))
 
 

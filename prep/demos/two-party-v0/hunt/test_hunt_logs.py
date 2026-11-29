@@ -23,7 +23,7 @@ import twoparty as tp  # noqa: E402
 from cli_count import MOST_RUNS, counting_cli  # noqa: E402
 
 nb = tp.nb
-CHAIN = {"TET_CHAIN_ID": "tet-two-party-log-tests", "TET_GENESIS_HASH": hashlib.sha256(b"log tests").hexdigest()}
+CHAIN = {"TET_CHAIN_ID": "tet-two-party-log-tests", "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"log tests").hexdigest()}
 OTHER_CHAIN = {"chain_id": "another-chain", "genesis_hash": hashlib.sha256(b"another chain").hexdigest()}
 AGREED = tp.agreed_of(b"a made-up document", bytes(range(32)))
 

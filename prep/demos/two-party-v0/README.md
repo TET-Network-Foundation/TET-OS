@@ -68,14 +68,29 @@ Changes in v0.3 (the record bytes and every signature are the same as in v0.2; o
   valid; ...`. Bytes that are not a v0 record print `RECORD: not a v0 record`, and `SIGNATURES:` then
   says what the two envelopes are over those bytes;
 - an `export-1` or `export-2` that is a file, not a folder, is a log conflict, not a missing export;
-- a genesis hash is read in one form only, 64 lowercase hex digits without `0x`, in the folder's
-  `chain.json`, in `--chain` and in each export's `chain.json`. Any other form (`0x` in front, capital
-  letters, another length) is refused, and the problem line names the form. tet-cli itself is more
-  lenient today: it takes capitals as the same chain and `0x` as another. This check is stricter on
-  purpose, so that two chains are the same exactly when their bytes are, and it does not guess what a
-  signer meant;
+- a genesis hash was read in one form only, 64 lowercase hex digits without `0x`; any other form was
+  refused. v0.4 changes this (below): a record made on a chain written as tet-core writes it, `0x` in
+  front, could not be checked at all under the v0.3 rule;
 - a JSON integer may have up to 4300 digits, the bound at which Python 3.11 and later (and so
   `notebook.py verify` there) already refuse to read one; a longer one is refused on every Python.
+
+Changes in v0.4 (the record bytes are the same; the chain form and a new job record with a countersign
+page):
+
+- **One form for a genesis hash inside the check: 64 lowercase hex digits, no `0x`.** Where the value
+  comes in (the folder's `chain.json`, `--chain`, each export's `chain.json`, a notebook's `chain.json`
+  read by `make`, `sign` and `append`), one leading `0x` is taken off, once. Anything else (`0X`, `0x`
+  twice, capital letters, another length, a character that is not hex) is refused, and the problem line
+  names the field and the form. Nothing is changed later. So `0x<hex>` and `<hex>` name one chain.
+- tet-cli is always given the genesis hash as `0x` + the 64 digits, the string tet-core derives
+  (`genesis_hash_for`) and binds into every signed pre-image. The `CHAIN:` line prints it that way, as
+  `GET /chain` does.
+- `make`, `sign` and `append` refuse a notebook whose `chain.json` does not write the hash `0x` + 64
+  lowercase hex: `notebook.py` signs with that file as written, so such a notebook's entries would be
+  bound to a string tet-core does not derive. Initialise a notebook with the hash as `GET /chain` gives it.
+  Folders made by v0.3 from a hash without `0x` are signed for that other string and now read invalid.
+- `countersign/`: a job record one operator signs and the site's contact countersigns in a browser,
+  offline, with no account. See `countersign/README.md`.
 
 ## Run the tests
 
@@ -201,8 +216,10 @@ What an independent checker needs to reach the same verdict lines, from the file
 1. **tet-cli and the chain.** `tet-cli agent verify --sig <envelope> --payload <file>` needs the chain
    in its environment: `TET_CHAIN_ID` set to `chain_id` and `TET_GENESIS_HASH` to `genesis_hash` from
    `chain.json` (an object with exactly those two string keys: `chain_id` 1 to 128 printable ASCII
-   characters without spaces; `genesis_hash` exactly 64 lowercase hex digits, no `0x`; any other form is
-   refused, even where tet-cli would take it). Without them it stops (exit 101), and under another chain it refuses every envelope.
+   characters without spaces; `genesis_hash` 64 lowercase hex digits, with or without one leading `0x`;
+   any other form is refused, even where tet-cli would take it). Give tet-cli the genesis hash as
+   `0x` followed by the 64 digits, whichever way `chain.json` writes it: that is the string tet-core binds
+   into every signature. Without them it stops (exit 101), and under another chain it refuses every envelope.
    tet-cli checks each half against the public key the envelope carries, and that the key id it names
    is that key's; it prints `FAIL: <reason>` and exits non-zero when it refuses. It does not need the
    network for `verify`.

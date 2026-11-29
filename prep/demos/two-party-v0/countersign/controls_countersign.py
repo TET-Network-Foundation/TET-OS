@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Negative controls for the countersign page and the job record check (v0.4). Each control takes ONE
+check out of a scratch copy, and every test it names must then FAIL by its assertion. The unbroken copy
+must pass every named test first. Nothing in the repository is changed.
+
+    TET_CLI=/path/to/tet-cli python3 prep/demos/two-party-v0/countersign/controls_countersign.py
+
+Exit 0 only if every control made each of its tests fail.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEMO = os.path.dirname(HERE)
+ROOT = os.path.normpath(os.path.join(DEMO, "..", "..", ".."))
+JS = "countersign.js"
+PY = "jobrecord.py"
+
+# (what the control does, file, old text (found once), new text, tests that must fail).
+# Tests ending in .mjs-test are node test names; the others are test_jobrecord.JobRecord methods.
+CONTROLS = [
+    ("the Ed25519 half is not verified", JS,
+     "      half.ed.ok = await subtle.verify({ name: \"Ed25519\" }, key, sig, msg);",
+     "      half.ed.ok = true;",
+     ["the operator's Ed25519 half alone broken: shown not valid, the other half valid, nothing signed",
+      "the contact's Ed25519 half alone broken in a countersigned file: that half not valid, the rest valid"]),
+    ("the ML-DSA-44 half is not verified", JS,
+     "      half.ml.ok = pqc.verify(env.tet.agent_mldsa44_pubkey_b64, ml[0].sig, msg) === true;",
+     "      half.ml.ok = true;",
+     ["the operator's ML-DSA-44 half alone broken: shown not valid, the other half valid, nothing signed",
+      "the contact's ML-DSA-44 half alone broken in a countersigned file: that half not valid, the rest valid"]),
+    ("an envelope's own copy of the record is not compared with the record", JS,
+     "  if (!equalBytes(b64dec(env.payload, `${what}: payload`), record)) throw new Refused(`${what}: is over other bytes than this record`);\n",
+     "",
+     ["a record changed after the operator signed is refused, whether or not the envelope's copy was changed too",
+      "test_a_record_changed_after_the_operator_signed"]),
+    ("the page signs a file that is already countersigned", JS,
+     "  if (env && env.format === FORMAT) throw new Refused(",
+     "  if (false) throw new Refused(",
+     ["a second countersign: the page will not sign a countersigned file, and a file with two contacts is refused",
+      "test_a_second_countersign"]),
+    ("the page signs again beside a countersigned file", JS,
+     "  if (already.length) {", "  if (false) {",
+     ["a second countersign: the page will not sign a countersigned file, and a file with two contacts is refused",
+      "test_a_second_countersign"]),
+    ("the page reads a countersigned file with fields beyond one contact", JS,
+     ' || Object.keys(f).sort().join() !== "contact,format,operator,record"', "",
+     ["a second countersign: the page will not sign a countersigned file, and a file with two contacts is refused"]),
+    ("the operator's key ids are not compared with the record's", JS,
+     "  if (operator.ed.ok && operator.ed.keyid !== rec[\"op.ed\"])",
+     "  if (false)",
+     ["an operator envelope made by another key than the record names: each half named, nothing signed"]),
+    ("the page countersigns with the operator's own key", JS,
+     '  if (key.pin[0] === h.rec["op.ed"] || key.pin[1] === h.rec["op.ml"]) throw', "  if (false) throw",
+     ["the operator's key cannot countersign its own record"]),
+    ("two countersigned files in one folder are not refused", PY,
+     "    elif len(names) > 1:\n", "    elif False:\n",
+     ["test_a_second_countersign"]),
+    ("a countersign made with the operator's key is not refused", PY,
+     "    if ct_pin[0] == op_pin[0] or ct_pin[1] == op_pin[1]:\n", "    if False:\n",
+     ["test_a_countersign_made_with_the_operators_key_is_refused"]),
+    ("the payload type of an envelope is not compared", PY,
+     "    if env.get(\"payloadType\") != payload_type:\n", "    if False:\n",
+     ["test_a_contact_signature_under_the_operators_payload_type_is_refused"]),
+    ("the countersigned file's record is not compared with record.bin", PY,
+     "    if inner != record:\n", "    if inner is None:\n",
+     ["test_a_record_changed_after_the_operator_signed"]),
+    ("the log's SHA-256 is not compared", PY,
+     '        if got != rec["log.sha256"]:\n', "        if False:\n",
+     ["test_a_log_file_changed_after_signing"]),
+    ("--pin-contact is not compared", PY,
+     "    if ct_pin_given and ct_pin != tuple(ct_pin_given):\n", "    if False:\n",
+     ["test_pins_kept_outside_the_folder_are_compared"]),
+    ("a folder with no countersign passes", PY,
+     '        problems.append("contact: not countersigned: no countersigned.json in the folder")\n', "        pass\n",
+     ["test_a_folder_not_countersigned_yet_is_not_a_pass"]),
+]
+
+
+def scratch(t):
+    """A copy of the demo at the same depth, with the repository's other parts linked, not copied."""
+    d = os.path.join(t, "prep", "demos", "two-party-v0")
+    os.makedirs(d)
+    for n in ("twoparty.py", "samples.py", "sample_clock.py"):
+        shutil.copy(os.path.join(DEMO, n), d)
+    shutil.copytree(HERE, os.path.join(d, "countersign"), ignore=shutil.ignore_patterns("__pycache__"))
+    for n in ("tools", "tet-agent-sdk", "tet-core"):
+        os.symlink(os.path.join(ROOT, n), os.path.join(t, n))
+    return os.path.join(d, "countersign")
+
+
+def run(c, tests):
+    """{test name: "pass" | "fail" | "error"} for the tests named."""
+    got = {}
+    node = [x for x in tests if not x.startswith("test_")]
+    py = [x for x in tests if x.startswith("test_")]
+    if node:
+        r = subprocess.run(["node", "--test", "--test-reporter=tap", os.path.join(c, "test_countersign.mjs")],
+                           capture_output=True, text=True, timeout=600)
+        for x in node:
+            if re.search(rf"^ok \d+ - {re.escape(x)}$", r.stdout, re.M):
+                got[x] = "pass"
+            elif re.search(rf"^not ok \d+ - {re.escape(x)}$", r.stdout, re.M):
+                got[x] = "fail"
+            else:
+                got[x] = "error"
+    if py:
+        r = subprocess.run([sys.executable, "-m", "unittest", "-v"] + [f"test_jobrecord.JobRecord.{x}" for x in py],
+                           cwd=c, capture_output=True, text=True, timeout=1200)
+        for x in py:
+            if re.search(rf"^FAIL: {re.escape(x)} ", r.stderr, re.M):
+                got[x] = "fail"
+            elif re.search(rf"^ERROR: {re.escape(x)} ", r.stderr, re.M):
+                got[x] = "error"
+            elif re.search(rf"^{re.escape(x)} .*\.\.\. ok$", r.stderr, re.M):
+                got[x] = "pass"
+            else:
+                got[x] = "error"
+    return got
+
+
+def main():
+    t = tempfile.mkdtemp(prefix="countersign-control-")
+    try:
+        all_tests = sorted({x for c in CONTROLS for x in c[4]})
+        got = run(scratch(os.path.join(t, "clean")), all_tests)
+        if set(got.values()) != {"pass"}:
+            print("the unbroken copy does not pass the controlled tests:", {k: v for k, v in got.items() if v != "pass"})
+            return 2
+        bad = 0
+        for i, (what, fname, old, new, tests) in enumerate(CONTROLS):
+            c = scratch(os.path.join(t, str(i)))
+            path = os.path.join(c, fname)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            if text.count(old) != 1:
+                print(f"CONTROL BROKEN  {what}: the text to change is found {text.count(old)} times")
+                bad += 1
+                continue
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text.replace(old, new))
+            for x, v in run(c, tests).items():
+                ok = v == "fail"
+                bad += not ok
+                print(f"{'fails as it must' if ok else 'DOES NOT FAIL AS IT MUST (' + v + ')'}  {what}: {x}")
+        print(f"{len(CONTROLS)} controls, {sum(len(c[4]) for c in CONTROLS)} test runs, {bad} not failing as they must")
+        return 1 if bad else 0
+    finally:
+        shutil.rmtree(t)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

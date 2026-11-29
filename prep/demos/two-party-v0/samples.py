@@ -55,7 +55,7 @@ import sample_clock  # noqa: E402
 
 nb = tp.nb
 CHAIN = {"TET_CHAIN_ID": "tet-two-party-samples",
-         "TET_GENESIS_HASH": hashlib.sha256(b"two-party samples, a made-up chain").hexdigest()}
+         "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"two-party samples, a made-up chain").hexdigest()}
 FILES = {"record.bin", "sig-a.json", "sig-b.json", "pin-1.txt", "pin-2.txt", "chain.json", "WHAT.txt"}
 EXPORTS = ("export-1", "export-2")
 # tet-cli agent verify's own words when one half is bad and the other is valid, and when the record's

@@ -251,20 +251,39 @@ def parse_pin(b, shown):
 
 
 def genesis_form_problem(g):
-    """Why g is not the one form of a genesis hash this check reads, 64 lowercase hex digits without 0x,
-    naming the form it has; None when it is that form. tet-cli today also takes capitals, and reads 0x as
-    another chain; this check takes neither and does not guess what a signer meant."""
+    """Why g, a genesis hash as it came in from a chain or another tool, is not 64 lowercase hex digits
+    after one leading "0x" is taken off, naming the form it has; None when it is. Nothing else is taken
+    off or changed: capitals, "0X", a second "0x" or spaces are refused here, never fixed up later."""
     if not is_type(g, str):
         return "is not a string"
-    if HEX64.fullmatch(g):
+    h = g[2:] if g.startswith("0x") else g
+    if HEX64.fullmatch(h):
         return None
-    if g[:2] in ("0x", "0X"):
-        return "starts with 0x"
-    if len(g) != 64:
-        return f"is {len(g)} characters long, not 64"
-    if re.fullmatch(r"[0-9a-fA-F]{64}", g):
+    if g != h and h[:2] in ("0x", "0X"):
+        return "starts with 0x twice; one 0x is taken off, no more"
+    if h[:2] == "0X":
+        return "starts with 0X, not 0x"
+    if len(h) != 64:
+        return f"is {len(h)} characters long after the 0x is taken off, not 64" if g != h else f"is {len(g)} characters long, not 64"
+    if re.fullmatch(r"[0-9a-fA-F]{64}", h):
         return "is written with capital letters"
     return "holds a character that is not a hex digit"
+
+
+GENESIS_RULE = "this check reads 64 lowercase hex digits, with or without one leading 0x"
+
+
+def genesis_in(g):
+    """The one form a genesis hash has inside this check: 64 lowercase hex digits, no 0x. Call only
+    after genesis_form_problem(g) is None. This is the one place a 0x is taken off."""
+    return g[2:] if g.startswith("0x") else g
+
+
+def tet_cli_chain(chain_id, genesis):
+    """The environment tet-cli signs and verifies under. tet-core binds the genesis hash into every
+    signed pre-image as the string it derives, "0x" + 64 lowercase hex (genesis.rs genesis_hash_for), so
+    that is the string given to tet-cli whatever form the hash came in."""
+    return {"TET_CHAIN_ID": chain_id, "TET_GENESIS_HASH": "0x" + genesis}
 
 
 def parse_chain(b, shown):
@@ -275,8 +294,23 @@ def parse_chain(b, shown):
         raise Refused(f'{shown}: "chain_id" is not 1 to 128 printable ASCII characters')
     why = genesis_form_problem(c["genesis_hash"])
     if why:
-        raise ChainForm(f'{shown}: "genesis_hash" {why}; this check reads one form only: 64 lowercase hex digits, no 0x')
-    return {"TET_CHAIN_ID": c["chain_id"], "TET_GENESIS_HASH": c["genesis_hash"]}
+        raise ChainForm(f'{shown}: "genesis_hash" {why}; {GENESIS_RULE}')
+    return tet_cli_chain(c["chain_id"], genesis_in(c["genesis_hash"]))
+
+
+def notebook_chain(d):
+    """The chain a notebook signs for, read through read_input(). notebook.py hands its chain.json to
+    tet-cli as written, so a notebook whose genesis hash is not written "0x" + 64 lowercase hex signs its
+    entries for a string tet-core does not derive; such a notebook is refused by name, not signed for."""
+    path = os.path.join(d, "chain.json")
+    shown = os.path.join(os.path.basename(os.path.normpath(d)), "chain.json")
+    b = read_input(path, shown, "record")
+    env = parse_chain(b, shown)
+    if json.loads(b)["genesis_hash"] != env["TET_GENESIS_HASH"]:
+        raise Refused(f'{shown}: "genesis_hash" is not written 0x + 64 lowercase hex digits; notebook.py signs '
+                      "with it as written, which is not the string tet-core binds; init the notebook with the "
+                      "genesis hash as GET /chain gives it")
+    return env
 
 
 def parse_text(b, shown):
@@ -600,6 +634,8 @@ def next_position(d):
 def make(dir1, dir2, agreed, summary, permit=None):
     """The record two notebooks would agree on now: both pins, each side's next position. permit is
     (folder holding it, permit id) or None."""
+    if notebook_chain(dir1) != notebook_chain(dir2):
+        raise Refused("record: the two notebooks sign for two different chains")
     sides = sorted([dir1, dir2], key=lambda d: pin_of(d)[0])
     rec = {}
     for p, d in zip(("a", "b"), sides):
@@ -673,6 +709,7 @@ def sign(d, record, scratch, peer_pin, agreed, summary, permit):
     this notebook at the position it is at now, names the counterparty this side pinned, carries the
     agreed hash this side computed, the summary this side was given and the permit this side means
     (None, or ("me" | "them", permit id)), and the position is not reserved for another record."""
+    notebook_chain(d)
     rec = decode(record)
     me = party_of(rec, pin_of(d))
     if me is None:
@@ -742,7 +779,7 @@ def append(d, record, sigs, peer_pin):
     them = "b" if me == "a" else "a"
     if (rec[them + ".ed"], rec[them + ".ml"]) != tuple(peer_pin):
         raise Refused("append: the record does not name the pinned counterparty")
-    cenv = nb.chain_env(d)
+    cenv = notebook_chain(d)
     for p, pin in ((me, pin_of(d)), (them, tuple(peer_pin))):
         why = signature_problem(record, sigs[p], pin, cenv)
         if why:

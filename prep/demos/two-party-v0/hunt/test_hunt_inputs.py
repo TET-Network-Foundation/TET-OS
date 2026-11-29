@@ -96,8 +96,13 @@ class HandedOverInputs(unittest.TestCase):
         finally:
             m.close()
         cls.honest = os.path.join(cls.set, "honest")
-        record, _, pins, _, _ = samples.read_folder(cls.honest)
-        cls.p1 = tp.party_of(tp.decode(record), pins[0])  # the party letter of pin-1.txt
+        # Read directly, not through the check's door for chain.json, so a control that changes that door
+        # still reaches the tests' assertions.
+        with open(os.path.join(cls.honest, "record.bin"), "rb") as f:
+            record = f.read()
+        with open(os.path.join(cls.honest, "pin-1.txt"), "rb") as f:
+            pin1 = tp.parse_pin(f.read(), "pin-1.txt")
+        cls.p1 = tp.party_of(tp.decode(record), pin1)  # the party letter of pin-1.txt
         cls.list_seq = len(os.listdir(os.path.join(cls.set, "reading-list", "export-1", "records"))) // 2
 
     @classmethod
@@ -316,15 +321,20 @@ class HandedOverInputs(unittest.TestCase):
                 self.assertEqual((rc, err), (0, ""), out)
                 self.assertIn("LOGS: as promised", out)
 
-    def test_a_genesis_hash_in_any_form_but_64_lowercase_hex_is_refused_naming_its_form(self):
+    def test_a_genesis_hash_is_read_with_one_0x_taken_off_and_any_other_form_refused_naming_it(self):
         lower = "ab" * 32
-        self.assertEqual(tp.parse_chain(('{"chain_id": "c", "genesis_hash": "%s"}' % lower).encode(), "chain.json"),
-                         {"TET_CHAIN_ID": "c", "TET_GENESIS_HASH": lower})
-        tail = "; this check reads one form only: 64 lowercase hex digits, no 0x"
-        for g, form in (("0x" + lower, "starts with 0x"), ("0X" + lower, "starts with 0x"),
-                        ("0x" + lower.upper(), "starts with 0x"), (lower.upper(), "is written with capital letters"),
+        for g in (lower, "0x" + lower):
+            with self.subTest(g=g):
+                self.assertEqual(tp.parse_chain(('{"chain_id": "c", "genesis_hash": "%s"}' % g).encode(), "chain.json"),
+                                 {"TET_CHAIN_ID": "c", "TET_GENESIS_HASH": "0x" + lower})
+        tail = "; this check reads 64 lowercase hex digits, with or without one leading 0x"
+        for g, form in (("0X" + lower, "starts with 0X, not 0x"), ("0x0x" + lower, "starts with 0x twice; one 0x is taken off, no more"),
+                        ("0x0X" + lower, "starts with 0x twice; one 0x is taken off, no more"),
+                        ("0x" + lower.upper(), "is written with capital letters"), (lower.upper(), "is written with capital letters"),
                         ("aB" * 32, "is written with capital letters"), (lower[:-2], "is 62 characters long, not 64"),
-                        (lower + "00", "is 66 characters long, not 64"), ("0x12", "starts with 0x"),
+                        ("0x" + lower[:-2], "is 62 characters long after the 0x is taken off, not 64"),
+                        (lower + "00", "is 66 characters long, not 64"), ("0x12", "is 2 characters long after the 0x is taken off, not 64"),
+                        (" " + lower, "is 65 characters long, not 64"), ("x" + lower, "is 65 characters long, not 64"),
                         ("g" + lower[1:], "holds a character that is not a hex digit")):
             with self.subTest(g=g):
                 # Any outcome but this refusal is a failure of the assertion, never an error.
@@ -346,30 +356,76 @@ class HandedOverInputs(unittest.TestCase):
         # tet-cli verifies under capitals too, so an exact comparison with the exports would accuse both
         # honest parties. One form only: the folder's chain.json is refused, and nothing is verified.
         d = self.copy("genesis-capitals")
-        self.rewrite_genesis(os.path.join(d, "chain.json"), str.upper)
+        self.rewrite_genesis(os.path.join(d, "chain.json"), lambda g: "0x" + g[2:].upper())
         out = self.assertRefusedCleanly(d, problem=(
-            'chain.json: "genesis_hash" is written with capital letters; this check reads one form only: '
-            "64 lowercase hex digits, no 0x"), runs=0)
+            'chain.json: "genesis_hash" is written with capital letters; this check reads 64 lowercase hex '
+            "digits, with or without one leading 0x"), runs=0)
         self.assertIn("SIGNATURES: not checked", out)
         self.assertNotIn("conflict", out)
 
-    def test_an_export_chain_json_with_0x_is_refused_naming_the_form(self):
+    def test_an_export_chain_json_with_0x_twice_is_refused_naming_the_form(self):
         d = self.copy("genesis-0x-export")
         self.rewrite_genesis(os.path.join(d, "export-1", "chain.json"), lambda g: "0x" + g)
         out = self.assertRefusedCleanly(d, problem=(
-            f'{self.p1}: log: export-1/chain.json: "genesis_hash" starts with 0x; this check reads one form '
-            "only: 64 lowercase hex digits, no 0x"))
+            f'{self.p1}: log: export-1/chain.json: "genesis_hash" starts with 0x twice; one 0x is taken off, '
+            "no more; this check reads 64 lowercase hex digits, with or without one leading 0x"))
         self.assertIn("SIGNATURES: valid\n", out)
         self.assertIn(f"LOGS: not checked at {self.p1}: the export's chain.json is not in the one form this check reads\n", out)
+
+    def test_a_genesis_hash_with_or_without_0x_names_one_chain(self):
+        # The samples are made on a chain written as tet-core writes it, 0x + hex. The same hash written
+        # without 0x, in the folder's chain.json and in one export's, is the same chain: as promised.
+        d = self.copy("genesis-bare")
+        self.rewrite_genesis(os.path.join(d, "chain.json"), lambda g: g[2:])
+        self.rewrite_genesis(os.path.join(d, "export-1", "chain.json"), lambda g: g[2:])
+        rc, out, err, _ = run("check", d)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertIn("SIGNATURES: valid\n", out)
+        self.assertIn("LOGS: as promised", out)
+
+    def test_a_record_made_on_a_chain_written_as_tet_core_writes_it_checks_valid(self):
+        # tet-core writes a genesis hash 0x + 64 lowercase hex (genesis_hash_for) and notebook.py init keeps
+        # it as given; the sample notebooks are made that way. Such a record must check as promised, and
+        # so must the same folder checked under a --chain kept outside that is written without the 0x.
+        with open(os.path.join(self.honest, "chain.json")) as f:
+            g = json.load(f)["genesis_hash"]
+        self.assertRegex(g, r"\A0x[0-9a-f]{64}\Z")
+        outside = os.path.join(tempfile.mkdtemp(dir=self.t), "chain.json")
+        with open(outside, "w") as f:
+            json.dump({"chain_id": samples.CHAIN["TET_CHAIN_ID"], "genesis_hash": g[2:]}, f)
+        for more in ((), ("--chain", outside)):
+            with self.subTest(more=more):
+                rc, out, err, _ = run("check", self.honest, *more)
+                self.assertEqual((rc, err), (0, ""), out)
+                self.assertIn("SIGNATURES: valid\n", out)
+                self.assertIn("LOGS: as promised", out)
+
+    def test_a_notebook_whose_genesis_hash_is_written_without_0x_is_not_signed_for(self):
+        # notebook.py signs with its chain.json as written; without the 0x its entries would be bound to a
+        # string tet-core does not derive. make() refuses it by name, before anything is signed.
+        m = samples.Maker(tempfile.mkdtemp(dir=self.t))
+        try:
+            path = os.path.join(m.A, "chain.json")
+            self.rewrite_genesis(path, lambda g: g[2:])
+            try:
+                tp.make(m.A, m.B, "00" * 32, "inputs: box 3 handed over")
+                got = "made"
+            except tp.Refused as e:
+                got = str(e)
+            self.assertEqual(got, os.path.basename(m.A) + '/chain.json: "genesis_hash" is not written 0x + 64 '
+                             "lowercase hex digits; notebook.py signs with it as written, which is not the string "
+                             "tet-core binds; init the notebook with the genesis hash as GET /chain gives it")
+        finally:
+            m.close()
 
     def test_an_export_chain_json_in_capitals_is_not_checked_and_not_called_a_conflict(self):
         # tet-cli reads capitals as the same chain, so the party's log may be honest: nothing in the export
         # was walked, and the verdict says that, not that the log disagrees with the record.
         d = self.copy("genesis-capitals-export")
-        self.rewrite_genesis(os.path.join(d, "export-1", "chain.json"), str.upper)
+        self.rewrite_genesis(os.path.join(d, "export-1", "chain.json"), lambda g: "0x" + g[2:].upper())
         out = self.assertRefusedCleanly(d, problem=(
             f'{self.p1}: log: export-1/chain.json: "genesis_hash" is written with capital letters; this check '
-            "reads one form only: 64 lowercase hex digits, no 0x"))
+            "reads 64 lowercase hex digits, with or without one leading 0x"))
         self.assertIn("SIGNATURES: valid\n", out)
         self.assertIn(f"LOGS: not checked at {self.p1}: the export's chain.json is not in the one form this check reads\n", out)
         self.assertNotIn("conflict", out)

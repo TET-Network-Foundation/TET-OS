@@ -22,7 +22,7 @@ sys.path.insert(0, HERE)
 import twoparty as tp  # noqa: E402
 
 nb = tp.nb
-CHAIN = {"TET_CHAIN_ID": "tet-two-party-sketch", "TET_GENESIS_HASH": hashlib.sha256(b"two-party sketch").hexdigest()}
+CHAIN = {"TET_CHAIN_ID": "tet-two-party-sketch", "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"two-party sketch").hexdigest()}
 DOCUMENT = b"hand-over of box 7, lid sealed"
 RANDOM = bytes(range(32))  # a fixed test value; a real one comes from tp.new_random_value()
 AGREED = tp.agreed_of(DOCUMENT, RANDOM)
