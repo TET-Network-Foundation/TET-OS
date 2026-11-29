@@ -182,6 +182,15 @@ class LiveCheck(unittest.TestCase):
         self.assertEqual((status, j["error"]), (413, "too-many-files"), j)
         self.assertEqual(j["detail"], "the folder holds 17 files; at most 16 are read")
 
+    def test_two_names_that_differ_only_in_capitals_get_a_plain_sentence(self):
+        # a whole, VALID record plus one more name that folds onto one of its own: every earlier check passes
+        status, j, _ = self.c.request("POST", "/api/live/check", json.dumps(
+            {"files": dict(self.cs, **{"RECORD.BIN": self.cs["record.bin"]}), "label": "site"}).encode())
+        self.assertEqual((status, j["error"]), (400, "same-name"), j)
+        self.assertEqual(j["detail"], "the folder holds two files whose names differ only in capital letters (RECORD.BIN "
+                         "and record.bin); this computer cannot keep both, so the folder is not checked. Ask the sender "
+                         "for the folder again")
+
 
 if __name__ == "__main__":
     unittest.main()

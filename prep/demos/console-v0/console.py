@@ -630,6 +630,13 @@ class Console:
             raise Refused(400, "body", "no files")
         if len(files) > LIVE_MAX_FILES:
             raise Refused(413, "too-many-files", f"the folder holds {len(files)} files; at most {LIVE_MAX_FILES} are read")
+        seen = {}
+        for n in sorted(x for x in files if isinstance(x, str)):
+            if fold_name(n) in seen:
+                raise Refused(400, "same-name", f"the folder holds two files whose names differ only in capital letters "
+                              f"({seen[fold_name(n)]} and {n}); this computer cannot keep both, so the folder is not "
+                              f"checked. Ask the sender for the folder again")
+            seen[fold_name(n)] = n
         scratch = tempfile.mkdtemp(prefix="live-check-")
         try:
             d = os.path.join(scratch, "record")

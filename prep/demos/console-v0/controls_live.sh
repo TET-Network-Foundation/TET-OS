@@ -8,11 +8,12 @@
 # Exit 0 only if every control made its guard fail and the tree is clean again.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
-[ -z "$(git status --porcelain -- prep/demos/console-v0 prep/demos/operator-kit-v0)" ] || { echo "tree not clean"; exit 2; }
+[ -z "$(git status --porcelain -- prep/demos/console-v0 prep/demos/operator-kit-v0 prep/demos/two-party-v0/countersign)" ] || { echo "tree not clean"; exit 2; }
 K=prep/demos/operator-kit-v0/watch.py
 C=prep/demos/console-v0/console.py
 J=prep/demos/console-v0/live.js
 TW="python3 -I prep/demos/operator-kit-v0/test_watch.py"
+JR=prep/demos/two-party-v0/countersign/jobrecord.py
 TL="python3 -I prep/demos/console-v0/test_live.py"
 TB="node prep/demos/console-v0/live_browser_check.mjs"
 bad=0 n=0
@@ -35,7 +36,7 @@ control() {  # name file perl-expression test-command
   rm -f "$file.orig" "/tmp/controls_live.$$.log"
   git checkout -q -- "$file"
 }
-control "watcher: signs a log again (no once check)" $K 's/if self\.signed\(digest\):/if False:/' "$TW"
+control "watcher: signs a log again (no once check)" $K 's/if self\.signed\(digest, name\):/if False:/' "$TW"
 control "watcher: rule 1 off (no end line needed)" $K 's/return b\.endswith\(b"\\n"\) and END_LINE[^\n]*/return True/' "$TW"
 control "watcher: rule 2 off (signs on first sight)" $K 's/if before != ident:/if False:/' "$TW"
 control "watcher: scan bound off" $K 's/todo, rest = order\[:self\.max\], /todo, rest = order, /' "$TW"
@@ -59,6 +60,13 @@ control "watcher: no check that the folder is still the one opened" $K 's/if now
 control "watcher: the folder read by its path, not by the handle opened at start" $K 's/if now is None or \(now\.st_dev, now\.st_ino\) != \(held\.st_dev, held\.st_ino\):/if False:/; s/os\.scandir\(self\.dir\)/os.scandir(self.folder)/; s/os\.lstat\(name, dir_fd=self\.dir\)/os.lstat(os.path.join(self.folder, name))/; s/os\.open\(name, (os\.O_RDONLY[^,]*), dir_fd=self\.dir\)/os.open(os.path.join(self.folder, name), $1)/' "$TW Watch.test_the_watched_folder_replaced_by_a_link_is_not_read"
 control "watcher: a file system error ends the watcher" $K 's/        try:\n            return self\.scan\(\)\n        except OSError as e:\n[^\n]*\n            return 0\n/        return self.scan()\n/' "$TW"
 control "watcher: a signing timeout ends the watcher" $K 's/            except subprocess\.TimeoutExpired:[^\n]*\n[^\n]*\n                return 0\n//' "$TW Watch.test_a_signing_tool_that_times_out_ends_with_a_line_and_the_log_is_signed_later"
+control "watcher: a really slow tet-cli ends the watcher" $K 's/            except subprocess\.TimeoutExpired:[^\n]*\n[^\n]*\n                return 0\n//' "$TW Watch.test_a_really_slow_tet_cli_is_stopped_with_a_line_and_the_log_is_signed_later"
+control "jobrecord: the page builder has no timeout" $JR 's/,\n\s*timeout=BUILD_TIMEOUT\)/)/' "$TW Watch.test_a_page_builder_that_hangs_is_stopped_with_a_line_and_the_log_is_signed_later"
+control "watcher: the outbox not checked against the one opened at start" $K 's/if \(now\.st_dev, now\.st_ino\) != \(held\.st_dev, held\.st_ino\):\n(\s*self\.out\(f"pass: \{self\.outbox\})/if False:\n$1/' "$TW Watch.test_an_outbox_moved_away_and_replaced_signs_nothing_and_says_so"
+control "watcher: a half folder left by a stop is not set aside at start" $K 's/        for n in sorted\(os\.listdir\(self\.obox\)\):.*?that log is signed again"\)\n//s' "$TW Watch.test_a_stop_while_signing_is_named_at_the_next_start_and_the_log_is_signed_exactly_once"
+control "watcher: after a stop the log is signed twice (no once check)" $K 's/if self\.signed\(digest, name\):/if False:/' "$TW Watch.test_a_stop_while_signing_is_named_at_the_next_start_and_the_log_is_signed_exactly_once"
+control "watcher: an entry that is not a whole record stops a log silently" $K 's/                if not self\.whole\(n\):\n[^\n]*\n[^\n]*\n//' "$TW Watch.test_an_entry_named_by_the_digest_that_is_not_a_whole_record_is_named_on_a_line"
+control "server: names that differ only in capitals are not caught" $C 's/            if fold_name\(n\) in seen:/            if False:/' "$TL LiveCheck.test_two_names_that_differ_only_in_capitals_get_a_plain_sentence"
 control "watcher: hard links not refused" $K 's/if st\.st_nlink != 1:/if False:/; s/ or fst\.st_nlink != 1//' "$TW"
 if [ -n "${PLAYWRIGHT_DIR:-}" ]; then
   control "page: a folder is checked once, never again when it changes" $J 's/if \(r\.checked !== read\.fp\) await check/if (r.checked === null) await check/' "$TB"
@@ -69,6 +77,6 @@ if [ -n "${PLAYWRIGHT_DIR:-}" ]; then
 else
   echo "PLAYWRIGHT_DIR not set: the five page controls did not run"; bad=$((bad + 1))
 fi
-[ -z "$(git status --porcelain -- prep/demos/console-v0 prep/demos/operator-kit-v0)" ] || { echo "tree not clean after the controls"; bad=$((bad + 1)); }
+[ -z "$(git status --porcelain -- prep/demos/console-v0 prep/demos/operator-kit-v0 prep/demos/two-party-v0/countersign)" ] || { echo "tree not clean after the controls"; bad=$((bad + 1)); }
 echo "$n controls, $bad wrong"
 [ "$bad" -eq 0 ]

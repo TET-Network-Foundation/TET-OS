@@ -6,6 +6,7 @@
 
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -190,6 +191,115 @@ class Watch(unittest.TestCase):
         self.assertIn("not signed: a.log: the signing tool took too long and was stopped; tried again next pass", self.lines)
         self.assertEqual(w.one_pass(), 1, "the next pass signs it with the real tool")
         self.assertEqual(len(self.records()), 1)
+
+    def slow(self, tool, real, real_tool_env):
+        """A wrapper for tool that, while the flag file exists, becomes `sleep 30` for one call (`exec`, so the
+        stop reaches the sleep itself and nothing is left running); otherwise it runs the real tool."""
+        flag, path = os.path.join(self.t, f"slow-{tool}"), os.path.join(self.t, f"slow-bin-{tool}", tool)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\ncase "$1 $2" in {real}) [ -f "{flag}" ] && exec sleep 30;; esac\nexec "${real_tool_env}" "$@"\n')
+        os.chmod(path, 0o755)
+        write(flag, b"")
+        self.addCleanup(lambda: os.path.exists(flag) and os.remove(flag))
+        return path, flag
+
+    def env(self, **kv):
+        old = {k: os.environ.get(k) for k in kv}
+        os.environ.update(kv)
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+
+    def test_a_really_slow_tet_cli_is_stopped_with_a_line_and_the_log_is_signed_later(self):
+        # the real make and the real tet-cli, behind a wrapper that hangs in `agent sign`; only the bound is shorter
+        cli, flag = self.slow("tet-cli", '"agent sign"', "REAL_TET_CLI")
+        self.env(TET_CLI=cli, REAL_TET_CLI=os.path.abspath(jr.tp.cli()))
+        old, watch.jr.nb.CLI_TIMEOUT = watch.jr.nb.CLI_TIMEOUT, 2
+        self.addCleanup(setattr, watch.jr.nb, "CLI_TIMEOUT", old)
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        t0 = watch.time.monotonic()
+        self.assertEqual(w.one_pass(), 0)
+        self.assertLess(watch.time.monotonic() - t0, 20, "stopped at the bound, not after the 30 s sleep")
+        self.assertIn("not signed: a.log: the signing tool took too long and was stopped; tried again next pass", self.lines)
+        self.assertEqual(self.records(), [], "nothing half made is left")
+        os.remove(flag)
+        self.assertEqual(w.one_pass(), 1, "the next pass signs it")
+        self.assertEqual(len(self.records()), 1)
+
+    def test_a_page_builder_that_hangs_is_stopped_with_a_line_and_the_log_is_signed_later(self):
+        node, flag = self.slow("node", "*build_page.mjs*", "REAL_NODE")
+        self.env(REAL_NODE=shutil.which("node"), PATH=os.path.dirname(node) + os.pathsep + os.environ["PATH"])
+        old, watch.jr.BUILD_TIMEOUT = watch.jr.BUILD_TIMEOUT, 2
+        self.addCleanup(setattr, watch.jr, "BUILD_TIMEOUT", old)
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        self.assertEqual(w.one_pass(), 0)
+        self.assertIn("not signed: a.log: build_page.mjs (node) gave no answer in 2 s and was stopped; countersign.html "
+                      "was not written; tried again next pass", self.lines)
+        self.assertEqual(self.records(), [])
+        os.remove(flag)
+        self.assertEqual(w.one_pass(), 1)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_an_outbox_moved_away_and_replaced_signs_nothing_and_says_so(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 1)
+        os.rename(self.outbox, self.outbox + ".sent")
+        os.makedirs(self.outbox)  # an empty folder where the outbox was: it remembers nothing
+        write(os.path.join(self.logs, "c.log"), LOG.replace(b"J-1", b"J-3"))
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertIn(f"pass: {self.outbox} is no longer the outbox opened at start (moved or replaced); nothing signed",
+                      self.lines)
+        self.assertEqual(self.records(), [])
+        self.assertEqual(len(os.listdir(self.outbox + ".sent")), 1)
+
+    def test_a_stop_while_signing_is_named_at_the_next_start_and_the_log_is_signed_exactly_once(self):
+        # the real watcher process, stopped with SIGTERM while tet-cli signs (its default: no clean-up runs)
+        cli, flag = self.slow("tet-cli", '"agent sign"', "REAL_TET_CLI")
+        env = dict(os.environ, TET_CLI=cli, REAL_TET_CLI=os.path.abspath(jr.tp.cli()))
+        write(os.path.join(self.logs, "a.log"), LOG)
+        p = watch.subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "watch.py"), self.logs, "--notebook", self.A,
+                                    "--outbox", self.outbox, "--every", "0.2"], env=env, start_new_session=True,
+                                   stdout=watch.subprocess.DEVNULL)
+        try:
+            for _ in range(300):
+                part = [n for n in os.listdir(self.outbox) if n.startswith(watch.PART)] if os.path.isdir(self.outbox) else []
+                if part and os.path.exists(os.path.join(self.outbox, part[0], "record.bin")):
+                    break
+                watch.time.sleep(0.1)
+            self.assertTrue(part, "signing had started")
+        finally:
+            os.killpg(p.pid, signal.SIGTERM)  # the watcher and the sleep in its tet-cli, by this group only
+            p.wait()
+        os.remove(flag)
+        half = part[0]
+        w = self.watcher()  # the next start
+        (aside,) = [n for n in os.listdir(self.outbox) if n.startswith("stopped-")]
+        self.assertEqual(self.lines[1:], [f"outbox: {half} was left half made when the watcher was stopped while signing; "
+                                          f"moved to {aside}; that log is signed again"])
+        self.assertEqual(sum(w.one_pass() for _ in range(5)), 1)
+        self.assertEqual(sum(self.watcher().one_pass() for _ in range(3)), 0, "and not again after another restart")
+        done = [n for n in self.records() if n != aside]
+        self.assertEqual(done, [half[len(watch.PART):]])
+        rc, text = jr.check(os.path.join(self.outbox, done[0]))
+        self.assertIn("OPERATOR: signed, both halves", text)
+        self.assertEqual([ln for ln in self.lines if ln.startswith(("signed: ", "not signed: "))],
+                         [f"signed: a.log sha256 {jr.hashlib.sha256(LOG).hexdigest()} -> {os.path.join(self.outbox, done[0])}"],
+                         "signed once, and no second signing was tried")
+
+    def test_an_entry_named_by_the_digest_that_is_not_a_whole_record_is_named_on_a_line(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        squat = f"{jr.hashlib.sha256(LOG).hexdigest()}-x.log"
+        os.makedirs(os.path.join(self.outbox, squat))
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertIn(f"not signed: a.log: the outbox holds {squat}, which is not a whole record; move it out of the "
+                      f"outbox and this log is signed", self.lines)
+        os.rmdir(os.path.join(self.outbox, squat))
+        self.assertEqual(w.one_pass(), 1)
 
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):

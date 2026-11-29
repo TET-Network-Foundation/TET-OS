@@ -15,8 +15,13 @@ A log still being written fails (1) until its end line is there, and (2) on the 
 bytes signed are one read of the file, copied into a private scratch folder first, so a write after
 the check cannot reach the signed copy.
 
-Once only: a log whose SHA-256 already names a folder in the outbox is never signed again, across passes
-and across restarts (the outbox is the memory, nothing else).
+Once only: a log whose SHA-256 already names a whole record in the outbox is never signed again, across
+passes and across restarts (the outbox is the memory, nothing else). The outbox is opened once at start, like
+the folder: moved or replaced later, a pass says so and signs nothing; removed, the pass stops with a line.
+A record is made in <outbox>/.part-<name> and renamed to its name through the handle only when whole, so a
+stop during signing leaves a .part- folder; the next start names it on a line, moves it to stopped-<name>,
+and that log is signed again, once. An entry <SHA-256>-<x> that is not a whole record is named on a line and
+the log is not signed until it is moved away.
 
 Bounded: at most --max-per-pass files (default 50) are opened in one pass, in name order, going on from
 where the last pass stopped. The bound is printed at start, and a pass that did not reach every file
@@ -42,6 +47,7 @@ import jobrecord as jr  # noqa: E402
 MAX_LISTED = 10000
 DEFAULT_MAX = 50
 END_LINE = re.compile(rb"[0-9]{1,15} job [A-Za-z0-9-]{1,32} end\n")  # the kit's job end line, whole
+PART = ".part-"  # a record being made; renamed to <SHA-256>-<name> when whole
 LOG_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}\.log")
 
 
@@ -70,11 +76,40 @@ class Watcher:
         except OSError as e:
             raise SystemExit(f"{folder}: cannot be watched ({e.strerror}); give a folder, not a link")
         os.makedirs(outbox, exist_ok=True)
+        try:
+            self.obox = os.open(outbox, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as e:
+            raise SystemExit(f"{outbox}: cannot be the outbox ({e.strerror}); give a folder, not a link")
         out(f"watching {folder}: at most {self.max} files per pass (effective bound {self.max}); "
             f"a folder of more than {MAX_LISTED} entries is not scanned; records go to {outbox}")
+        for n in sorted(os.listdir(self.obox)):  # left by a stop during signing (SIGTERM, power): named, kept aside
+            if n.startswith(PART):
+                aside = f"stopped-{time.time_ns()}-{n[len(PART):]}"
+                os.rename(n, aside, src_dir_fd=self.obox, dst_dir_fd=self.obox)
+                out(f"outbox: {n} was left half made when the watcher was stopped while signing; moved to {aside}; "
+                    f"that log is signed again")
 
-    def signed(self, digest):
-        return any(n.startswith(digest + "-") for n in os.listdir(self.outbox))
+    def whole(self, n):
+        """A record folder with every file make writes, the log copy last: by its files, not checked here."""
+        log = n[65:]
+        try:
+            if not (LOG_NAME.fullmatch(log) and stat.S_ISDIR(os.lstat(n, dir_fd=self.obox).st_mode)):
+                return False
+            return all(stat.S_ISREG(os.lstat(os.path.join(n, f), dir_fd=self.obox).st_mode)
+                       for f in sorted(jr.OWN_FILES) + [log])
+        except FileNotFoundError:
+            return False
+
+    def signed(self, digest, name):
+        """True when this log must not be signed now: a whole record for it is in the outbox, or an entry by
+        its SHA-256 that is not one (that is named on a line)."""
+        for n in os.listdir(self.obox):
+            if n.startswith(digest + "-"):
+                if not self.whole(n):
+                    self.out(f"not signed: {name}: the outbox holds {n}, which is not a whole record; "
+                             f"move it out of the outbox and this log is signed")
+                return True
+        return False
 
     def one_pass(self):
         """One scan. Returns the number of records made. A file system error ends the pass with a line, never
@@ -92,6 +127,10 @@ class Watcher:
             now = held = None
         if now is None or (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
             self.out(f"pass: {self.folder} is no longer the folder watched at start (moved, removed or replaced); not scanned")
+            return 0
+        now, held = os.lstat(self.outbox), os.fstat(self.obox)  # removed: OSError, the pass stops with a line
+        if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
+            self.out(f"pass: {self.outbox} is no longer the outbox opened at start (moved or replaced); nothing signed")
             return 0
         names = []
         with os.scandir(self.dir) as it:
@@ -146,24 +185,34 @@ class Watcher:
         if len(b) != st.st_size or not finished(b):  # rule (1), on the bytes read now
             return 0
         digest = hashlib.sha256(b).hexdigest()
-        if self.signed(digest):  # once only; a folder left by a stopped make also counts, and is named
+        if self.signed(digest, name):  # once only
             return 0
         scratch = tempfile.mkdtemp(prefix="watch-")
         try:
             copy = os.path.join(scratch, name)
             with open(copy, "wb") as f:
                 f.write(b)
-            dest = os.path.join(self.outbox, f"{digest}-{name}")
+            final = f"{digest}-{name}"
+            dest = os.path.join(self.outbox, final)
             try:
-                jr.make(self.notebook, copy, f"job log {name}", dest)
+                jr.make(self.notebook, copy, f"job log {name}", os.path.join(self.outbox, PART + final))
             except subprocess.TimeoutExpired:  # tet-cli gave no answer in time: this log waits for a later pass
                 self.out(f"not signed: {name}: the signing tool took too long and was stopped; tried again next pass")
                 return 0
-            except (jr.Refused, jr.tp.ToolFault, jr.nb.Fail, OSError) as e:
+            except jr.tp.ToolFault as e:  # a tool fault says nothing about the log: no folder is left, so it waits
+                self.out(f"not signed: {name}: {e}; tried again next pass")
+                return 0
+            except (jr.Refused, jr.nb.Fail, OSError) as e:
                 self.out(f"not signed: {name}: {e}")
                 return 0
         finally:
             shutil.rmtree(scratch)
+        try:  # through the handle: an outbox moved or replaced during make is not where the record lands
+            os.rename(PART + final, final, src_dir_fd=self.obox, dst_dir_fd=self.obox)
+        except OSError as e:
+            self.out(f"not signed: {name}: the outbox changed while it was being signed ({e.strerror}); "
+                     f"{PART + final} may be left in the folder now at {self.outbox}")
+            return 0
         self.out(f"signed: {name} sha256 {digest} -> {dest}")
         return 1
 

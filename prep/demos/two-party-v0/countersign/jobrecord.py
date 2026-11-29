@@ -49,6 +49,7 @@ FORMAT = "tet-demo/countersigned/v0.4"
 FIELDS = ("op.ed", "op.ml", "log.name", "log.sha256", "summary")
 LOG_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 MAX_LOG = 64 << 20
+BUILD_TIMEOUT = 60  # seconds for node to write countersign.html
 MAX_COUNTERSIGNED = 3 * tp.MAX_ENVELOPE
 COUNTERSIGNED = re.compile(r"countersigned.*\.json", re.IGNORECASE)
 OWN_FILES = {"record.bin", "sig-operator.json", "operator.pin", "chain.json", "countersign.html"}
@@ -126,7 +127,12 @@ def make(d, log, summary, out):
 
 def write_folder(d, log, rec, record, env, ed, ml, out):
     page = os.path.join(out, "countersign.html")
-    r = subprocess.run(["node", os.path.join(HERE, "build_page.mjs"), page], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["node", os.path.join(HERE, "build_page.mjs"), page], capture_output=True, text=True,
+                           timeout=BUILD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise tp.ToolFault(f"build_page.mjs (node) gave no answer in {BUILD_TIMEOUT} s and was stopped; "
+                           f"countersign.html was not written")
     if r.returncode != 0 or not os.path.isfile(page) or os.path.getsize(page) == 0:
         raise Refused(f"countersign.html was not written: {r.stderr.strip()[-200:]}")
     with open(os.path.join(out, "record.bin"), "wb") as f:

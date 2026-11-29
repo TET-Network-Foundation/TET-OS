@@ -104,8 +104,13 @@ log the job record `jobrecord.py make` makes (signed by the notebook's key, both
 `<ms> job <id> end` line and it has not changed since the previous pass. A log that is a link or has more than one name
 (a hard link) is not signed. The folder is opened once at start (not through a link) and read only through
 that handle: if it is moved, removed or replaced later, each pass says so and reads nothing. A file system error
-ends the pass with one line, not the watcher. A log whose SHA-256 already names an
-outbox folder is never signed again, also after a restart. At most `--max-per-pass` files (default 50) are
+ends the pass with one line, not the watcher. A log whose SHA-256 already names a whole
+record in the outbox is never signed again, also after a restart. The outbox is opened once at start too: moved
+or replaced later, a pass says so and signs nothing. A record is made in `.part-<name>` and renamed when whole;
+a stop during signing leaves that folder, and the next start names it, moves it to `stopped-…`, and signs the
+log again, once. An entry named by the SHA-256 that is not a whole record is named on a line. A signing tool
+(tet-cli, 120 s) or page builder (node, 60 s) that gives no answer in time is stopped with a line, and the log is
+tried again on the next pass. At most `--max-per-pass` files (default 50) are
 opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints
 one line per record. It does not reach into a robot. Tests: `test_watch.py`.
 
