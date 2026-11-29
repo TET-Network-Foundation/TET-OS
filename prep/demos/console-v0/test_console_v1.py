@@ -21,6 +21,7 @@ countersign page's own code). The console is started as a user starts it (consol
 """
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -28,6 +29,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -400,6 +402,130 @@ class JobRecords(unittest.TestCase):
         self.assertEqual((st, j), (404, {"error": "receive-only"}))
         st, _, _ = self.c.request("GET", f"/keysheet?t={self.c.token}")
         self.assertEqual(st, 404)
+
+    # ── the receiver's page reads a job record (v1b) ─────────────────────────────────────
+
+    def receive(self, src, *pins):
+        given = os.path.join(self.tmp, "given", "J-7")
+        shutil.copytree(src, given)
+        self.c = v0.Console(os.path.join(self.tmp, "rwork"), ("--receive", given) + pins)
+        st, j, _ = self.c.post("/api/receive/check")
+        self.c.stop()
+        self.c = None
+        shutil.rmtree(os.path.dirname(given))
+        return st, j
+
+    def pins(self, operator):
+        return ("--pin-operator", os.path.join(operator, "device.pin"), "--pin-contact", os.path.join(self.site, "device.pin"),
+                "--chain", os.path.join(operator, "chain.json"))
+
+    def test_the_receivers_page_reads_a_job_record_against_the_pins_given(self):
+        st, j = self.receive(self.cs, *self.pins(self.firm))
+        self.assertEqual(st, 200, j)
+        self.assertEqual((j.get("kind"), j.get("state"), j.get("outside"), (j.get("site") or [None])[0], j.get("reasons")),
+                         ("job", "countersigned", True, self.site_ed, []))
+        self.assertIn("VERDICT: both keys signed this record (the operator's and the contact's)", j["lines"])
+        st, j = self.receive(self.ours, *self.pins(self.firm))
+        self.assertEqual((st, j["state"]), (200, "ours-only"))
+        # another firm's record, checked against the pins this receiver holds: refused for its operator
+        st, j = self.receive(self.alien, *self.pins(self.firm))
+        self.assertEqual((st, j["state"]), (200, "refused"))
+        self.assertIn(OTHER_OPERATOR, j["reasons"])
+
+    def test_without_pins_the_receivers_page_says_the_folder_vouches_for_its_own_keys(self):
+        for src in (self.cs, self.alien):  # without outside pins another firm's record checks too: hence the flag
+            st, j = self.receive(src)
+            self.assertEqual((st, j.get("kind"), j.get("state"), j.get("outside")), (200, "job", "countersigned", False), j)
+            self.assertTrue(any(ln.startswith("FROM: some of the pins and the chain came from this folder") for ln in j["lines"]))
+
+    # ── the firm's own labels (v1b) ──────────────────────────────────────────────────────
+
+    def test_a_label_names_the_filing_folder_and_is_never_shown_as_the_signed_key(self):
+        cs = self.put(self.cs, "cs1")
+        stamp(os.path.join(cs, "countersigned.json"), 2026, 3, 15)
+        before = sha_tree(cs)
+        self.start()
+        st, j, _ = self.c.post("/api/labels/set", {"key": self.site_ed, "label": "Harbour Bay 3"})
+        self.assertEqual((st, j), (200, {"key": self.site_ed, "label": "Harbour Bay 3"}))
+        self.assertEqual(os.stat(os.path.join(self.work, "labels.json")).st_mode & 0o777, 0o600)
+        _, by = self.rows()
+        self.assertEqual((by["cs1"]["site"][0], by["cs1"]["label"]), (self.site_ed, "Harbour Bay 3"))
+        st, j, _ = self.c.post("/api/jobs/file")
+        to = ["filed", "Harbour Bay 3", "2026-03", "cs1"]
+        self.assertEqual([(m["to"], m["same"]) for m in j["moved"]], [(to, True)])
+        self.assertEqual(sha_tree(os.path.join(self.records, *to)), before)
+
+    def test_a_label_like_the_consoles_own_names_or_another_sites_is_refused(self):
+        self.start()
+        other = "tet-ed25519:" + "ab" * 32
+        self.assertEqual(self.c.post("/api/labels/set", {"key": other, "label": "Harbour"})[0], 200)
+        cases = [("site-" + self.site_ed[12:28], "label"), ("Site-x", "label"), ("filed", "label"), ("Filed", "label"),
+                 ("a:b", "label"), (" x", "label"), (".x", "label"), ("a/b", "label"), ("x" * 65, "label"),
+                 ("harbour", "label-taken"), ("HARBOUR", "label-taken")]
+        for label, why in cases:
+            st, j, _ = self.c.post("/api/labels/set", {"key": self.site_ed, "label": label})
+            self.assertEqual((st, j.get("error")), (409 if why == "label-taken" else 400, why), label)
+        st, j, _ = self.c.post("/api/labels/set", {"key": "tet-ed25519:12", "label": "x"})
+        self.assertEqual((st, j.get("error")), (400, "key"))
+        with open(os.path.join(self.work, "labels.json")) as f:
+            self.assertEqual(json.load(f), {other: "Harbour"})
+
+    def test_an_unreadable_labels_file_stops_filing_and_is_never_written_over(self):
+        cs = self.put(self.cs, "cs1")
+        path = os.path.join(self.work, "labels.json")
+        with open(path, "w") as f:
+            f.write("{not json")
+        self.start()
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j.get("error")), (409, "labels"))
+        self.assertTrue(os.path.isdir(cs))
+        st, j, _ = self.c.post("/api/labels/set", {"key": self.site_ed, "label": "Harbour"})
+        self.assertEqual((st, j.get("error")), (409, "labels"))
+        with open(path) as f:
+            self.assertEqual(f.read(), "{not json")
+
+    # ── the key sheet: the firm's name as written, and Japanese (v1b) ────────────────────
+
+    def sheet(self, query):
+        st, _, body = self.c.request("GET", f"/keysheet?t={self.c.token}" + query)
+        return st, body.decode()
+
+    def test_the_key_sheet_prints_the_name_as_written_apart_from_the_key_ids(self):
+        import console as C
+        self.start()
+        with open(os.path.join(self.firm, "device.pin")) as f:
+            pin = f.read().split()
+        st, text = self.sheet("&name=" + urllib.parse.quote("Kato & Sons <Ltd>"))
+        self.assertEqual(st, 200)
+        self.assertIn("<p class=sheet-holder>Name as written by the holder of this key: <b>Kato &amp; Sons &lt;Ltd&gt;</b>", text)
+        self.assertIn(f"<pre class=sheet-keys>{pin[0]}\n{pin[1]}</pre>", text)
+        self.assertLess(text.index("</pre>"), text.index("sheet-holder"))
+        self.assertNotIn("sheet-holder", self.sheet("")[1])
+        for bad in ("a%0Ab", "%20lead", "x" * 81):
+            self.assertEqual(self.sheet("&name=" + bad)[0], 400, bad)
+        st, ja = self.sheet("&lang=ja&name=" + urllib.parse.quote("加藤工業"))
+        self.assertEqual(st, 200)
+        self.assertIn("<html lang=ja>", ja)
+        self.assertIn(C.SHEET_SAY_JA, ja)
+        self.assertIn("この鍵を持つ者が書いた名前: <b>加藤工業</b>", ja)
+        self.assertIn(f"<pre class=sheet-keys>{pin[0]}\n{pin[1]}</pre>", ja)
+        # the Japanese sentence keeps the countersign page's own English label, which is what the page shows
+        self.assertIn("「Who signed it first」", C.SHEET_SAY_JA)
+
+    def test_every_sentence_of_the_job_pages_is_there_in_japanese_and_english(self):
+        for name in ("office.js", "app.js"):
+            with open(os.path.join(HERE, name)) as f:
+                src = f.read()
+            body = src[src.index("const T = "):]
+            body = body[:min(i for i in (body.find("\nconst S = "), body.find("\nlet lang")) if i > 0)]
+            r = subprocess.run(["node", "-e", body + "\nconst k = o => Object.keys(o).sort().join(',');"
+                                "process.stdout.write(JSON.stringify([k(T.en), k(T.ja)]))"], capture_output=True, text=True, timeout=60)
+            en, ja = json.loads(r.stdout)
+            self.assertEqual(en, ja, name)
+        with open(os.path.join(HERE, "office.js")) as f:
+            src = f.read()
+        self.assertIn("The record holds no place and no date, and a copy or a restore changes a file's date.", src)
+        self.assertIn("記録には場所も日付もありません。写しや復元をすると、ファイルの日付は変わります。", src)
 
 
 def v0_notice():

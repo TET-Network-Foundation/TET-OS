@@ -67,8 +67,15 @@ The list shows at most 200 records at a time (the oldest ones) and says so when 
   (for example a link to a device), or a folder that cannot be read, stays too. If one of your record
   folders is itself named `filed` (in any capitals), nothing can be filed until you rename it; the page
   says so for every record. One press files at most 200 records; press again for more.
-- "Site" is the site contact's key, not the site's name: the record holds no place. Each contact's key
-  gets its own folder.
+- Filing is a convenience of this computer, not part of the record. "Site" is the site contact's key, not
+  the site's name: the record holds no place. Each contact's key gets its own folder.
+- You can give a site key a label of your own: in the list, under a countersigned record's site key,
+  click **Give a label**. From then on that site's records are filed in `records/filed/<your label>/...`.
+  The label is kept only on this computer (`labels.json` in your console folder). It is not signed and
+  it is never shown in place of the key: the row shows "Site key (signed)" and "Your own label (not
+  signed)" on separate lines. Two keys cannot have the same label. A label may not be `filed` or start
+  with `site-`, and may not hold `/`, `\` or `:`. Records filed before you gave or changed a label stay
+  where they are. If `labels.json` cannot be read, nothing is filed and nothing is written over it.
 - "Month" is the date this computer gives `countersigned.json` (a copy or a restore can change it).
   It is not signed.
 
@@ -84,6 +91,22 @@ sentence for the site:
 
 The sheet holds public key ids only: no private key, no words, nothing that can sign.
 
+To print your firm's name on the sheet, type it in the box at the bottom of the list page before you
+click **Key sheet**. It is printed below the key ids as "Name as written by the holder of this key". It
+is not signed, and nothing checks it. The sheet comes in the language the list page is in.
+
+## The site's check, from one folder
+
+The site can check a record on its own computer, without the list:
+
+    python3 prep/demos/console-v0/console.py --receive <the record folder> \
+        --pin-operator <your device.pin> --pin-contact <their own device.pin> --chain <your chain.json>
+
+Give the site your `device.pin` and `chain.json` some other way than inside the record folder (on the
+key sheet, by email, on a USB stick). The page then shows "Both keys signed this record", "Signed by
+the operator only", or the checker's reason. Without the three files the check still runs, but on the
+keys inside the folder, and the page says that the folder then vouches for its own keys.
+
 ## What the console does not show
 
 - That the work was done, or that the log is complete or true.
@@ -93,5 +116,6 @@ The sheet holds public key ids only: no private key, no words, nothing that can 
 
 ## Not done yet
 
-- The job records page is in English only.
+- The job records page, the key sheet and the receiver's page are in English and Japanese. The
+  checker's own lines (the reasons, and the checker's full answer) stay in English.
 - The console runs from a copy of the repository with tet-cli; there is no installer.
