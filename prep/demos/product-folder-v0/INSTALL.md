@@ -63,10 +63,14 @@ Keep the two files the operator gave you in a folder of their own:
 
     mkdir -p ~/record/pins
 
-and copy them there as `~/record/pins/operator.pin` and `~/record/pins/chain.json`.
+and copy them there. If you saved them in your Downloads folder, the commands are:
+
+    cp ~/Downloads/device.pin ~/record/pins/operator.pin
+    cp ~/Downloads/chain.json ~/record/pins/chain.json
 
 Give the operator your `~/record/contact-key/device.pin` the same way. The operator keeps it as
-`~/record/contact.pin`. **Never give anyone `device.key`.**
+`~/record/contact.pin` (from the Downloads folder: `cp ~/Downloads/device.pin ~/record/contact.pin`).
+**Never give anyone `device.key`.**
 
 ## For each job
 
@@ -82,7 +86,7 @@ alone here; the contact countersigns later, in step 3:
 
     made /Users/you/record/pkg-J-0412: 17 chunks signed by the robot's key only, no hand-over, not anchored
       job: J-0412; job.log SHA-256: <64 letters and digits>
-      the customer's key enters when the customer countersigns a record of job.log; ...
+      the customer's key enters when the customer countersigns a record of job.log; check this package with --robot-pin alone, ...
 
 The job log is now the file `~/record/pkg-J-0412/job.log`. The folder `~/record/pkg-J-0412` stays with
 you. The job id and SHA-256 that `make` prints are for checking that folder with `kit.py check`; the
@@ -97,12 +101,19 @@ The screen shows one line:
 
     made /Users/you/record/out/J-0412: give the folder to the site's contact; they open countersign.html
 
-Send the whole folder `~/record/out/J-0412` to the contact (a zip file by email, or a USB stick). The
-contact puts it at `~/record/from-operator/J-0412`.
+Send the whole folder `~/record/out/J-0412` to the contact. As a zip file by email:
+
+    cd ~/record/out && zip -r ~/record/J-0412.zip J-0412 && cd -
+
+and attach `~/record/J-0412.zip` (`~` is your home folder; on a Mac, `/Users/<your name>`).
 
 ### 3. The contact countersigns, in the browser, offline
 
-Put the folder you received at `~/record/from-operator/J-0412`. Countersign **once**, either in the
+Put the folder you received at `~/record/from-operator/J-0412`. If the zip file is in your Downloads folder:
+
+    mkdir -p ~/record/from-operator && unzip ~/Downloads/J-0412.zip -d ~/record/from-operator
+
+Countersign **once**, either in the
 browser (below) or in a terminal (after it), not both. Then:
 
 1. Open the file `countersign.html` in that folder in your browser (double-click it, or drag it onto a
@@ -130,7 +141,8 @@ Or, without a browser, the same code runs in a terminal (it needs node 20 or lat
 
 It prints nothing when it worked and writes `countersigned.json` into the folder.
 
-Send `~/record/from-operator/J-0412/countersigned.json` back to the operator.
+Send `~/record/from-operator/J-0412/countersigned.json` back to the operator (attach it to an email, or
+on a USB stick).
 
 ### 4. Both sides check
 
@@ -140,8 +152,8 @@ The contact:
         --pin-operator ~/record/pins/operator.pin --pin-contact ~/record/contact-key/device.pin \
         --chain ~/record/pins/chain.json
 
-The operator puts the returned `countersigned.json` into `~/record/out/J-0412`, keeps the contact's
-`device.pin` as `~/record/contact.pin`, and runs:
+The operator puts the returned `countersigned.json` into `~/record/out/J-0412` (from the Downloads
+folder: `cp ~/Downloads/countersigned.json ~/record/out/J-0412/`), and runs:
 
     python3 prep/demos/two-party-v0/countersign/jobrecord.py check ~/record/out/J-0412 \
         --pin-operator ~/record/operator-key/device.pin --pin-contact ~/record/contact.pin \
@@ -176,7 +188,8 @@ The console's receiver's page shows the same check as a web page on your own com
         --chain ~/record/pins/chain.json
 
 It prints a line with an address starting `http://127.0.0.1:`. Open that address in your browser. When
-it worked, the page shows "Both keys signed this record". Press Ctrl+C in the terminal to stop it.
+it worked, the page shows "Both keys signed this record: the operator's and the site contact's." The
+terminal stays busy while the console runs; when you are done, press Ctrl+C in it to stop the console.
 
 ## What the record does not show
 
