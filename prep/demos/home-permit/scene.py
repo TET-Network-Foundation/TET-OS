@@ -42,7 +42,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "two-party-v0"))
 import twoparty as tp  # noqa: E402
 
 nb = tp.nb
-CHAIN = {"TET_CHAIN_ID": "tet-home-permit-sim", "TET_GENESIS_HASH": hashlib.sha256(b"home permit simulation").hexdigest()}
+CHAIN = {"TET_CHAIN_ID": "tet-home-permit-sim", "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"home permit simulation").hexdigest()}
 REQUEST = "take the medicine box from shelf 2 and hand it over"
 OTHER = "take the document box from shelf 2 and hand it over"
 ACTION = "hand-over.shelf-2"
