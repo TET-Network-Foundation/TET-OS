@@ -13,7 +13,8 @@ With PLAYWRIGHT_DIR the contact uses countersign.html itself, in a headless brow
 request refused. Without it, countersign_cli.mjs runs the page's own code in node, and the line says so.
 
 PF_CONTROL=log|key|twice leaves the wrong thing out of that one case, and PF_CONTROL=pins starts the console
-without the pins kept outside the folder (negative controls only): that step must then FAIL.
+without the pins kept outside the folder (negative controls only): that step must then FAIL. PF_CONTROL=inside
+gives the operator's pin from outside the folder in the pin-inside case: its two steps must then FAIL.
 """
 import json
 import os
@@ -204,6 +205,30 @@ def main(argv):
     say(r.returncode == 1 and "is already countersigned by" in said and "it is not signed twice" in said and before == after,
         "wrong: a record sent twice is refused, and its countersignature is not replaced",
         f"exit {r.returncode}, {said.strip()[:300]}")
+
+    # The operator's pin travels inside the record folder (the folder vouching for itself): both refuse it.
+    d = os.path.join(work, "pin-inside")
+    shutil.copytree(s_rec, d)
+    inside_pin = os.path.join(d, "operator.pin")
+    shutil.copy(os.path.join(pins, "operator.pin"), inside_pin)
+    given = os.path.join(pins, "operator.pin") if CONTROL == "inside" else inside_pin
+    r = check(d, given, ct_pin, os.path.join(pins, "chain.json"))
+    want = "NOT CHECKED: --pin-operator: is inside the folder being checked; give a copy kept outside it"
+    say(r.returncode == 1 and r.stdout.strip() == want, "wrong: jobrecord check refuses an operator pin inside the folder",
+        f"exit {r.returncode}, {r.stdout.strip()[:300]}")
+    p = subprocess.Popen([sys.executable, CONSOLE, "--work", os.path.join(work, "console-inside"), "--port", "0",
+                          "--tet-cli", os.environ["TET_CLI"], "--receive", d, "--pin-operator", given,
+                          "--pin-contact", ct_pin, "--chain", os.path.join(pins, "chain.json")],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    said = p.stdout.readline().strip()  # the refusal, or the address line of a console that started
+    try:
+        code = p.wait(timeout=30)
+    except subprocess.TimeoutExpired:  # it started: stop it, and the step fails on its exit code
+        p.terminate()
+        code = p.wait(timeout=30)
+    want = f"{os.path.abspath(inside_pin)}: a pin or chain file given with --receive must be kept outside the folder it checks"
+    say(code == 1 and said == want, "wrong: the console will not start with an operator pin inside the folder",
+        f"exit {code}, {re.sub(r't=[^ ]+', 't=<token>', said)[:300]}")
 
     print(f"{len(failed)} step(s) failed: {', '.join(failed)}" if failed else "every step did what it says")
     print(f"folders kept in {work}")

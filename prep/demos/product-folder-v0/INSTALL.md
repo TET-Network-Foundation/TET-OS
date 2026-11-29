@@ -1,6 +1,6 @@
 # The record beside the job: install and use (draft)
 
-**DRAFT, not for hand-over.** Two of the three parts this folder joins, the operator kit and the console, have not passed their gate at the commits used here (`README.md` names them). Test keys
+**DRAFT, not for hand-over.** None of the three parts this folder joins has passed its gate at the commit used here, and the console's did not pass (`README.md` names them and the console's open fault). Test keys
 only. The job is made up (job `J-0412`, a tank inspection that never happened). Nothing is put on a chain.
 
 This page is for two people: the **operator**, who ran the job, and the site's **contact**, who receives
@@ -178,6 +178,13 @@ usual ones:
 - `contact: not countersigned: no countersigned.json in the folder`: the saved file is missing or has
   another name.
 
+If the first line is `NOT CHECKED:`, nothing was checked. The usual one is
+`NOT CHECKED: --pin-operator: is inside the folder being checked; give a copy kept outside it`: a pin or
+`chain.json` you gave is in the record folder itself, so the folder would be vouching for itself. Give the
+copy in `~/record/pins` (the contact) or `~/record/operator-key` (the operator), as in the commands above.
+A line `FROM: the pins and the chain came from outside this folder` means all three files you gave were
+outside it.
+
 Opening the page a second time on a folder that already holds `countersigned.json` shows
 `this record is already countersigned by ...; it is not signed twice`, and nothing is signed.
 
@@ -190,7 +197,12 @@ The console's receiver's page shows the same check as a web page on your own com
         --chain ~/record/pins/chain.json
 
 It prints a line with an address starting `http://127.0.0.1:`. Open that address in your browser. When
-it worked, the page shows "Both keys signed this record: the operator's and the site contact's." The
+it worked, the page shows "Both keys signed this record: the operator's and the site contact's."
+**Known fault, not fixed in this version:** under every answer, also a refusal or `NOT CHECKED`, the page
+shows the line "This shows that the two keys signed exactly this record, and that the log in the folder is
+the one signed". Read the answer above it, not that line. If the console stops at once with
+`... must be kept outside the folder it checks`, a pin or `chain.json` you gave is inside the record
+folder; give the copies in `~/record/pins`. The
 terminal stays busy while the console runs; when you are done, press Ctrl+C in it to stop the console.
 
 ## What the record does not show
