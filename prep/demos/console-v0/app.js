@@ -192,7 +192,7 @@ function renderReceive(){
       + (r.reasons.length ? `<p>${esc(t("reason"))}: <span class="tool">${esc(r.reasons.join("\n"))}</span></p>` : "") + `</div>`;
     h += `<p class="warn" data-from>${esc(t((r.from || []).length ? "rjfrom" : "rjnofrom"))} <span class="tool">${esc((r.from || []).join("\n"))}</span></p>`
       + `<p class="quiet">${esc(t("rjpins"))}</p>`;
-    h += `<p class="warn" data-scope>${esc(t("rjscope"))}</p>`;
+    if (ok) h += `<p class="warn" data-scope>${esc(t("rjscope"))}</p>`;  // what the record shows: only when the checker said so
     h += `<details class="lists"><summary>${esc(t("rjtool"))}</summary><p class="tool">${esc((r.lines || []).join("\n"))}</p></details>`;
     $("#card").innerHTML = h; return;
   }

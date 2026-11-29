@@ -40,6 +40,7 @@ JOBRECORD = fixtures.JOBRECORD
 LOG = b"t=0 start job J-7\nt=1 box 7 placed on shelf 3\nt=2 end job J-7\n"
 CHANGED_LOG = "log: job.log in the folder is not the one signed: its SHA-256 differs"
 OTHER_OPERATOR = "operator: the record names another operator than --pin-operator"
+T_RJSCOPE = "This shows that the two keys signed exactly this record, and that the log in the folder is the one signed."
 NOT_COUNTERSIGNED = "contact: not countersigned: no countersigned.json in the folder"
 
 
@@ -506,6 +507,65 @@ process.stdout.write(card.innerHTML);
                 self.assertIn("This record could not be read.", page)
                 self.assertIn(f'<span class="tool">{html.escape(want[len("NOT CHECKED: "):], quote=False)}</span>', page)
                 self.assertNotIn("VALID", page)
+
+    def office_rows(self, answer):
+        """The job list as office.js draws it: its own draw, run in node on a stub page. Each row's cells' text."""
+        harness = r"""
+const fs = require("fs"), vm = require("vm");
+const el = () => { const e = {content:"tok", textContent:"", hidden:false, dataset:{}, value:"", checked:false, href:"", kids:[],
+  addEventListener(){}, appendChild(c){ e.kids.push(c); }}; return e; };
+const tbody = el(), page = {};
+const ctx = vm.createContext({document:{querySelector:s => s === "#jobs tbody" ? tbody : (page[s] ??= el()), querySelectorAll:() => [],
+  documentElement:{}, createElement:el}, localStorage:{getItem:() => "en", setItem(){}}, fetch:() => new Promise(() => {}), window:{}, console});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+ctx.answer = JSON.parse(fs.readFileSync(0, "utf8"));
+vm.runInContext("rows = answer; draw();", ctx);
+const text = e => [e.textContent].concat(e.kids.map(text)).filter(Boolean).join(" | ");
+process.stdout.write(JSON.stringify(tbody.kids.map(tr => [tr.dataset.state, text(tr)])));
+"""
+        r = subprocess.run(["node", "-e", harness, os.path.join(HERE, "office.js")], input=json.dumps(answer),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_only_a_record_the_checker_called_countersigned_is_drawn_as_showing_anything(self):
+        import html
+        unread = os.path.join(self.tmp, "unread")
+        shutil.copytree(self.ours, unread)
+        with open(os.path.join(unread, "record.bin"), "wb") as f:
+            f.write(b"not a record")
+        # the checker's own answers, through the console's receive check, for each of the four states
+        answers = {}
+        for want, src in (("countersigned", self.cs), ("ours-only", self.ours), ("refused", self.alien), ("unreadable", unread)):
+            st, j = self.receive(src, *self.pins(self.firm))
+            self.assertEqual((st, j.get("kind"), j.get("state")), (200, "job", want), j)
+            answers[want] = j
+        self.assertTrue(answers["refused"]["reasons"] and answers["unreadable"]["reasons"], answers)
+        claim = T_RJSCOPE
+        for state, j in answers.items():
+            with self.subTest(page="app.js", state=state):
+                page = self.receive_page(j)
+                self.assertIn(f'data-state="{state}"', page)
+                if state == "countersigned":
+                    self.assertIn(claim, page)
+                    self.assertIn('<div class="okbox" role="status"', page)
+                    continue
+                self.assertNotIn(claim, page)  # the sentence on what the record shows, under a record that shows nothing
+                self.assertNotIn("data-scope", page)
+                self.assertNotIn("okbox", page)
+                self.assertNotIn('<span class="verdict">VALID', page)  # the checker's own lines may say NOT VALID
+                for why in j["reasons"]:  # the checker's own line, as the checker gave it
+                    self.assertIn(html.escape(why, quote=False), page)
+        # the firm's list, office.js: the signed site key only on the row the checker called countersigned
+        rows = [dict(j, path=["J-" + s], date="") for s, j in answers.items()]
+        drawn = dict(self.office_rows(rows))
+        self.assertEqual(sorted(drawn), sorted(answers))
+        for state, text in drawn.items():
+            with self.subTest(page="office.js", state=state):
+                self.assertEqual("Site key (signed): " in text, state == "countersigned", text)
+                self.assertEqual(text.startswith("Countersigned by the site"), state == "countersigned", text)
+                for why in answers[state]["reasons"]:
+                    self.assertIn(why, text)
 
     # ── the firm's own labels (v1b) ──────────────────────────────────────────────────────
 

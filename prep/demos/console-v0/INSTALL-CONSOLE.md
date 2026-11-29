@@ -143,10 +143,29 @@ is not signed, and nothing checks it. The sheet comes in the language the list p
 
 ## The site's check, from one folder
 
-The site can check a record on its own computer, without the list:
+The site can check a record on its own computer, without the list. That computer needs steps 1 to 3
+of "What you need" first (the copy of the repository, tet-cli, and the two lines of step 3, typed in
+that Terminal window); step 4 is not needed, because the site's check uses no notebook. Then, in the
+top folder:
 
     python3 prep/demos/console-v0/console.py --receive <the record folder> \
         --pin-operator <your device.pin> --pin-contact <their own device.pin> --chain <your chain.json>
+
+**Their own device.pin** is a text file of two lines, the site key's two ids (`tet-ed25519:...`, then
+`tet-mldsa44:...`). A site that countersigned in the browser page has no such file yet, and makes it
+one of two ways, outside the record folder:
+
+- **If it loaded a 12-word key file in the page**, from that file (this needs `node`; a Mac does not
+  have it until it is installed from nodejs.org):
+
+      node prep/demos/two-party-v0/countersign/countersign_cli.mjs --pin <their key file> > ~/site-device.pin
+
+- **If it made the key in the page** (the page keeps it in the browser, not in a file), from the page:
+  after the key is made or loaded the page shows "Your key ids: ... and ...". Type the two ids into a
+  text file, `~/site-device.pin`, the `tet-ed25519:` one on the first line and the `tet-mldsa44:` one
+  on the second.
+
+Then give `~/site-device.pin` as `--pin-contact`.
 
 Give the site your `device.pin` and `chain.json` some other way than inside the record folder (on the
 key sheet, by email, on a USB stick). The page then shows "Both keys signed this record", "Signed by
