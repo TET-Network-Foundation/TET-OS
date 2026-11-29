@@ -30,6 +30,7 @@ One line per record made; a refusal is one line too.
 """
 
 import argparse
+import fcntl
 import hashlib
 import os
 import re
@@ -80,14 +81,33 @@ class Watcher:
             self.obox = os.open(outbox, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError as e:
             raise SystemExit(f"{outbox}: cannot be the outbox ({e.strerror}); give a folder, not a link")
+        try:  # one watcher per outbox: a second one would take the first one's work for a stopped one
+            fcntl.flock(self.obox, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"{outbox}: another watcher is already using this outbox; stop it first (one watcher per outbox)")
+        self.told = set()  # names already given a "not signed" line for their name or kind; shortcut: grows with
+        # distinct names seen, fine for a sketch's folder; bound it when a folder may see millions of names
         out(f"watching {folder}: at most {self.max} files per pass (effective bound {self.max}); "
             f"a folder of more than {MAX_LISTED} entries is not scanned; records go to {outbox}")
         for n in sorted(os.listdir(self.obox)):  # left by a stop during signing (SIGTERM, power): named, kept aside
             if n.startswith(PART):
                 aside = f"stopped-{time.time_ns()}-{n[len(PART):]}"
-                os.rename(n, aside, src_dir_fd=self.obox, dst_dir_fd=self.obox)
+                try:
+                    os.rename(n, aside, src_dir_fd=self.obox, dst_dir_fd=self.obox)
+                except OSError as e:
+                    out(f"outbox: {n} is a half made record that could not be moved aside ({e.strerror}); move it out by hand")
+                    continue
                 out(f"outbox: {n} was left half made when the watcher was stopped while signing; moved to {aside}; "
                     f"that log is signed again")
+
+    def close(self):
+        os.close(self.obox)  # also lets the outbox go to the next watcher
+        os.close(self.dir)
+
+    def tell_once(self, name, why):
+        if name not in self.told:
+            self.told.add(name)
+            self.out(f"not signed: {name!r}: {why}")
 
     def whole(self, n):
         """A record folder with every file make writes, the log copy last: by its files, not checked here."""
@@ -140,6 +160,10 @@ class Watcher:
                     return 0
                 names.append(e.name)
         logs = sorted(n for n in names if LOG_NAME.fullmatch(n))
+        for n in names:
+            if n.lower().endswith(".log") and not LOG_NAME.fullmatch(n):
+                self.tell_once(n, "a log name is letters a-z or A-Z, digits, '.', '_' or '-', at most 100 characters, "
+                                  "ending in .log; rename it to be signed")
         start = next((i for i, n in enumerate(logs) if n > self.cursor), 0)
         order = logs[start:] + logs[:start]
         todo, rest = order[:self.max], len(order) - min(len(order), self.max)
@@ -155,6 +179,9 @@ class Watcher:
         try:
             st = os.lstat(name, dir_fd=self.dir)
         except OSError:
+            return 0
+        if stat.S_ISLNK(st.st_mode):
+            self.tell_once(name, "is a link; only a plain file is signed")
             return 0
         if not stat.S_ISREG(st.st_mode):
             return 0

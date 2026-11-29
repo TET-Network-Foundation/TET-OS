@@ -46,7 +46,11 @@ class Watch(unittest.TestCase):
         os.makedirs(self.logs)
 
     def watcher(self, n=watch.DEFAULT_MAX):
-        return watch.Watcher(self.logs, self.A, self.outbox, n, out=self.lines.append)
+        if getattr(self, "w", None):  # a restart: the earlier watcher lets go of the outbox first
+            self.w.close()
+        self.w = watch.Watcher(self.logs, self.A, self.outbox, n, out=self.lines.append)
+        self.addCleanup(lambda w=self.w: w.close() if w is self.w else None)
+        return self.w
 
     def records(self):
         return sorted(os.listdir(self.outbox))
@@ -300,6 +304,33 @@ class Watch(unittest.TestCase):
                       f"outbox and this log is signed", self.lines)
         os.rmdir(os.path.join(self.outbox, squat))
         self.assertEqual(w.one_pass(), 1)
+
+    def test_a_second_watcher_on_the_same_outbox_is_refused_at_start(self):
+        self.watcher()
+        with self.assertRaises(SystemExit) as e:
+            watch.Watcher(self.logs, self.A, self.outbox, out=self.lines.append)
+        self.assertEqual(str(e.exception), f"{self.outbox}: another watcher is already using this outbox; stop it first "
+                                           f"(one watcher per outbox)")
+
+    def test_a_log_under_a_name_not_taken_or_a_link_gets_one_line_each(self):
+        for n in ("Job 1.log", "a.LOG", "x" * 101 + ".log", "\u00e9t\u00e9.log"):
+            write(os.path.join(self.logs, n), LOG)
+        os.symlink(os.path.join(self.t, "nowhere.log"), os.path.join(self.logs, "l.log"))
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        rule = ("a log name is letters a-z or A-Z, digits, '.', '_' or '-', at most 100 characters, ending in .log; "
+                "rename it to be signed")
+        got = sorted(ln for ln in self.lines if ln.startswith("not signed: "))
+        self.assertEqual(got, sorted([f"not signed: {n!r}: {rule}" for n in os.listdir(self.logs) if n != "l.log"]
+                                     + ["not signed: 'l.log': is a link; only a plain file is signed"]), "once each")
+
+    def test_a_half_made_folder_that_cannot_be_moved_aside_is_named_and_the_watcher_starts(self):
+        os.makedirs(self.outbox)
+        long = watch.PART + "z" * 240
+        os.makedirs(os.path.join(self.outbox, long))
+        self.watcher()
+        self.assertEqual(self.lines[1], f"outbox: {long} is a half made record that could not be moved aside "
+                                        f"(File name too long); move it out by hand")
 
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):

@@ -67,6 +67,11 @@ control "watcher: a half folder left by a stop is not set aside at start" $K 's/
 control "watcher: after a stop the log is signed twice (no once check)" $K 's/if self\.signed\(digest, name\):/if False:/' "$TW Watch.test_a_stop_while_signing_is_named_at_the_next_start_and_the_log_is_signed_exactly_once"
 control "watcher: an entry that is not a whole record stops a log silently" $K 's/                if not self\.whole\(n\):\n[^\n]*\n[^\n]*\n//' "$TW Watch.test_an_entry_named_by_the_digest_that_is_not_a_whole_record_is_named_on_a_line"
 control "server: names that differ only in capitals are not caught" $C 's/            if fold_name\(n\) in seen:/            if False:/' "$TL LiveCheck.test_two_names_that_differ_only_in_capitals_get_a_plain_sentence"
+control "watcher: a second watcher may share the outbox" $K 's/            fcntl\.flock\(self\.obox, fcntl\.LOCK_EX \| fcntl\.LOCK_NB\)/            pass/' "$TW Watch.test_a_second_watcher_on_the_same_outbox_is_refused_at_start"
+control "watcher: a name not taken is skipped with no line" $K 's/                self\.tell_once\(n, "a log name/                (lambda *a: None)(n, "a log name/' "$TW Watch.test_a_log_under_a_name_not_taken_or_a_link_gets_one_line_each"
+control "watcher: a link is skipped with no line" $K 's/            self\.tell_once\(name, "is a link/            (lambda *a: None)(name, "is a link/' "$TW Watch.test_a_log_under_a_name_not_taken_or_a_link_gets_one_line_each"
+control "watcher: the line for a skipped name is given every pass" $K 's/        if name not in self\.told:/        if True:/' "$TW Watch.test_a_log_under_a_name_not_taken_or_a_link_gets_one_line_each"
+control "watcher: a half folder that cannot be moved aside stops the start" $K 's/                except OSError as e:\n(                    out\(f"outbox: \{n\} is a half made)/                except ZeroDivisionError as e:\n$1/' "$TW Watch.test_a_half_made_folder_that_cannot_be_moved_aside_is_named_and_the_watcher_starts"
 control "watcher: hard links not refused" $K 's/if st\.st_nlink != 1:/if False:/; s/ or fst\.st_nlink != 1//' "$TW"
 if [ -n "${PLAYWRIGHT_DIR:-}" ]; then
   control "page: a folder is checked once, never again when it changes" $J 's/if \(r\.checked !== read\.fp\) await check/if (r.checked === null) await check/' "$TB"
