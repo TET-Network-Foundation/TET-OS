@@ -104,7 +104,7 @@ async function load(){
 }
 function filingLines(d){  // every record the press saw: moved, left (with why), and how many it did not reach
   const lines = d.moved.map(m => t("moved", {from:m.from.join("/"), to:m.to.join("/"), n:m.files, same:t(m.same ? "same" : "changed")}));
-  for (const l of d.left) lines.push(t("left", {path:l.path.join("/"), why:l.why || t("states")[l.state] || l.state}));
+  for (const l of d.left) lines.push(t("left", {path:l.path.join("/"), why:l.why ?? t("states")[l.state] ?? l.state}));
   if (d.not_reached) lines.push(t("notReached", {n:d.not_reached, max:d.max}));
   return lines.length ? lines : [t("nothing")];
 }

@@ -8,7 +8,11 @@ and no internet, and loads nothing from any other place.
 
 ## What you need (once)
 
-Every command on this page is typed in Terminal, in the top folder of the repository copy (step 1).
+Every command on this page is typed in one Terminal window, in the top folder of the repository copy
+(step 1): the folder that holds `README.md`, `Cargo.toml` and the folders `prep` and `tools`. To go there,
+type `cd ` (with a space), drag that folder onto the Terminal window, and press Return. Keep that window
+open for every step below; if you open another one, go to the folder and type the two lines of step 3
+again.
 
 1. **This folder of programs** (a copy of the TET repository) on the computer, with `python3` on it. A Mac
    has it: type `python3 --version`; it must print `Python 3.` and a number.
@@ -17,7 +21,8 @@ Every command on this page is typed in Terminal, in the top folder of the reposi
    rustup.rs): `RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release`. That takes a few minutes and ends
    with a line starting `Finished`; tet-cli is then `target/release/tet-cli` in this folder.
 3. **Two lines in every Terminal window you open** (a new window or tab forgets them; type them again).
-   The chain line must be the same one the site uses; if your kit came with one, use that one:
+   The chain line must be the same one the site uses; if your kit came with one, use that one. If you
+   have none yet, use it as written here:
 
        export TET_CLI="$PWD/target/release/tet-cli"
        export TET_CHAIN_ID=product-folder-demo TET_GENESIS_HASH=0x$(printf '%064d' 0)
