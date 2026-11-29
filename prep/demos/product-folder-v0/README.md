@@ -1,4 +1,4 @@
-**DRAFT, not for hand-over. Gates: two-party record v0.4d (4c825aa1) has passed its gate. The operator kit v0k (c1799a5c) has not been gated; its v0j (679d133f) did not pass. The console v1b (9be433b8) has not been gated; its v1 (9fd3666d) did not pass.**
+**DRAFT, not for hand-over. Gates: two-party record v0.4d (4c825aa1) has passed its gate. The operator kit v0k (59fe10cb) has not been gated; its v0j (679d133f) did not pass. The console v1b (9be433b8) has not been gated; its v1 (9fd3666d) did not pass.**
 
 # Product folder v0: the record beside the job
 
@@ -10,7 +10,7 @@ It joins three parts of this repository and changes none of them:
 
 | Part | Where | What it does here |
 |---|---|---|
-| Operator kit v0k, c1799a5c | `prep/demos/operator-kit-v0/` | signs the kit's sample job log in one-second chunks, the operator alone |
+| Operator kit v0k, 59fe10cb | `prep/demos/operator-kit-v0/` | signs the kit's sample job log in one-second chunks, the operator alone |
 | Two-party record v0.4d, 4c825aa1, countersign page | `prep/demos/two-party-v0/countersign/` | the operator's record of the log, the contact's page, the check |
 | Console v1b, 9be433b8 | `prep/demos/console-v0/` | its receiver's page checks the countersigned record against the pins kept outside it |
 
