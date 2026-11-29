@@ -45,6 +45,10 @@ the key's public id:
     export TET_CHAIN_ID=kit-demo TET_GENESIS_HASH=0x$(printf '%064d' 0)
     python3 tools/machine-notebook/notebook.py init --dir ~/kit/customer-keys
 
+The genesis hash is written `0x` and 64 digits, as a TET node gives it. A package made by kit v0i or v0j
+wrote it without `0x`: with two-party v0.4d, such a package still checks if the operator signed it alone,
+and is refused, naming its `chain.json`, if the site countersigned it; nobody outside has one.
+
 Each side hands the other its **pin**: the file `device.pin` in its folder. A pin is public (two key ids,
 no secret). Keep the pins you receive in a folder of their own, not inside any package:
 
