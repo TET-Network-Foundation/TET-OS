@@ -1744,5 +1744,36 @@ class Kit(unittest.TestCase):
                 self.assertEqual(check(self.pkg), (why, None))
 
 
+class InstallPage(unittest.TestCase):
+    """INSTALL.md, the page for a firm with no engineer: it says what this version cannot do, and every refusal
+    it quotes is the kit's own text, so the page cannot drift from what the kit prints."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(HERE, "INSTALL.md"), encoding="utf-8") as f:
+            cls.page = f.read()
+
+    def test_it_says_what_this_version_cannot_do(self):
+        for must in ("**In this version the kit signs only its own made-up job log**",
+                     "It cannot take your robot's log yet.",
+                     "The site's side does not countersign in a browser in this version.",
+                     "Nothing is put on a chain.", "**That the job happened**", "**That this is the job you agreed**",
+                     "**That it is the only record of the job.**", "**Anything on a chain.**"):
+            self.assertIn(must, self.page)
+
+    def test_every_refusal_it_quotes_is_the_kits_own_text(self):
+        with open(os.path.join(HERE, "kit.py"), encoding="utf-8") as f:
+            source = f.read()
+        quoted = ("(--expect-job), but this package is job", ": the bytes in job.log differ from the signed hash",
+                  ": already holds records", "is wider than 0600; chmod 600 it", "exists; make writes a new folder",
+                  "make signs nothing the check would refuse",
+                  "What a VALID would show", "  give these two to the customer with the package; they check it with ")
+        page = " ".join(self.page.split())  # a quote may wrap across lines of the page
+        for q in quoted:
+            with self.subTest(q=q):
+                self.assertTrue(" ".join(q.split()) in page, q)
+                self.assertTrue(q in source, q)
+
+
 if __name__ == "__main__":
     unittest.main()
