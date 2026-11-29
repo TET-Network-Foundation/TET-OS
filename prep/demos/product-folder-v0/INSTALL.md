@@ -109,7 +109,9 @@ and attach `~/record/J-0412.zip` (`~` is your home folder; on a Mac, `/Users/<yo
 
 ### 3. The contact countersigns, in the browser, offline
 
-Put the folder you received at `~/record/from-operator/J-0412`. If the zip file is in your Downloads folder:
+Put the folder you received at `~/record/from-operator/J-0412`. If the zip file is in your Downloads folder
+(Safari opens a downloaded zip by itself: then move the folder `~/Downloads/J-0412` there with
+`mkdir -p ~/record/from-operator && mv ~/Downloads/J-0412 ~/record/from-operator/` instead):
 
     mkdir -p ~/record/from-operator && unzip ~/Downloads/J-0412.zip -d ~/record/from-operator
 
