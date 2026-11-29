@@ -95,9 +95,9 @@ class Watcher:
                 try:
                     os.rename(n, aside, src_dir_fd=self.obox, dst_dir_fd=self.obox)
                 except OSError as e:
-                    out(f"outbox: {n} is a half made record that could not be moved aside ({e.strerror}); move it out by hand")
+                    out(f"outbox: {n!r} is a half made record that could not be moved aside ({e.strerror}); move it out by hand")
                     continue
-                out(f"outbox: {n} was left half made when the watcher was stopped while signing; moved to {aside}; "
+                out(f"outbox: {n!r} was left half made when the watcher was stopped while signing; moved to {aside!r}; "
                     f"that log is signed again")
 
     def close(self):
@@ -126,7 +126,7 @@ class Watcher:
         for n in os.listdir(self.obox):
             if n.startswith(digest + "-"):
                 if not self.whole(n):
-                    self.out(f"not signed: {name}: the outbox holds {n}, which is not a whole record; "
+                    self.out(f"not signed: {name}: the outbox holds {n!r}, which is not a whole record; "
                              f"move it out of the outbox and this log is signed")
                 return True
         return False

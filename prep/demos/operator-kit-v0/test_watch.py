@@ -282,8 +282,8 @@ class Watch(unittest.TestCase):
         half = part[0]
         w = self.watcher()  # the next start
         (aside,) = [n for n in os.listdir(self.outbox) if n.startswith("stopped-")]
-        self.assertEqual(self.lines[1:], [f"outbox: {half} was left half made when the watcher was stopped while signing; "
-                                          f"moved to {aside}; that log is signed again"])
+        self.assertEqual(self.lines[1:], [f"outbox: {half!r} was left half made when the watcher was stopped while signing; "
+                                          f"moved to {aside!r}; that log is signed again"])
         self.assertEqual(sum(w.one_pass() for _ in range(5)), 1)
         self.assertEqual(sum(self.watcher().one_pass() for _ in range(3)), 0, "and not again after another restart")
         done = [n for n in self.records() if n != aside]
@@ -300,7 +300,7 @@ class Watch(unittest.TestCase):
         os.makedirs(os.path.join(self.outbox, squat))
         w = self.watcher()
         self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
-        self.assertIn(f"not signed: a.log: the outbox holds {squat}, which is not a whole record; move it out of the "
+        self.assertIn(f"not signed: a.log: the outbox holds {squat!r}, which is not a whole record; move it out of the "
                       f"outbox and this log is signed", self.lines)
         os.rmdir(os.path.join(self.outbox, squat))
         self.assertEqual(w.one_pass(), 1)
@@ -329,8 +329,23 @@ class Watch(unittest.TestCase):
         long = watch.PART + "z" * 240
         os.makedirs(os.path.join(self.outbox, long))
         self.watcher()
-        self.assertEqual(self.lines[1], f"outbox: {long} is a half made record that could not be moved aside "
+        self.assertEqual(self.lines[1], f"outbox: {long!r} is a half made record that could not be moved aside "
                                         f"(File name too long); move it out by hand")
+
+    def test_an_outbox_name_that_is_not_text_is_printed_escaped_and_does_not_stop_the_watcher(self):
+        # a file system that keeps any bytes (Linux ext4) can hold an outbox name that is not UTF-8; print() of it raw
+        # raises UnicodeEncodeError, which no pass catches. Whether this disk takes such a name is checked first.
+        os.makedirs(self.outbox)
+        bad = os.fsencode(watch.PART) + b"\xff"
+        try:
+            os.makedirs(os.path.join(os.fsencode(self.outbox), bad))
+        except OSError:
+            self.skipTest("this file system refuses names that are not UTF-8")
+        printed = []
+        w = watch.Watcher(self.logs, self.A, self.outbox, out=lambda s: (s.encode("utf-8"), printed.append(s)))
+        w.close()
+        self.assertEqual(len(printed), 2)
+        self.assertIn(repr(os.fsdecode(bad)), printed[1])
 
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):
