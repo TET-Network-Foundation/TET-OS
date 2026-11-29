@@ -99,6 +99,12 @@ CONTROLS = [
      ["test_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_verdict",
       "test_a_tet_cli_gone_before_the_second_call_gives_exit_2_and_no_verdict",
       "test_make_with_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_folder"]),
+    ("make reports a tet-cli that fails to sign as a refusal, exit 1", PY,
+     "        raise tp.ToolFault(f\"tet-cli agent sign gave no signature ({e})\") from e\n", "        raise\n",
+     ["test_make_with_a_tet_cli_that_gives_no_valid_signature_gives_exit_2_and_no_folder"]),
+    ("make takes tet-cli's exit 0 as a signature", PY,
+     "    if why:\n        raise tp.ToolFault(f\"tet-cli agent sign gave no valid signature", "    if False:\n        raise tp.ToolFault(f\"tet-cli agent sign gave no valid signature",
+     ["test_make_with_a_tet_cli_that_gives_no_valid_signature_gives_exit_2_and_no_folder"]),
     # make and the countersign page.
     ("build_page.mjs compares its path without resolving a symlink", "build_page.mjs",
      "process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)",

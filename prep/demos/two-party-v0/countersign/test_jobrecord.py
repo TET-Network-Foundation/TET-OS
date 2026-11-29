@@ -310,6 +310,20 @@ class JobRecord(unittest.TestCase):
                 self.assertIn("make could not run", r.stderr)
                 self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
 
+    def test_make_with_a_tet_cli_that_gives_no_valid_signature_gives_exit_2_and_no_folder(self):
+        # call 1 signs, call 2 verifies what was signed; "zero" at call 1 exits 0 and writes no signature
+        for how in ("signal", "panic", "silent1", "zero"):
+            for at in (1, 2):
+                with self.subTest(how=how, at=at):
+                    sd = tempfile.mkdtemp(dir=self.t)
+                    env = dict(os.environ, TET_CLI=FAULTY, REAL_TET_CLI=os.path.abspath(tp.cli()), STUB_DIR=sd,
+                               DIE_AT=str(at), DIE_HOW=how)
+                    r, out = self.make_cli("job.log", env=env)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertIn("make could not run", r.stderr)
+                    self.assertNotIn("made ", r.stdout)
+                    self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
+
     def make_cli(self, log_name, jobrecord=os.path.join(HERE, "jobrecord.py"), env=None, cwd=None):
         """jobrecord.py make, run as the operator runs it, for a log named log_name: (result, out folder)."""
         d = tempfile.mkdtemp(dir=self.t)

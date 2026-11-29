@@ -19,9 +19,10 @@ Three steps, one folder:
        python3 jobrecord.py make <operator's notebook> <log file> --summary "box 7 placed on shelf 3" --out <folder>
 
    The folder holds `record.bin`, `sig-operator.json`, `operator.pin`, `chain.json`, a copy of the log
-   and `countersign.html`. make exits 2 when tet-cli is missing or cannot be started, as the check
-   does; whatever stops it, it removes the folder it was making. Give the operator's two key ids (`operator.pin`) to the site another way too,
-   for example on paper.
+   and `countersign.html`. make checks the operator's signature before it reports the folder made. It
+   exits 2 when tet-cli is missing, cannot be started, or gives no signature that verifies; when it stops
+   on an error, it removes the folder it was making. Give the operator's two key ids (`operator.pin`) to
+   the site another way too, for example on paper.
 2. **The site's contact** opens `countersign.html` from the folder in a browser. The page is built to
    work offline (no network address, a policy that allows no connection) and asks for no account. It shows what was agreed (the summary), the log the operator handed over (the log
    file and whether the copy in the folder is the one signed), and checks the operator's signature, each

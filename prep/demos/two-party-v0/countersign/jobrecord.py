@@ -131,7 +131,24 @@ def write_folder(d, log, rec, record, env, ed, ml, out):
         raise Refused(f"countersign.html was not written: {r.stderr.strip()[-200:]}")
     with open(os.path.join(out, "record.bin"), "wb") as f:
         f.write(record)
-    nb.sign(tp.cli(), d, os.path.join(out, "record.bin"), JOB_TYPE, out=os.path.join(out, "sig-operator.json"))
+    sig = os.path.join(out, "sig-operator.json")
+    try:
+        nb.sign(tp.cli(), d, os.path.join(out, "record.bin"), JOB_TYPE, out=sig)
+    except tp.ToolFault:
+        raise
+    except nb.Fail as e:
+        # shortcut: notebook.sign says "signing failed" only when tet-cli ran and exited non-zero; its other
+        # Fail (a device.key others can read) stays a refusal. Upgrade when notebook.py classifies tool faults.
+        if not str(e).startswith("signing failed"):
+            raise
+        raise tp.ToolFault(f"tet-cli agent sign gave no signature ({e})") from e
+    # tet-cli's exit 0 is not taken on its word: the folder is made only around a signature that verifies.
+    try:
+        why = envelope_problem(record, tp.read_input(sig, "sig-operator.json", "envelope"), JOB_TYPE, (ed, ml), env, "operator")
+    except Refused as e:
+        why = str(e)
+    if why:
+        raise tp.ToolFault(f"tet-cli agent sign gave no valid signature ({why})")
     with open(os.path.join(out, "operator.pin"), "w") as f:
         f.write(f"{ed}\n{ml}\n")
     with open(os.path.join(out, "chain.json"), "w") as f:
