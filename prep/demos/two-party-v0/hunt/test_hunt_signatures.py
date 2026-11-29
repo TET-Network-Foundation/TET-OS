@@ -62,12 +62,20 @@ class ChainOfAnExport(unittest.TestCase):
             return f.read()
 
     def test_export_signed_for_another_chain_than_the_record_is_a_conflict(self):
+        other = {"chain_id": "another-chain", "genesis_hash": hashlib.sha256(b"another chain").hexdigest()}
+        self.assert_conflict_with(other)
+
+    def test_export_of_the_same_chain_id_with_another_genesis_names_both_genesis_hashes(self):
+        """Only the genesis hash differs, so the refusal must name it: chain_id alone reads the same twice."""
+        self.assert_conflict_with({"chain_id": CHAIN["TET_CHAIN_ID"],
+                                   "genesis_hash": hashlib.sha256(b"another genesis").hexdigest()})
+
+    def assert_conflict_with(self, other):
         rec = tp.make(self.A, self.B, AGREED, "box 1 handed over")
         r = tp.decode(rec)
         sigs = {tp.party_of(r, tp.pin_of(d)): self.raw(d, rec) for d in (self.A, self.B)}
         tp.append(self.A, rec, sigs, tp.pin_of(self.B))
         tp.append(self.B, rec, sigs, tp.pin_of(self.A))
-        other = {"chain_id": "another-chain", "genesis_hash": hashlib.sha256(b"another chain").hexdigest()}
         with open(os.path.join(self.A, "chain.json"), "w") as f:
             json.dump(other, f)
         for p in sorted(glob.glob(os.path.join(self.A, "records", "*.json"))):
@@ -80,8 +88,9 @@ class ChainOfAnExport(unittest.TestCase):
         pa = tp.party_of(r, tp.pin_of(self.A))
         # The one reason: A's export names another chain. Every entry in it is validly signed for that
         # chain, so no other check refuses it first.
-        self.assertEqual(problems, [f"{pa}: log: export-0/chain.json: names chain 'another-chain', not "
-                                    f"'{CHAIN['TET_CHAIN_ID']}', the chain the record is checked under"])
+        self.assertEqual(problems, [f"{pa}: log: export-0/chain.json: names chain {other['chain_id']!r}, genesis "
+                                    f"0x{other['genesis_hash']}, not '{CHAIN['TET_CHAIN_ID']}', genesis "
+                                    f"{CHAIN['TET_GENESIS_HASH']}, the chain the record is checked under"])
         self.assertIsInstance(problems[0], tp.LogConflict)
 
 

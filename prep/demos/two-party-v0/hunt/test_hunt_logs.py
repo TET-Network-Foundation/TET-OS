@@ -160,8 +160,9 @@ class Logs(unittest.TestCase):
         em = self.export(moved)
         problems, _ = self.check(rec, sigs, {0: em, 1: self.export(self.B)})
         p = tp.party_of(tp.decode(rec), tp.pin_of(self.A))
-        self.assertEqual(problems, [f"{p}: log: {os.path.basename(em)}/chain.json: names chain 'another-chain', not "
-                                    f"'{CHAIN['TET_CHAIN_ID']}', the chain the record is checked under"])
+        self.assertEqual(problems, [f"{p}: log: {os.path.basename(em)}/chain.json: names chain 'another-chain', genesis "
+                                    f"0x{OTHER_CHAIN['genesis_hash']}, not '{CHAIN['TET_CHAIN_ID']}', genesis "
+                                    f"{CHAIN['TET_GENESIS_HASH']}, the chain the record is checked under"])
 
     # ── a permit the record does not name ───────────────────────────────────────────────────────
 
@@ -231,7 +232,7 @@ class Logs(unittest.TestCase):
         # Both exports hold MAX_ENTRIES entries, MAX_CITATIONS of them citing a permit (MAX_PERMITS permits,
         # each cited once): an honest log in which every signature the check may verify is there to verify.
         # The bound is a count of tet-cli runs, the same on any machine.
-        self.assertEqual(MOST_RUNS, 50)
+        self.assertEqual(MOST_RUNS, 118)
         self.assertEqual(tp.MAX_CITATIONS, tp.MAX_PERMITS)
         pids = {d: [notebook("permit", "--dir", d, "--action", "hand-over", "--expires-seq", "99")
                     for _ in range(tp.MAX_PERMITS)] for d in (self.A, self.B)}

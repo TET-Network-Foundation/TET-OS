@@ -6,7 +6,7 @@ Local only. Test keys on a made-up chain in the tests. Nothing here is sent anyw
 been used with a real machine or a real site yet.
 
 Before the first step, once: the operator has a machine notebook bound to the chain, made with
-`TET_CHAIN_ID=<chain id> TET_GENESIS_HASH=0x<64 hex, as GET /chain gives it> python3
+`TET_CHAIN_ID=<chain id> TET_GENESIS_HASH=<64 lowercase hex, with or without one leading 0x> python3
 ../../../../tools/machine-notebook/notebook.py init --dir <notebook>`. Every command below runs from
 this folder, needs `TET_CLI` set to a tet-cli binary, and node 20 or later for the page and the CLI.
 A key file for the contact is any file of 12 words, for example another notebook's `device.key`.
@@ -39,6 +39,10 @@ Three steps, one folder:
    name both keys. A problem found is exit 1, each problem on its own line. When tet-cli gives no answer
    the check can read (it is missing, killed or crashes, or exits without its OK or FAIL line), the check
    prints no verdict and exits 2: that is a fault of this machine, not of the folder.
+   A file given with `--pin-operator`, `--pin-contact` or `--chain` must lie outside the folder: one
+   inside it, reached through a link into it or out of it, or a hard link to a file there, is refused
+   by its flag, `NOT CHECKED`, exit 1, and so is a file given there that has more than one name. Only
+   when all three are given and outside does `FROM:` say so.
 
 A terminal works too: `node countersign_cli.mjs <folder> <key file>` runs the page's own code.
 
@@ -85,5 +89,6 @@ it: `0x` + the 64 digits of the genesis hash (see `../README.md`, v0.4).
     TET_CLI=<tet-cli> python3 test_jobrecord.py            # end to end, both sides verified by tet-cli
     TET_CLI=<tet-cli> python3 controls_countersign.py      # each check taken out: its tests must fail
 
-There is no browser on the machine these were written on: the page's screen (`page.html`'s last script)
-has not been run in a browser. Its pqc and logic scripts are the ones the node tests run.
+The page, screen included, has run in headless Chromium with every network request refused, and
+countersigned there; no person has used it in a browser yet. No test here starts a browser: the tests
+above run the page's pqc and logic scripts in node.

@@ -80,9 +80,12 @@ MAX_TEXT = 16 << 10      # WHAT.txt
 MAX_ENTRY = 64 << 10     # one notebook entry or permit in an export
 MAX_DEPTH = 16           # JSON nesting
 MAX_INT_DIGITS = 4300    # digits of one JSON integer: Python 3.11 and later refuse more, 3.9 reads them
-MAX_ENTRIES = 20         # entries in one export: one tet-cli run each
+# Entries in one export: one tet-cli run each. An export holds the whole notebook, so this admits the
+# operator kit's longest honest robot log (its cap, 54 records); a bound here must not refuse what the kit makes.
+MAX_ENTRIES = 54
 MAX_CITATIONS = 4        # entries citing a permit in one export: one more tet-cli run each
 MAX_PERMITS = 4          # permit files in one export
+MAX_CHAIN_LINES = MAX_ENTRIES  # chain.txt: one line per entry of the notebook
 MAX_NAMES = 3 * MAX_ENTRIES + 2 * MAX_PERMITS + 8  # names listed in one export folder before giving up
 HEX64 = re.compile(r"[0-9a-f]{64}")
 ED_RE = re.compile(r"tet-ed25519:[0-9a-f]{64}")
@@ -299,9 +302,17 @@ def parse_chain(b, shown):
 
 
 def notebook_chain(d):
-    """The chain a notebook signs for, read through read_input(). notebook.py hands its chain.json to
-    tet-cli as written, so a notebook whose genesis hash is not written "0x" + 64 lowercase hex signs its
-    entries for a string tet-core does not derive; such a notebook is refused by name, not signed for."""
+    """The chain a notebook names, read through the one entry (read_input, parse_chain): its genesis hash
+    with or without one leading 0x, anything else refused by name. For a caller that signs with this
+    environment itself, never through notebook.py."""
+    shown = os.path.join(os.path.basename(os.path.normpath(d)), "chain.json")
+    return parse_chain(read_input(os.path.join(d, "chain.json"), shown, "record"), shown)
+
+
+def notebook_signing_chain(d):
+    """notebook_chain(d), for the calls where notebook.py signs (make, sign, append). notebook.py hands its
+    chain.json to tet-cli as written, so a notebook whose genesis hash is not written "0x" + 64 lowercase
+    hex signs its entries for a string tet-core does not derive; such a notebook is refused by name."""
     path = os.path.join(d, "chain.json")
     shown = os.path.join(os.path.basename(os.path.normpath(d)), "chain.json")
     b = read_input(path, shown, "record")
@@ -358,7 +369,7 @@ KINDS = {
     "text": (MAX_TEXT, parse_text),
     "entry": (MAX_ENTRY, parse_entry),
     "permit": (MAX_ENTRY, parse_permit),
-    "chain.txt": (65 * MAX_ENTRIES, parse_chain_txt),
+    "chain.txt": (65 * MAX_CHAIN_LINES, parse_chain_txt),
 }
 
 
@@ -385,6 +396,7 @@ def read_input(path, shown, kind):
     the kind, one read of at most that many bytes from a descriptor opened without following or blocking
     and checked to be the same file, and the kind's parser."""
     cap, parse = KINDS[kind]
+    lines = f" ({MAX_CHAIN_LINES} lines of 64 hex)" if kind == "chain.txt" else ""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -394,7 +406,7 @@ def read_input(path, shown, kind):
     if not stat.S_ISREG(st.st_mode):
         raise Refused(f"{shown}: is {file_kind_name(st.st_mode)}, not a file; not opened")
     if st.st_size > cap:
-        raise Refused(f"{shown}: is {st.st_size} bytes, more than {cap}, the bound of this check")
+        raise Refused(f"{shown}: is {st.st_size} bytes, more than {cap}{lines}, the bound of this check")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as e:
@@ -407,7 +419,7 @@ def read_input(path, shown, kind):
     finally:
         os.close(fd)
     if len(b) > cap:
-        raise Refused(f"{shown}: is more than {cap} bytes, the bound of this check")
+        raise Refused(f"{shown}: is more than {cap} bytes{lines}, the bound of this check")
     return parse(b, shown)
 
 
@@ -452,8 +464,8 @@ def read_export(folder, shown, chain_env):
             raise Refused(f"{shown}: holds {n!r}, which is not part of an export")
     cenv = read_input(os.path.join(folder, "chain.json"), f"{shown}/chain.json", "chain")
     if cenv != chain_env:
-        raise Refused(f"{shown}/chain.json: names chain {cenv['TET_CHAIN_ID']!r}, not "
-                      f"{chain_env.get('TET_CHAIN_ID')!r}, the chain the record is checked under")
+        raise Refused(f"{shown}/chain.json: names chain {cenv['TET_CHAIN_ID']!r}, genesis {cenv['TET_GENESIS_HASH']}, not "
+                      f"{chain_env.get('TET_CHAIN_ID')!r}, genesis {chain_env.get('TET_GENESIS_HASH')}, the chain the record is checked under")
     # The copy's chain.json is written from the values just read and compared: one read of the file.
     files["chain.json"] = json.dumps({"chain_id": cenv["TET_CHAIN_ID"], "genesis_hash": cenv["TET_GENESIS_HASH"]}).encode()
     if "chain.txt" in top:
@@ -681,7 +693,7 @@ def next_position(d):
 def make(dir1, dir2, agreed, summary, permit=None):
     """The record two notebooks would agree on now: both pins, each side's next position. permit is
     (folder holding it, permit id) or None."""
-    if notebook_chain(dir1) != notebook_chain(dir2):
+    if notebook_signing_chain(dir1) != notebook_signing_chain(dir2):
         raise Refused("record: the two notebooks sign for two different chains")
     sides = sorted([dir1, dir2], key=lambda d: pin_of(d)[0])
     rec = {}
@@ -756,7 +768,7 @@ def sign(d, record, scratch, peer_pin, agreed, summary, permit):
     this notebook at the position it is at now, names the counterparty this side pinned, carries the
     agreed hash this side computed, the summary this side was given and the permit this side means
     (None, or ("me" | "them", permit id)), and the position is not reserved for another record."""
-    notebook_chain(d)
+    notebook_signing_chain(d)
     rec = decode(record)
     me = party_of(rec, pin_of(d))
     if me is None:
@@ -826,7 +838,7 @@ def append(d, record, sigs, peer_pin):
     them = "b" if me == "a" else "a"
     if (rec[them + ".ed"], rec[them + ".ml"]) != tuple(peer_pin):
         raise Refused("append: the record does not name the pinned counterparty")
-    cenv = notebook_chain(d)
+    cenv = notebook_signing_chain(d)
     for p, pin in ((me, pin_of(d)), (them, tuple(peer_pin))):
         why = signature_problem(record, sigs[p], pin, cenv)
         if why:

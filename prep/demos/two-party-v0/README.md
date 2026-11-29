@@ -92,6 +92,14 @@ page):
 - `countersign/`: a job record one operator signs and the site's contact countersigns in a browser,
   offline, with no account. See `countersign/README.md`.
 
+Changes in v0.4d:
+
+- `countersign/jobrecord.py make` reads the operator notebook's `chain.json` at the one entry, so a
+  genesis hash with or without one leading `0x` is taken, and any other form is refused by name. It signs
+  the record itself with tet-cli under `0x` + the 64 digits, not through `notebook.py`, so a notebook
+  written without `0x` gives a record that checks valid. `make`, `sign` and `append` above still refuse
+  such a notebook, because there `notebook.py` signs the notebook's own entries with the file as written.
+
 ## Run the tests
 
 ```sh
@@ -189,26 +197,26 @@ Every loop the input drives has a bound, and a problem line names the bound when
 | `WHAT.txt` | 16384 bytes |
 | one export entry or permit | 65536 bytes |
 | JSON nesting, in any file | 16 levels |
-| entries in one export | 20 |
+| entries in one export | 54 (the operator kit's cap on a robot log) |
 | entries citing a permit, in one export | 4 |
 | permit files in one export | 4 |
-| names in one export's `records/` folder | 76 |
-| `chain.txt` | 65 bytes per entry, 1300 bytes |
+| names in one export's `records/` folder | 178 |
+| `chain.txt` | 65 bytes per entry, 3510 bytes (54 lines) |
 | sample folders `check-all` reads | 16 |
 | digits of one JSON integer | 4300 (a fraction or exponent is bounded by its file's size) |
 
 The check runs tet-cli once per signature: two for the record, then, for each export, one per entry and
-one per permit citation. At the bounds that is 2 + 2 x (20 + 4) = 50 runs, and that count is the bound
+one per permit citation. At the bounds that is 2 + 2 x (54 + 4) = 118 runs, and that count is the bound
 the tests hold the check to: they count the tet-cli runs, which do not change with the load of the
 machine, and do not time it. The time is measured, not asserted. `bounds.py` builds that worst case (two
-exports of 20 entries, 4 of them citing a permit) and prints the time one check took, the load average
-and the number of tet-cli runs. The aim is one check in under 30 s on a quiet machine; run `bounds.py`
-when nothing else is running to see it. On the Mac this was written on, with other jobs
-running (load average 13 to 16), it took 23.8 s; one tet-cli run took 0.5 to 0.6 s then and 0.18 s
-when the Mac was quieter. It was not measured with nothing else running; at a load average near 50 the
-same check took 60 s. `check-all` runs one check per folder, so its bound is 16 times that of one check
-(800 tet-cli runs). `check-all` over the nine samples took 63 s to 105 s here at load averages of
-30 to 50.
+exports of 54 entries, 4 of them citing a permit) and prints the time one check took, the load average
+and the number of tet-cli runs. The aim was one check in under 30 s on a quiet machine; at the bound of
+54 entries it is not met yet: on the Mac this was written on, with other jobs running (load average
+about 7), bounds.py's 118 runs took 34.7 s. It was not measured with nothing else running. The figures
+before the bound was raised, at 20 entries and 50 runs: 23.8 s at a load average of 13 to 16, 60 s near
+50; one tet-cli run took 0.5 to 0.6 s then and 0.18 s when the Mac was quieter. `check-all` runs one
+check per folder, so its bound is 16 times that of one check (1888 tet-cli runs). `check-all` over the
+nine samples took 63 s to 105 s here at load averages of 30 to 50, measured at the old bound.
 
 ## Check it without this tool
 

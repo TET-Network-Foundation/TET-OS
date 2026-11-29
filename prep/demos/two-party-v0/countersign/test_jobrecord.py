@@ -102,11 +102,71 @@ class JobRecord(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(tuple(r.stdout.split()), tp.pin_of(self.B))
 
-    def test_pins_kept_outside_the_folder_are_compared(self):
+    def outside_pins(self):
+        """A folder outside every record folder holding op, ct and chain.json: what the checker holds."""
         pins = tempfile.mkdtemp(dir=self.t)
         for n, d in (("op", self.A), ("ct", self.B)):
             shutil.copyfile(os.path.join(d, "device.pin"), os.path.join(pins, n))
-        rc, text = jr.check(self.honest, os.path.join(pins, "op"), os.path.join(pins, "ct"), os.path.join(self.honest, "chain.json"))
+        shutil.copyfile(os.path.join(self.honest, "chain.json"), os.path.join(pins, "chain.json"))
+        return pins
+
+    def assertInsideRefused(self, d, op, ct, chain, flag):
+        rc, text = jr.check(d, op, ct, chain)
+        self.assertEqual((rc, text), (1, f"NOT CHECKED: {flag}: is inside the folder being checked; "
+                                         "give a copy kept outside it\n"))
+
+    def test_pins_and_chain_inside_the_folder_are_refused_by_their_flag(self):
+        pins, d = self.outside_pins(), self.copy("inside")
+        shutil.copyfile(os.path.join(pins, "ct"), os.path.join(d, "contact.pin"))
+        op, ct, chain = (os.path.join(pins, n) for n in ("op", "ct", "chain.json"))
+        self.assertInsideRefused(d, os.path.join(d, "operator.pin"), ct, chain, "--pin-operator")
+        self.assertInsideRefused(d, op, os.path.join(d, "contact.pin"), chain, "--pin-contact")
+        self.assertInsideRefused(d, op, ct, os.path.join(d, "chain.json"), "--chain")
+
+    def test_a_pin_reached_through_a_link_from_outside_into_the_folder_is_refused(self):
+        pins, d = self.outside_pins(), self.copy("linked-in")
+        shutil.copyfile(os.path.join(pins, "ct"), os.path.join(d, "contact.pin"))
+        os.symlink(d, os.path.join(pins, "door"))  # outside/door -> the record folder
+        self.assertInsideRefused(d, os.path.join(pins, "op"), os.path.join(pins, "door", "contact.pin"),
+                                 os.path.join(pins, "chain.json"), "--pin-contact")
+
+    def test_a_pin_reached_through_a_link_in_the_folder_to_outside_is_refused(self):
+        pins, d = self.outside_pins(), self.copy("linked-out")
+        os.symlink(pins, os.path.join(d, "door"))  # the record folder's door -> outside: the folder chooses
+        self.assertInsideRefused(d, os.path.join(d, "door", "op"), os.path.join(pins, "ct"),
+                                 os.path.join(pins, "chain.json"), "--pin-operator")
+
+    def test_a_pin_outside_that_is_a_hard_link_to_a_file_in_the_folder_is_refused(self):
+        pins, d = self.outside_pins(), self.copy("hard-linked")
+        os.link(os.path.join(pins, "ct"), os.path.join(d, "contact.pin"))  # one file, a name in each folder
+        self.assertInsideRefused(d, os.path.join(pins, "op"), os.path.join(pins, "ct"),
+                                 os.path.join(pins, "chain.json"), "--pin-contact")
+
+    def test_a_pin_hard_linked_into_a_subfolder_the_walk_cannot_list_is_refused(self):
+        pins, d = self.outside_pins(), self.copy("hard-linked-hidden")
+        hidden = os.path.join(d, ".x")
+        os.makedirs(hidden)
+        os.link(os.path.join(pins, "ct"), os.path.join(hidden, "contact.pin"))
+        os.chmod(hidden, 0)
+        self.addCleanup(os.chmod, hidden, 0o700)
+        if os.access(hidden, os.R_OK):
+            self.skipTest("running as a user who can read a mode-000 folder")
+        rc, text = jr.check(d, *(os.path.join(pins, n) for n in ("op", "ct", "chain.json")))
+        self.assertEqual((rc, text), (1, "NOT CHECKED: --pin-contact: has 2 names (a hard link), so its other name may "
+                                         "be inside the folder; give a plain copy kept outside it\n"))
+
+    def test_a_folder_too_large_to_walk_for_the_inside_test_is_refused_naming_the_bound(self):
+        pins, d = self.outside_pins(), self.copy("many")
+        os.makedirs(os.path.join(d, "extra"))
+        for i in range(jr.MAX_FOLDER_NAMES):
+            open(os.path.join(d, "extra", str(i)), "w").close()
+        rc, text = jr.check(d, *(os.path.join(pins, n) for n in ("op", "ct", "chain.json")))
+        self.assertEqual((rc, text), (1, f"NOT CHECKED: the folder: holds more than {jr.MAX_FOLDER_NAMES} files and "
+                                         "folders, the bound of this check\n"))
+
+    def test_pins_kept_outside_the_folder_are_compared(self):
+        pins = self.outside_pins()
+        rc, text = jr.check(self.honest, os.path.join(pins, "op"), os.path.join(pins, "ct"), os.path.join(pins, "chain.json"))
         self.assertEqual(rc, 0, text)
         self.assertIn("FROM: the pins and the chain came from outside this folder\n", text)
         rc, text = jr.check(self.honest, os.path.join(pins, "op"), os.path.join(pins, "op"))
@@ -358,6 +418,62 @@ class JobRecord(unittest.TestCase):
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertIn("is the name of a file the hand-over folder holds itself", r.stderr)
                 self.assertFalse(os.path.lexists(out))
+
+    def notebook_with_genesis(self, form):
+        """A copy of the operator's notebook, named "operator", whose chain.json holds the genesis hash as
+        form(64 lowercase hex digits). The device key and pin are the operator's own."""
+        d = os.path.join(tempfile.mkdtemp(dir=self.t), "operator")
+        shutil.copytree(self.A, d)
+        c = self.load(d, "chain.json")
+        inside = c["genesis_hash"].removeprefix("0x")
+        self.assertRegex(inside, r"\A[0-9a-f]{64}\Z")
+        c["genesis_hash"] = form(inside)
+        self.save(d, "chain.json", c)
+        return d, inside
+
+    def make_from(self, d):
+        """jr.make for a fresh log, as (outcome, out folder): "made", or the refusal's text. Any other
+        outcome is a failure of the assertion that follows, never an error."""
+        log = os.path.join(tempfile.mkdtemp(dir=self.t), "job.log")
+        with open(log, "wb") as f:
+            f.write(LOG)
+        out = os.path.join(os.path.dirname(log), "handover")
+        try:
+            jr.make(d, log, "box 7 placed", out)
+            return "made", out
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            return f"{e.__class__.__name__}: {e}", out
+
+    def test_make_reads_a_notebook_genesis_hash_with_or_without_0x_as_one_chain(self):
+        # One form inside, 64 lowercase hex digits; one leading 0x is taken off where the notebook's chain.json
+        # is read. Both forms sign the record for "0x" + hex, the string tet-core binds, so the folder checks
+        # valid under its own chain.json and under the notebook's, kept outside.
+        for name, form in (("with 0x", lambda h: "0x" + h), ("without 0x", lambda h: h)):
+            with self.subTest(form=name):
+                d, inside = self.notebook_with_genesis(form)
+                got, out = self.make_from(d)
+                self.assertEqual(got, "made")
+                self.assertEqual(self.load(out, "chain.json")["genesis_hash"], "0x" + inside)
+                r = node(out, self.key)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                for chain in (None, os.path.join(d, "chain.json")):
+                    rc, text = jr.check(out, chain_path=chain)
+                    self.assertEqual(rc, 0, text)
+                    self.assertIn("VERDICT: both keys signed this record (the operator's and the contact's)\n", text)
+
+    def test_make_refuses_a_notebook_genesis_hash_in_any_other_form_naming_it(self):
+        rule = "this check reads 64 lowercase hex digits, with or without one leading 0x"
+        for form, why in ((lambda h: "0X" + h, "starts with 0X, not 0x"),
+                          (lambda h: "0x0x" + h, "starts with 0x twice; one 0x is taken off, no more"),
+                          (lambda h: "0x" + h.upper(), "is written with capital letters"),
+                          (lambda h: h.upper(), "is written with capital letters"),
+                          (lambda h: "0x" + h[:63], "is 63 characters long after the 0x is taken off, not 64"),
+                          (lambda h: h[:63], "is 63 characters long, not 64")):
+            with self.subTest(why=why, sample=form("ab")):
+                d, _ = self.notebook_with_genesis(form)
+                got, out = self.make_from(d)
+                self.assertEqual(got, f'ChainForm: operator/chain.json: "genesis_hash" {why}; {rule}')
+                self.assertFalse(os.path.lexists(out), "nothing is made for a refused notebook")
 
     def test_the_countersigned_file_names_its_record_once(self):
         f = self.load(self.honest, "countersigned.json")
