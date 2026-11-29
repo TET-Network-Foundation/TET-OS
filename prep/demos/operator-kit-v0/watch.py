@@ -15,8 +15,10 @@ A log still being written fails (1) until its end line is there, and (2) on the 
 bytes signed are one read of the file, copied into a private scratch folder first, so a write after
 the check cannot reach the signed copy.
 
-Once only: a log whose SHA-256 already names a whole record in the outbox is never signed again, across
-passes and across restarts (the outbox is the memory, nothing else). The outbox is opened once at start, like
+Once only: a log whose SHA-256 is on the watcher's own list is never signed again, across passes and
+restarts. The list (<outbox>.watcher-list.json, beside the outbox) names each record the watcher made and is
+signed with the notebook's key; an outbox entry not on it is named on a line and never counted as signed, and a
+list changed since the watcher wrote it (or that does not check at start) stops all signing until a person looks. The outbox is opened once at start, like
 the folder: moved or replaced later, a pass says so and signs nothing; removed, the pass stops with a line.
 A record is made in <outbox>/.part-<name> and renamed to its name through the handle only when whole, so a
 stop during signing leaves a .part- folder; the next start names it on a line, moves it to stopped-<name>,
@@ -32,6 +34,7 @@ One line per record made; a refusal is one line too.
 import argparse
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -50,6 +53,35 @@ DEFAULT_MAX = 50
 END_LINE = re.compile(rb"[0-9]{1,15} job [A-Za-z0-9-]{1,32} end\n")  # the kit's job end line, whole
 PART = ".part-"  # a record being made; renamed to <SHA-256>-<name> when whole
 LOG_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}\.log")
+LIST_TAG = "tet-demo/watcher-list/v0"  # the kind tag inside the list; checked before use
+LIST_TYPE = "application/vnd.tet.demo-watcher-list-v0"
+MAX_LIST_FILE = 4 << 20  # MAX_LISTED entries of about 170 bytes, base64 in an envelope
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def list_payload(outbox, listed):
+    """The bytes the watcher signs: its outbox and every record it made there, as (SHA-256, log name)."""
+    return json.dumps({"v": LIST_TAG, "outbox": outbox, "signed": sorted(listed)}, separators=(",", ":"),
+                      sort_keys=True).encode()
+
+
+def list_problem(payload, outbox):
+    """Why payload is not a list for this outbox, or None; it must also serialize back to the same bytes."""
+    try:
+        o = json.loads(payload)
+    except ValueError:
+        return "is not JSON"
+    if not isinstance(o, dict) or o.get("v") != LIST_TAG:
+        return f"is not a {LIST_TAG} list"
+    if o.get("outbox") != outbox:
+        return f"is the list of another outbox ({o.get('outbox')!r})"
+    sig = o.get("signed")
+    if not isinstance(sig, list) or not all(isinstance(e, list) and len(e) == 2 and all(isinstance(x, str) for x in e)
+                                            and HEX64.fullmatch(e[0]) and LOG_NAME.fullmatch(e[1]) for e in sig):
+        return "holds an entry that is not [SHA-256, log name]"
+    if list_payload(outbox, [tuple(e) for e in sig]) != payload:
+        return "is not written the way this watcher writes it"
+    return None
 
 
 def last_line(b):
@@ -85,10 +117,16 @@ class Watcher:
             fcntl.flock(self.obox, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit(f"{outbox}: another watcher is already using this outbox; stop it first (one watcher per outbox)")
+        # the watcher trusts only what it wrote: the records it made are on a list it signs with the notebook's
+        # key, kept beside the outbox; an outbox entry not on it is never counted as signed
+        self.where = os.path.realpath(outbox)
+        self.list_path = os.path.normpath(outbox) + ".watcher-list.json"
+        self.listed, self.held, self.halt, self.dirty = set(), None, None, False
         self.told = set()  # names already given a "not signed" line for their name or kind; shortcut: grows with
         # distinct names seen, fine for a sketch's folder; bound it when a folder may see millions of names
         out(f"watching {folder}: at most {self.max} files per pass (effective bound {self.max}); "
             f"a folder of more than {MAX_LISTED} entries is not scanned; records go to {outbox}")
+        self.open_list(out)
         for n in sorted(os.listdir(self.obox)):  # left by a stop during signing (SIGTERM, power): named, kept aside
             if n.startswith(PART):
                 aside = f"stopped-{time.time_ns()}-{n[len(PART):]}"
@@ -99,6 +137,68 @@ class Watcher:
                     continue
                 out(f"outbox: {n!r} was left half made when the watcher was stopped while signing; moved to {aside!r}; "
                     f"that log is signed again")
+
+    def read_list(self):
+        """The list file's bytes as they are now, or None when there is none; never through a link."""
+        try:
+            fd = os.open(self.list_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise OSError(0, "not a plain file")
+            return f.read(MAX_LIST_FILE + 1)
+
+    def stop_signing(self, why, out=None):
+        self.halt = why
+        (out or self.out)(f"outbox: the list of records this watcher signed ({self.list_path}) {why}; nothing more is "
+                          f"signed until a person looks at the outbox and the list, then restarts the watcher")
+
+    def open_list(self, out):
+        try:
+            b = self.read_list()
+        except OSError as e:
+            return self.stop_signing(f"cannot be read ({e.strerror})", out)
+        if b is None:
+            return  # a first start: no record in the outbox is this watcher's yet
+        try:
+            if len(b) > MAX_LIST_FILE:
+                raise jr.Refused(f"is over {MAX_LIST_FILE >> 20} MiB")
+            payload = jr.base64.b64decode(jr.nb.parse_env(jr.tp.parse_envelope(b, "the list"))["payload"], validate=True)
+            why = list_problem(payload, self.where) or jr.envelope_problem(
+                payload, b, LIST_TYPE, jr.tp.pin_of(self.notebook), jr.tp.notebook_chain(self.notebook), "the list")
+        except (jr.Refused, jr.nb.Fail, OSError, ValueError, KeyError, TypeError) as e:
+            why = str(e)
+        if why:
+            return self.stop_signing(f"is not one this watcher signed ({why})", out)
+        self.listed, self.held = {tuple(e) for e in json.loads(payload)["signed"]}, b
+
+    def write_list(self):
+        """Sign the list with the notebook's key, write it next to the outbox in one rename. False and a line when not."""
+        t = tempfile.mkdtemp(prefix="watch-list-")
+        try:
+            p = os.path.join(t, "list")
+            with open(p, "wb") as f:
+                f.write(list_payload(self.where, self.listed))
+            jr.nb.sign(jr.tp.cli(), self.notebook, p, LIST_TYPE, out=p + ".sig.json")
+            with open(p + ".sig.json", "rb") as f:
+                b = f.read(MAX_LIST_FILE + 1)
+            if len(b) > MAX_LIST_FILE:
+                raise jr.Refused(f"the signed list is over {MAX_LIST_FILE >> 20} MiB")
+            if self.read_list() != self.held:  # changed since this watcher wrote it: not written over
+                self.stop_signing("was changed since this watcher wrote it")
+                return False
+            tmp = f"{self.list_path}.new-{os.getpid()}"
+            with open(tmp, "xb") as f:
+                f.write(b)
+            os.rename(tmp, self.list_path)
+            self.held = b
+            return True
+        except (subprocess.TimeoutExpired, jr.Refused, jr.nb.Fail, OSError) as e:
+            self.out(f"outbox: the list of records this watcher signed could not be written ({e}); tried again next pass")
+            return False
+        finally:
+            shutil.rmtree(t)
 
     def close(self):
         os.close(self.obox)  # also lets the outbox go to the next watcher
@@ -122,12 +222,17 @@ class Watcher:
 
     def signed(self, digest, name):
         """True when this log must not be signed now: a whole record for it is in the outbox, or an entry by
-        its SHA-256 that is not one (that is named on a line)."""
+        its SHA-256 that is not one (that is named on a line). Only a record on the watcher's own list counts."""
+        if any(d == digest for d, _ in self.listed):
+            return True
         for n in os.listdir(self.obox):
             if n.startswith(digest + "-"):
                 if not self.whole(n):
                     self.out(f"not signed: {name}: the outbox holds {n!r}, which is not a whole record; "
                              f"move it out of the outbox and this log is signed")
+                else:
+                    self.out(f"not signed: {name}: the outbox holds {n!r}, which this watcher did not make; it is not "
+                             f"counted as signed: move it out of the outbox and this log is signed")
                 return True
         return False
 
@@ -152,6 +257,25 @@ class Watcher:
         if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
             self.out(f"pass: {self.outbox} is no longer the outbox opened at start (moved or replaced); nothing signed")
             return 0
+        if self.halt is None:
+            try:
+                now = self.read_list()
+            except OSError as e:
+                now = e
+            if now != self.held:
+                self.stop_signing("was changed since this watcher wrote it")
+        if self.halt is not None:
+            return 0
+        if self.dirty:
+            self.dirty = not self.write_list()
+        with os.scandir(self.obox) as it:
+            for i, e in enumerate(it):
+                if i >= MAX_LISTED:
+                    self.out(f"pass: {self.outbox} holds more than {MAX_LISTED} entries; nothing signed")
+                    return 0
+                n = e.name
+                if not n.startswith(("stopped-", PART)) and (n[:64], n[65:]) not in self.listed:
+                    self.tell_once(n, "is in the outbox but was not made by this watcher; it is not counted as signed")
         names = []
         with os.scandir(self.dir) as it:
             for e in it:
@@ -240,7 +364,12 @@ class Watcher:
             self.out(f"not signed: {name}: the outbox changed while it was being signed ({e.strerror}); "
                      f"{PART + final} may be left in the folder now at {self.outbox}")
             return 0
+        self.listed.add((digest, name))
         self.out(f"signed: {name} sha256 {digest} -> {dest}")
+        if len(self.listed) >= MAX_LISTED:
+            self.stop_signing(f"holds {MAX_LISTED} records, the bound of this sketch")
+        else:
+            self.dirty = not self.write_list()  # not written: kept here, so this run signs no log twice, and tried again next pass
         return 1
 
 

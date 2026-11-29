@@ -104,8 +104,15 @@ log the job record `jobrecord.py make` makes (signed by the notebook's key, both
 `<ms> job <id> end` line and it has not changed since the previous pass. A log that is a link or has more than one name
 (a hard link) is not signed. The folder is opened once at start (not through a link) and read only through
 that handle: if it is moved, removed or replaced later, each pass says so and reads nothing. A file system error
-ends the pass with one line, not the watcher. A log whose SHA-256 already names a whole
-record in the outbox is never signed again, also after a restart. The outbox is opened once at start too: moved
+ends the pass with one line, not the watcher. The watcher trusts only what it wrote: it keeps a list of the
+records it made (SHA-256 and log name, and the outbox they are for), signed with the notebook's key, in
+`<outbox>.watcher-list.json` beside the outbox. A log whose SHA-256 is on that list is never signed again, also
+after a restart. An outbox entry that is not on the list is named on a line as not made by this watcher and is
+never counted as signed; a log whose SHA-256 names such an entry waits until it is moved out. A list that changed
+since the watcher wrote it, or whose signature does not check at start, is named on a line, and the watcher signs
+nothing more until a person looks and restarts it. A stop after a record is renamed and before the list is
+written leaves that record off the list: the next start names it, and that log waits until it is moved out. The
+console's live check does not read the list; it trusts only the signatures and the pinned keys. The outbox is opened once at start too: moved
 or replaced later, a pass says so and signs nothing. A record is made in `.part-<name>` and renamed when whole;
 a stop during signing leaves that folder, and the next start names it, moves it to `stopped-…`, and signs the
 log again, once. An entry named by the SHA-256 that is not a whole record is named on a line. A signing tool

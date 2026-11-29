@@ -305,6 +305,88 @@ class Watch(unittest.TestCase):
         os.rmdir(os.path.join(self.outbox, squat))
         self.assertEqual(w.one_pass(), 1)
 
+    def planted_is_not_counted(self, planted):
+        """A folder this watcher did not make, under the name the a.log record gets: named, never counted as signed."""
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertIn(f"not signed: {planted!r}: is in the outbox but was not made by this watcher; it is not counted "
+                      f"as signed", self.lines)
+        self.assertIn(f"not signed: a.log: the outbox holds {planted!r}, which this watcher did not make; it is not "
+                      f"counted as signed: move it out of the outbox and this log is signed", self.lines)
+        self.assertEqual([ln for ln in self.lines if ln.startswith("signed: ")], [])
+        shutil.move(os.path.join(self.outbox, planted), os.path.join(self.t, f"moved-out-{id(self)}"))
+        self.assertEqual(w.one_pass(), 1, "moved out: the log is signed")
+        self.assertEqual(sum(self.watcher().one_pass() for _ in range(3)), 0, "and once only, after a restart")
+
+    def test_a_planted_folder_with_a_valid_looking_name_and_every_file_is_not_counted_as_signed(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        planted = f"{jr.hashlib.sha256(LOG).hexdigest()}-a.log"
+        os.makedirs(os.path.join(self.outbox, planted))
+        for f in sorted(jr.OWN_FILES) + ["a.log"]:
+            write(os.path.join(self.outbox, planted, f), b"fake")
+        self.planted_is_not_counted(planted)
+
+    def test_a_real_record_copied_in_under_its_own_name_is_not_counted_as_signed(self):
+        # a genuine record, signed by the same notebook through another watcher and outbox, copied into this one
+        other = os.path.join(os.path.dirname(self.outbox), "other-outbox")
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = watch.Watcher(self.logs, self.A, other, out=lambda s: None)
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 1)
+        w.close()
+        (real,) = [n for n in os.listdir(other) if not n.startswith(".")]
+        shutil.copytree(os.path.join(other, real), os.path.join(self.outbox, real))
+        self.assertEqual(jr.check(os.path.join(self.outbox, real))[0], 1, "the copy checks as the operator's")
+        self.planted_is_not_counted(real)
+
+    def test_a_log_on_the_list_is_not_signed_again_after_its_record_is_moved_out(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 1)
+        (rec,) = self.records()
+        shutil.move(os.path.join(self.outbox, rec), os.path.join(self.t, f"sent-{id(self)}"))  # handed over
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0, "the list remembers it, not the outbox")
+        self.assertEqual(sum(self.watcher().one_pass() for _ in range(3)), 0, "also after a restart")
+        self.assertEqual(self.records(), [])
+
+    def test_the_list_changed_by_one_byte_is_said_and_signing_stops_until_a_person_looks(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 1)
+        path = os.path.normpath(self.outbox) + ".watcher-list.json"
+        with open(path, "rb") as f:
+            b = f.read()
+        # one byte of the base64 payload, chosen so the list still parses as a list for this outbox: only the
+        # signature can tell
+        env = jr.json.loads(b)
+        payload = jr.base64.b64decode(env["payload"])
+        bad = None
+        for i in range(len(payload)):
+            if payload[i:i + 1] in b"0123456789abcdef" and bad is None:
+                for c in b"0123456789abcdef":
+                    q = payload[:i] + bytes([c]) + payload[i + 1:]
+                    if q != payload and watch.list_problem(q, watch.os.path.realpath(self.outbox)) is None:
+                        nb = b.replace(env["payload"].encode(), jr.base64.b64encode(q))
+                        if sum(x != y for x, y in zip(nb, b)) == 1 and len(nb) == len(b):
+                            bad = nb
+                            break
+        self.assertIsNotNone(bad, "a one-byte change that still parses was found")
+        write(path, bad)
+        write(os.path.join(self.logs, "b.log"), LOG.replace(b"J-1", b"J-2"))
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        stop = (f"outbox: the list of records this watcher signed ({path}) was changed since this watcher wrote it; "
+                f"nothing more is signed until a person looks at the outbox and the list, then restarts the watcher")
+        self.assertEqual(self.lines.count(stop), 1, "said once")
+        self.lines.clear()
+        w2 = self.watcher()  # a restart does not take the changed list either
+        self.assertEqual(sum(w2.one_pass() for _ in range(3)), 0)
+        self.assertEqual(self.lines[1:], [f"outbox: the list of records this watcher signed ({path}) is not one this "
+                                          f"watcher signed (the list: ed25519 signature verification failed: "
+                                          f"Ed25519Failed); nothing more is signed until a person looks at the outbox "
+                                          f"and the list, then restarts the watcher"])
+        self.assertEqual(len([n for n in self.records() if not n.startswith(".")]), 1, "b.log was never signed")
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), bad, "the changed list is left for the person to look at")
+
     def test_a_second_watcher_on_the_same_outbox_is_refused_at_start(self):
         self.watcher()
         with self.assertRaises(SystemExit) as e:
