@@ -142,6 +142,19 @@ class JobRecord(unittest.TestCase):
         self.assertInsideRefused(d, os.path.join(pins, "op"), os.path.join(pins, "ct"),
                                  os.path.join(pins, "chain.json"), "--pin-contact")
 
+    def test_a_pin_hard_linked_into_a_subfolder_the_walk_cannot_list_is_refused(self):
+        pins, d = self.outside_pins(), self.copy("hard-linked-hidden")
+        hidden = os.path.join(d, ".x")
+        os.makedirs(hidden)
+        os.link(os.path.join(pins, "ct"), os.path.join(hidden, "contact.pin"))
+        os.chmod(hidden, 0)
+        self.addCleanup(os.chmod, hidden, 0o700)
+        if os.access(hidden, os.R_OK):
+            self.skipTest("running as a user who can read a mode-000 folder")
+        rc, text = jr.check(d, *(os.path.join(pins, n) for n in ("op", "ct", "chain.json")))
+        self.assertEqual((rc, text), (1, "NOT CHECKED: --pin-contact: has 2 names (a hard link), so its other name may "
+                                         "be inside the folder; give a plain copy kept outside it\n"))
+
     def test_a_folder_too_large_to_walk_for_the_inside_test_is_refused_naming_the_bound(self):
         pins, d = self.outside_pins(), self.copy("many")
         os.makedirs(os.path.join(d, "extra"))

@@ -19,7 +19,7 @@ name and SHA-256, and a short summary of what was agreed. It writes a hand-over 
 The contact opens countersign.html, offline, and saves countersigned.json into the folder. check then
 reads the folder and names both sides. A pin or chain given with --pin-operator, --pin-contact or --chain
 that lies inside the folder (by its real path, through any link, or a hard link to a file there) is
-refused by its flag: the folder would vouch for itself. Exit 0: both keys signed this record, each with both halves,
+refused by its flag: the folder would vouch for itself. So is any such file with more than one name. Exit 0: both keys signed this record, each with both halves,
 and the log in the folder is the one signed. Exit 1: anything else, each problem on its own line.
 Exit 2: the check itself could not run.
 
@@ -198,6 +198,13 @@ def check(folder, pin_operator=None, pin_contact=None, chain_path=None):
         for flag, path in given:  # where the file is decides FROM, not which flags were given
             if nb.pin_is_inside(path, folder):
                 raise Refused(f"{flag}: is inside the folder being checked; give a copy kept outside it")
+            try:  # a hard link has a second name the walk may not reach (a folder it cannot list, a deep path)
+                links = os.stat(path).st_nlink
+            except OSError:
+                links = 1  # read_input names what is wrong with it
+            if links > 1:
+                raise Refused(f"{flag}: has {links} names (a hard link), so its other name may be inside the folder; "
+                              "give a plain copy kept outside it")
         chain_env = tp.read_input(chain_path or os.path.join(folder, "chain.json"), "--chain" if chain_path else "chain.json", "chain")
         record = tp.read_input(os.path.join(folder, "record.bin"), "record.bin", "record")
         rec = decode(record)
