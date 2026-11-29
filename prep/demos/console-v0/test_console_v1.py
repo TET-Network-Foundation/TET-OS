@@ -524,8 +524,58 @@ class JobRecords(unittest.TestCase):
             self.assertEqual(en, ja, name)
         with open(os.path.join(HERE, "office.js")) as f:
             src = f.read()
-        self.assertIn("The record holds no place and no date, and a copy or a restore changes a file's date.", src)
-        self.assertIn("記録には場所も日付もありません。写しや復元をすると、ファイルの日付は変わります。", src)
+        self.assertIn("The record holds no place and no date, and a copy or a restore can change a file's date.", src)
+        self.assertIn("記録には場所も日付もありません。写しや復元で、ファイルの日付が変わることがあります。", src)
+
+    # ── round-1 review fixes (v1b) ───────────────────────────────────────────────────────
+
+    def start_fails(self, *args):
+        p = subprocess.run([sys.executable, v0.CONSOLE, "--work", os.path.join(self.tmp, "rw"), "--port", "0", *args],
+                           capture_output=True, text=True, env=dict(os.environ, TET_CLI=v0.TET_CLI), timeout=30)
+        return p.returncode, p.stderr
+
+    def test_receive_pins_inside_the_folder_or_only_some_of_them_are_refused_at_start(self):
+        given = os.path.join(self.tmp, "given", "J-7")
+        shutil.copytree(self.cs, given)
+        inside = os.path.join(given, "operator.pin")
+        shutil.copyfile(os.path.join(self.firm, "device.pin"), inside)
+        pins = dict(zip(self.pins(self.firm)[::2], self.pins(self.firm)[1::2]))
+        rc, err = self.start_fails("--receive", given, "--pin-operator", inside, "--pin-contact", pins["--pin-contact"],
+                                   "--chain", pins["--chain"])
+        self.assertEqual(rc, 1)
+        self.assertIn("must be kept outside the folder it checks", err)
+        rc, err = self.start_fails("--receive", given, "--pin-operator", pins["--pin-operator"])
+        self.assertEqual(rc, 1)
+        self.assertIn("go together: give all three, or none", err)
+
+    def test_a_label_may_not_name_a_folder_already_filed_for_another_key(self):
+        cs = self.put(self.cs, "cs1")
+        self.start()
+        other = "tet-ed25519:" + "cd" * 32
+        self.assertEqual(self.c.post("/api/labels/set", {"key": self.site_ed, "label": "Acme"})[0], 200)
+        self.assertEqual(len(self.c.post("/api/jobs/file")[1]["moved"]), 1)
+        self.assertEqual(self.c.post("/api/labels/set", {"key": self.site_ed, "label": "Beta"})[0], 200)
+        st, j, _ = self.c.post("/api/labels/set", {"key": other, "label": "acme"})
+        self.assertEqual((st, j.get("error")), (409, "label-taken"))
+        self.assertFalse(os.path.exists(cs))
+
+    def test_a_labels_file_with_two_labels_that_fold_alike_is_unreadable(self):
+        self.put(self.cs, "cs1")
+        with open(os.path.join(self.work, "labels.json"), "w") as f:
+            json.dump({self.site_ed: "Acme", "tet-ed25519:" + "cd" * 32: "acme"}, f)
+        self.start()
+        j, _ = self.rows()
+        self.assertEqual(j["labels_readable"], False)
+        st, j, _ = self.c.post("/api/jobs/file")
+        self.assertEqual((st, j.get("error")), (409, "labels"))
+
+    def test_invisible_or_direction_characters_are_refused_in_a_label_and_a_sheet_name(self):
+        self.start()
+        for label in ("filed\u200b", "Acme\u202eemca", "\ufeffAcme", "A\u00a0B"):
+            st, j, _ = self.c.post("/api/labels/set", {"key": self.site_ed, "label": label})
+            self.assertEqual((st, j.get("error")), (400, "label"), repr(label))
+        for name in ("Kato\u202eLtd", "\u200b", "A\u2028B"):
+            self.assertEqual(self.sheet("&name=" + urllib.parse.quote(name))[0], 400, repr(name))
 
 
 def v0_notice():

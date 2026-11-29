@@ -117,7 +117,7 @@ LABEL = re.compile(r"[^/\\\x00-\x1f\x7f:]{1,64}")
 ED_KEY = re.compile(r"tet-ed25519:[0-9a-f]{64}")
 HOLDER_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,80}")  # the key sheet's name, as the firm types it
 SHEET_SAY_JA = ("確認の署名のページの「Who signed it first」の下に、鍵の番号が2つ出ます。この紙の2行と、1文字ずつ"
-                "見比べてください。1文字でも違えば署名せず、前から知っている番号に電話してください。")
+                "見比べてください。1文字でも違えば署名せず、前から知っている私たちの番号に電話してください。")
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 NOTICE = (b"<!doctype html><meta charset=utf-8><title>TET console</title>"
@@ -686,9 +686,16 @@ class Console:
         except (ValueError, UnicodeDecodeError):
             j = None
         if not isinstance(j, dict) or len(j) > MAX_LABELS or not all(
-                isinstance(k, str) and ED_KEY.fullmatch(k) and isinstance(v, str) and label_problem(v) is None for k, v in j.items()):
+                isinstance(k, str) and ED_KEY.fullmatch(k) and isinstance(v, str) and label_problem(v) is None for k, v in j.items()) \
+                or len({fold_name(v) for v in j.values()}) != len(j):
             return None
         return j
+
+    def filed_names(self):
+        try:
+            return os.listdir(os.path.join(self.records, FILED))
+        except OSError:
+            return []
 
     def set_label(self, key, label):
         """Give a contact key the firm's own label ("" removes it). Labels are unique, folded as the disk folds names."""
@@ -709,11 +716,14 @@ class Console:
                     raise Refused(400, "label", why)
                 if any(fold_name(v) == fold_name(label) for k, v in labels.items() if k != key):
                     raise Refused(409, "label-taken", "another site key already has that label")
+                if labels.get(key) != label and any(fold_name(n) == fold_name(label) for n in self.filed_names()):
+                    raise Refused(409, "label-taken", "a folder of that name is already in filed/ (records filed under an "
+                                  "earlier label stay there); choose another label")
                 if key not in labels and len(labels) >= MAX_LABELS:
                     raise Refused(409, "label", f"at most {MAX_LABELS} labels")
                 labels[key] = label
-            tmp = os.path.join(self.work, LABELS_NAME + ".new")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            tmp = os.path.join(self.work, f".{LABELS_NAME}.{secrets.token_hex(8)}.new")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(labels, f, ensure_ascii=False, indent=1, sort_keys=True)
                 f.flush()
@@ -726,7 +736,7 @@ class Console:
         pin = self.firm_pin()
         if pin is None:
             raise Refused(409, "no-pin", "device.pin is not two key ids")
-        if holder is not None and (not HOLDER_NAME.fullmatch(holder) or holder.strip() != holder):
+        if holder is not None and (not HOLDER_NAME.fullmatch(holder) or holder.strip() != holder or invisible(holder)):
             raise Refused(400, "name", "a name is 1 to 80 characters, with no control character and no space at either end")
         made = time.strftime("%Y-%m-%d")
         e = lambda x: x.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
@@ -743,7 +753,7 @@ class Console:
                 f"<pre class=sheet-keys>{e(pin[0])}\n{e(pin[1])}</pre>"
                 f"<p class=sheet-say>{e(SHEET_SAY_JA if ja else SHEET_SAY)}</p>"
                 + name +
-                f"<p class=sheet-note>{w('This sheet holds public key ids only: no private key, no words, nothing that can sign. Print it with your browser (File, Print) and hand it to the site.', 'この紙にあるのは公開の鍵の番号だけです。秘密鍵も、合言葉も、署名に使えるものもありません。ブラウザで印刷(ファイル、印刷)して、現場に渡してください。')}</p>"
+                f"<p class=sheet-note>{w('This sheet holds public key ids only: no private key, no words, nothing that can sign. Print it with your browser (File, Print) and hand it to the site.', 'この紙にあるのは公開の鍵の番号だけです。秘密鍵も、鍵を元に戻す単語も、署名に使えるものもありません。ブラウザで印刷(ファイル、印刷)して、現場に渡してください。')}</p>"
                 "</main></body></html>").encode()
 
 
@@ -751,8 +761,15 @@ def fold_name(n):
     return unicodedata.normalize("NFD", n).casefold()
 
 
+def invisible(text):
+    """A character that is not seen as written: format (direction, zero width), or a space other than U+0020."""
+    return any(unicodedata.category(c) in ("Cf", "Zl", "Zp") or (unicodedata.category(c) == "Zs" and c != " ") for c in text)
+
+
 def label_problem(label):
     """Why a label cannot name a filing folder, or None. A label never looks like a key's own folder."""
+    if invisible(label):
+        return "a label may not hold an invisible or direction-changing character"
     if not LABEL.fullmatch(label) or label.strip() != label or label.startswith("."):
         return "a label is 1 to 64 characters, with no / \\ : or control character, no space at either end, not starting with ."
     if fold_name(label) == FILED or fold_name(label).startswith("site-"):
@@ -1011,6 +1028,13 @@ def main():
              if v is not None for x in (opt, os.path.abspath(v))]
     if given and a.receive is None:
         sys.exit("--pin-operator, --pin-contact and --chain go with --receive")
+    if given and len(given) != 6:
+        sys.exit("--pin-operator, --pin-contact and --chain go together: give all three, or none")
+    if given:
+        top = os.path.realpath(a.receive)
+        for f in given[1::2]:
+            if os.path.commonpath([os.path.realpath(f), top]) == top:
+                sys.exit(f"{f}: a pin or chain file given with --receive must be kept outside the folder it checks")
     if not os.path.isfile(a.tet_cli):
         sys.exit("tet-cli not found: set TET_CLI or give --tet-cli")
     if a.receive is not None and (os.path.islink(a.receive.rstrip("/") or "/") or not os.path.isdir(a.receive)

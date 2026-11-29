@@ -104,7 +104,7 @@ The site can check a record on its own computer, without the list:
 
 Give the site your `device.pin` and `chain.json` some other way than inside the record folder (on the
 key sheet, by email, on a USB stick). The page then shows "Both keys signed this record", "Signed by
-the operator only", or the checker's reason. Without the three files the check still runs, but on the
+the operator only", or the checker's reason. The three go together, and none of them may be inside the record folder. Without them the check still runs, but on the
 keys inside the folder, and the page says that the folder then vouches for its own keys.
 
 ## What the console does not show
