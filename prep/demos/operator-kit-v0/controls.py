@@ -304,7 +304,9 @@ CONTROLS = [
     ("times: a chunk may end inside a line",
      '    if not part.endswith(b"\\n"):\n', "    if False:\n",
      ["Kit.test_a_chunk_that_ends_inside_a_line_is_refused"]),
+    # Fixed in v0i: the edit used to leave the refusal before it in place, so it changed nothing and could not fail.
     ("times: a line with no time taken as time 0",
+     '        if not m:\n            return f"chunk {i}: line {first + k} of job.log does not start with its time in ms"\n'
      "        t = int(m.group(1))\n", "        t = int(m.group(1)) if m else 0\n",
      ["Kit.test_a_chunk_holding_a_line_with_no_time_is_refused"]),
     ("times: the comparison dropped (time_problem never asked)",
