@@ -63,8 +63,10 @@ import twoparty as tp  # noqa: E402
 import tetcli_path  # noqa: E402
 
 nb = tp.nb
+# The genesis hash as the node's GET /chain gives it, "0x" + 64 lowercase hex: notebook.py signs for the string as
+# written, and that is the string tet-core derives and binds.
 CHAIN = {"TET_CHAIN_ID": "tet-operator-kit-local-sketch",
-         "TET_GENESIS_HASH": hashlib.sha256(b"operator kit v0, no chain").hexdigest()}
+         "TET_GENESIS_HASH": "0x" + hashlib.sha256(b"operator kit v0, no chain").hexdigest()}
 UNIT = "joblog-chunk"
 # Every number in a chunk line is written as make writes it, with no leading zero, so a chunk has one signed form,
 # and at most 15 digits: far over any job the check reads, and never near the size at which Python refuses to

@@ -6,6 +6,7 @@ Every refusal test asserts the exact list of problems, so another check answerin
 """
 
 import contextlib
+import hashlib
 import io
 import itertools
 import json
@@ -1108,6 +1109,16 @@ class Kit(unittest.TestCase):
                 self.setUp()
                 os.remove(self.path(side, "chain.json"))
                 self.assertEqual(check(self.pkg), ([f"{side}: chain.json is missing"], None))
+
+    def test_both_notebooks_are_made_with_the_genesis_hash_as_the_node_gives_it(self):
+        """make inits both notebooks with the genesis hash written "0x" + 64 lowercase hex, as GET /chain gives
+        it and tet-core derives it; notebook.py signs for the string as written, so that is the one form a
+        signature made through two-party's make can be checked for."""
+        want = "0x" + hashlib.sha256(b"operator kit v0, no chain").hexdigest()
+        for side in ("robot-log", "customer-log"):
+            with self.subTest(side=side):
+                with open(self.path(side, "chain.json")) as f:
+                    self.assertEqual(json.load(f)["genesis_hash"], want)
 
     def test_an_anchor_file_naming_a_key_twice_is_refused(self):
         """The last 'status' says not-anchored, as a reader keeping the last value would read it; the first

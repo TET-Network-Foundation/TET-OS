@@ -48,7 +48,7 @@ timed again for the kit.
 1. Make the two keys. Each `init` makes a new key, keeps it in a file only you can read (mode 0600),
    and prints only its key id. `init` needs a chain name and hash; the ones below are for the demo, and any will do.
 
-       export TET_CHAIN_ID=kit-demo TET_GENESIS_HASH=$(printf '%064d' 0)
+       export TET_CHAIN_ID=kit-demo TET_GENESIS_HASH=0x$(printf '%064d' 0)
        python3 tools/machine-notebook/notebook.py init --dir /tmp/kit/robot
        python3 tools/machine-notebook/notebook.py init --dir /tmp/kit/customer-keys
 

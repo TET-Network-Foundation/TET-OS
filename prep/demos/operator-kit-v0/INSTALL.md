@@ -42,7 +42,7 @@ Run every command below from the repository folder.
 The site makes its key once (the robot gets a new one for each job, in step 1). The command makes a key, keeps it in a file only you can read, and prints
 the key's public id:
 
-    export TET_CHAIN_ID=kit-demo TET_GENESIS_HASH=$(printf '%064d' 0)
+    export TET_CHAIN_ID=kit-demo TET_GENESIS_HASH=0x$(printf '%064d' 0)
     python3 tools/machine-notebook/notebook.py init --dir ~/kit/customer-keys
 
 Each side hands the other its **pin**: the file `device.pin` in its folder. A pin is public (two key ids,
