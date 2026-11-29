@@ -9,9 +9,20 @@ shows what the screen prints when it worked.
 
 ## What each computer needs
 
+**Words used here.** A *terminal* is the Mac app **Terminal**, where you type a command and press Return.
+The *repository* is the folder you were given that holds this page. `~` means your home folder (on a Mac,
+`/Users/<your name>`), so `~/record` is a folder called `record` in it. A *key* is a pair of files made
+for you: `device.key` is secret and never leaves your computer; `device.pin` (the *pin*) holds your public
+key ids, like a name tag, and is not secret. A line ending in `\` goes on to the next line: copy and paste
+the whole command, all its lines, then press Return. A command that prints nothing has worked unless it
+says otherwise. If a command prints something this page does not show, stop and ask whoever gave you the
+folder.
+
 Both computers:
 
-1. **This repository**, as one folder. Open a terminal in that folder; every command below is typed there.
+1. **This repository**, as one folder. Open Terminal, type `cd` and a space, drag the repository folder onto
+   the Terminal window, and press Return. Every command below is typed in that window. If you open a new
+   window or tab, do this again there, and type the two `export` lines of items 3 and 4 again too.
 2. **Python 3.** Type `python3 --version`. It must print `Python 3.` and a number. Nothing is installed
    with `pip`.
 3. **`tet-cli`**, the program that makes and checks signatures. No ready-made copy comes with this folder.
@@ -19,9 +30,13 @@ Both computers:
 
        RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release
 
-   It takes a few minutes. It ends with a line starting `Finished`. Then, in every terminal you open:
+   This step needs someone who can install a programming toolchain; if that is not you, ask for help
+   with this one step. The first build downloads its parts and takes longer than later ones. It ends with
+   a line starting `Finished`. Then, in every terminal you open:
 
        export TET_CLI="$PWD/target/release/tet-cli"
+
+   It prints nothing. It only works when the window is in the repository folder (item 1).
 
 4. **The chain name both sides use.** In every terminal you open, also type this line. A new terminal
    window or tab forgets both `export` lines, so type them again there (it is the same on
@@ -36,7 +51,8 @@ The operator's computer also needs:
 
 The contact's computer also needs:
 
-6. **A web browser** (Chrome, Firefox, Safari or Edge). The page works with no network.
+6. **A web browser** (Chrome, Firefox, Safari or Edge). The page works with no network. (node 20, as in
+   item 5, only if you countersign in a terminal instead of the browser.)
 
 ## The operator: once
 
@@ -47,7 +63,7 @@ Make your own key. It goes in a folder only you can read:
 The screen shows one line, `tet-ed25519:` and 64 letters and digits: your key's public id.
 
 Give the contact two files from that folder, `~/record/operator-key/device.pin` (your two public key
-ids) and `~/record/operator-key/chain.json`, by a way you both trust (on a USB stick, in person, or
+ids) and `~/record/operator-key/chain.json`, by a way you both trust (on a USB stick, in person, by email followed by reading the two lines aloud to each other on the phone, or
 printed on paper and typed in). Neither holds a
 secret. **Never give anyone `device.key`**: whoever has it can sign as you.
 
@@ -63,7 +79,8 @@ Keep the two files the operator gave you in a folder of their own:
 
     mkdir -p ~/record/pins
 
-and copy them there. If you saved them in your Downloads folder, the commands are:
+and copy them there. The `device.pin` in your Downloads folder is the operator's; yours stays in
+`~/record/contact-key`. If you saved them in your Downloads folder, the commands are:
 
     cp ~/Downloads/device.pin ~/record/pins/operator.pin
     cp ~/Downloads/chain.json ~/record/pins/chain.json
@@ -105,6 +122,8 @@ Send the whole folder `~/record/out/J-0412` to the contact. As a zip file by ema
 
     cd ~/record/out && zip -r ~/record/J-0412.zip J-0412 && cd -
 
+It prints `adding:` lines and then a folder name; that is normal.
+
 and attach `~/record/J-0412.zip` (`~` is your home folder; on a Mac, `/Users/<your name>`).
 
 ### 3. The contact countersigns, in the browser, offline
@@ -114,6 +133,8 @@ Put the folder you received at `~/record/from-operator/J-0412`. If the zip file 
 `mkdir -p ~/record/from-operator && mv ~/Downloads/J-0412 ~/record/from-operator/` instead):
 
     mkdir -p ~/record/from-operator && unzip ~/Downloads/J-0412.zip -d ~/record/from-operator
+
+It prints `inflating:` lines; that is normal. (Save the email's attachment to your Downloads folder first.)
 
 Countersign **once**, either in the
 browser (below) or in a terminal (after it), not both. Then:
@@ -141,7 +162,9 @@ Or, without a browser, the same code runs in a terminal (it needs node 20 or lat
     node prep/demos/two-party-v0/countersign/countersign_cli.mjs ~/record/from-operator/J-0412 \
         ~/record/contact-key/device.key
 
-It prints nothing when it worked and writes `countersigned.json` into the folder.
+It prints nothing when it worked and writes `countersigned.json` into the folder itself (the browser
+saves it to Downloads instead). To see that it is there: `ls ~/record/from-operator/J-0412` lists
+`countersigned.json`.
 
 Send `~/record/from-operator/J-0412/countersigned.json` back to the operator (attach it to an email, or
 on a USB stick).
@@ -161,7 +184,7 @@ folder: `cp ~/Downloads/countersigned.json ~/record/out/J-0412/`), and runs:
         --pin-operator ~/record/operator-key/device.pin --pin-contact ~/record/contact.pin \
         --chain ~/record/operator-key/chain.json
 
-When it worked, the screen shows, among other lines:
+Find the line starting `VERDICT:`. When it worked, the screen shows, among other lines:
 
     OPERATOR: signed, both halves: tet-ed25519:... tet-mldsa44:...
     CONTACT: countersigned, both halves: tet-ed25519:... tet-mldsa44:...
@@ -196,14 +219,16 @@ The console's receiver's page shows the same check as a web page on your own com
         --pin-operator ~/record/pins/operator.pin --pin-contact ~/record/contact-key/device.pin \
         --chain ~/record/pins/chain.json
 
-It prints a line with an address starting `http://127.0.0.1:`. Open that address in your browser. When
+It prints a line `open http://127.0.0.1:` and more. Copy the whole address, from `http` to the end of the
+line, everything after the `?` too, and open it in your browser. When
 it worked, the page shows "Both keys signed this record: the operator's and the site contact's."
 **Known fault, not fixed in this version:** under every answer, also a refusal or `NOT CHECKED`, the page
 shows the line "This shows that the two keys signed exactly this record, and that the log in the folder is
 the one signed". Read the answer above it, not that line. If the console stops at once with
 `... must be kept outside the folder it checks`, a pin or `chain.json` you gave is inside the record
 folder; give the copies in `~/record/pins`. The
-terminal stays busy while the console runs; when you are done, press Ctrl+C in it to stop the console.
+terminal stays busy while the console runs; when you are done, click the Terminal window and press Ctrl+C (hold the Control key and press C) to stop
+the console. To type other commands while it runs, open a new window and do item 1 again there.
 
 ## What the record does not show
 
@@ -212,4 +237,4 @@ terminal stays busy while the console runs; when you are done, press Ctrl+C in i
 - When anything was signed. The record holds no date.
 - Who holds each key. That is why each side gets the other's `device.pin` another way, and compares.
 - That the contact read the log.
-- Anything on a chain. Nothing is anchored in this version.
+- Anything on a chain. Nothing is anchored in this version; anchoring is planned, not built.

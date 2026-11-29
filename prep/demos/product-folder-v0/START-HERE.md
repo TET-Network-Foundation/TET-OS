@@ -27,7 +27,9 @@ A way for two people to sign the record of one finished job:
 
 Each person needs a Mac with the app **Terminal**, this repository as one folder on it, and someone who
 can type the commands in `INSTALL.md` exactly as they are written. The steps have been run on a Mac only;
-Linux and Windows have not been tried.
+Linux and Windows have not been tried. The repository comes as one folder from whoever gave you this
+page; put it anywhere in your home folder, and keep it whole. `INSTALL.md` begins with the words it uses
+(terminal, key, pin, `~`).
 
 ## What to read, in order
 
