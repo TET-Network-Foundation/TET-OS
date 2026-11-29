@@ -27,6 +27,9 @@ tp = kit.tp
 START = b"0 job J-0412 start: tank inspection, site T-3, route R2"
 END = b"16700 job J-0412 end"
 NOT_ONE_JOB = "handover: job.log does not name one job from its start to its end: "
+TEXT_REFUSED = ("job.log: line {} holds {} at character {}; a line ends at a newline (LF) only and holds no other "
+                "control, format or separator character, because a reader's screen or tool could split or hide the "
+                "line there; refused, also when the log is honest")
 FIRST_NOT_START = ("line {}, the first line that mentions a job, is not a start line in the exact form "
                    "'<ms> job <id> start: <text>'")
 LAST_NOT_END = "line {}, the last line that mentions a job, is not an end line in the exact form '<ms> job <id> end'"
@@ -70,6 +73,19 @@ def make_args(pkg, key=None):
     key, customer_pin = key or CUSTOMER["key"], CUSTOMER["pin"] if key is None else os.path.join(os.path.dirname(key), "device.pin")
     PINS[pkg] = (robot_pin, customer_pin)
     return ["--robot-dir", robot, "--customer-key", key]
+
+
+@contextlib.contextmanager
+def make_signs_any_log():
+    """make with its own job.log rules (kit.make_log_problem) turned off: the package is what a signer that does
+    not apply them would write, every signature real, so only the check's own rules can refuse it. make's rules
+    are tested apart (the make-refusal tests)."""
+    real = kit.make_log_problem
+    kit.make_log_problem = lambda log: None
+    try:
+        yield
+    finally:
+        kit.make_log_problem = real
 
 
 CUSTOMER = {}
@@ -323,7 +339,7 @@ class Kit(unittest.TestCase):
             kit.JOB = job  # make builds the document and the summary from it
         try:
             pkg = os.path.join(self.t, name)
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()), make_signs_any_log():
                 self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
         finally:
             kit.job_log, kit.JOB = real, real_job
@@ -360,7 +376,10 @@ class Kit(unittest.TestCase):
                 pkg = self.make_with_log(f"near-miss-end-{tail.hex()}",
                                          lambda log, tail=tail: log.replace(END + b"\n", END + tail + b"\n", 1))
                 n = self.line_no(pkg, END + tail)
-                self.assertEqual(check(pkg), ([NOT_ONE_JOB + LAST_NOT_END.format(n)], None))
+                # A CR anywhere in job.log is refused by its own rule, before the job rules read a line.
+                want = (TEXT_REFUSED.format(n, "U+000D CR (carriage return)", len(END) + 1) if tail == b"\r" else
+                        NOT_ONE_JOB + LAST_NOT_END.format(n))
+                self.assertEqual(check(pkg), ([want], None))
 
     def test_a_near_miss_end_after_the_end_line_is_refused(self):
         """An exact end line followed by a near-miss end line: the LAST job line is what must be exact, so
@@ -1263,8 +1282,9 @@ class Kit(unittest.TestCase):
         real_log = kit.job_log
         kit.job_log = lambda: change(real_log())
         try:
-            pkg, _ = self.made_patched("no-time", chunks=lambda real, log: real(
-                log.replace(b"\nx no time\n", b"\n0 xnotime\n")))
+            with make_signs_any_log():
+                pkg, _ = self.made_patched("no-time", chunks=lambda real, log: real(
+                    log.replace(b"\nx no time\n", b"\n0 xnotime\n")))
         finally:
             kit.job_log = real_log
         self.assertEqual(check(pkg), (["chunk 0: line 2 of job.log does not start with its time in ms"], None))
@@ -1428,13 +1448,13 @@ class Kit(unittest.TestCase):
         self.assertNotIn("What this shows:", out)
         self.assertIn("What a VALID would show (this package is INVALID, so it shows none of it):", out)
 
-    def test_a_cr_inside_a_line_does_not_start_a_line_for_the_times(self):
-        """A CR inside line 2, followed by digits: the times are read per line ending in a newline, as the job
-        rules count lines, so the digits after the CR are not a line's time and the package is VALID."""
+    def test_a_cr_inside_a_line_is_refused_naming_the_cr(self):
+        """A CR inside line 2, followed by digits, signed by a signer that does not apply make's rules: on a
+        screen the text before the CR is overdrawn, so a reader does not see the line that was signed. The
+        check refuses it and names the CR (this test said VALID before job.log's text rule)."""
         pkg = self.make_with_log("cr-inside", lambda log: log.replace(b"self-test ok", b"self-test ok\r999 x", 1))
-        problems, chain = check(pkg)
-        self.assertEqual(problems, [])
-        self.assertTrue(chain.startswith("CHAIN: not anchored."))
+        col = len("120 self-test ok") + 1
+        self.assertEqual(check(pkg), ([TEXT_REFUSED.format(2, "U+000D CR (carriage return)", col)], None))
 
 
     def test_a_chain_json_with_a_field_besides_its_two_is_refused(self):
@@ -1480,6 +1500,248 @@ class Kit(unittest.TestCase):
                                           ("seq-float", "customer-log", lambda r: r.update(seq=float(r["seq"])), "seq")):
             with self.subTest(name=name):
                 self.assert_record_refused(name, side, change, f"its {field} is not a whole number as make writes it")
+
+    # ── a VALID names what it was checked for, and takes what the reader agreed ──
+
+    def two_jobs_same_keys(self):
+        """Packages of J-0412 and J-0413 made by make, unchanged, with ONE robot key (two copies of one fresh robot
+        folder) and the class's customer key: (package of J-0412, package of J-0413). Both use the same pins."""
+        if hasattr(Kit, "_two_jobs"):
+            return Kit._two_jobs
+        robot, robot_pin = new_robot(self.t, "same-key-robot")
+        out = []
+        for job in ("J-0412", "J-0413"):
+            d = os.path.join(self.t, "robots", f"same-key-{job}")
+            shutil.copytree(robot, d, symlinks=True)
+            pkg = os.path.join(self.t, f"same-keys-{job}")
+            real_log, real_job = kit.job_log, kit.JOB
+            kit.job_log, kit.JOB = (lambda j=job: real_log(j)), job
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(kit.main(["make", pkg, "--robot-dir", d, "--customer-key", CUSTOMER["key"]]), 0)
+            finally:
+                kit.job_log, kit.JOB = real_log, real_job
+            PINS[pkg] = (robot_pin, CUSTOMER["pin"])
+            out.append(pkg)
+        Kit._two_jobs = tuple(out)
+        return Kit._two_jobs
+
+    def report_of(self, pkg, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = kit.main(["check", pkg] + pin_args(pkg) + list(extra))
+        return rc, out.getvalue()
+
+    def test_a_valid_report_names_the_job_the_log_its_root_the_chunks_and_both_keys(self):
+        rc, out = self.report_of(self.pkg)
+        self.assertEqual(rc, 0, out)
+        document = kit.read(self.pkg, "handover", "document.txt").decode()
+        doc = dict(x.split("=", 1) for x in document.splitlines()[1:])
+        r, c = (self.pin_text(p) for p in pins_for(self.pkg))
+        for line in ("FOR: this package names the following; compare them with what you agreed:",
+                     f"  job: {doc['job']}", f"  job.log SHA-256: {doc['log-sha256']}",
+                     f"  log root: {doc['log-root']}", f"  chunks: {doc['chunks']}",
+                     f"  robot key (from --robot-pin): {r[0]} {r[1]}",
+                     f"  customer key (from --customer-pin): {c[0]} {c[1]}"):
+            self.assertIn(line, out.splitlines())
+        self.assertEqual(doc["log-sha256"], kit.sha(kit.read(self.pkg, "job.log")))
+        self.assertIn("  not compared by the check: the job (give --expect-job) and job.log (give "
+                      "--expect-log-sha256); a package of another job signed by the same two keys also checks VALID",
+                      out.splitlines())
+
+    def test_two_jobs_signed_by_the_same_keys_give_reports_that_differ_on_what_they_name(self):
+        """Without the FOR lines the two VALID reports were byte-identical: a customer could not tell them apart."""
+        a, b = self.two_jobs_same_keys()
+        (ra, oa), (rb, ob) = self.report_of(a), self.report_of(b)
+        self.assertEqual((ra, rb), (0, 0), oa + ob)
+        differ = sorted(set(oa.splitlines()) ^ set(ob.splitlines()))
+        self.assertEqual(sorted(x.split(":")[0] for x in differ),
+                         sorted(["  job", "  job", "  job.log SHA-256", "  job.log SHA-256", "  log root", "  log root"]))
+        self.assertIn("  job: J-0413", ob.splitlines())
+
+    def test_expect_job_and_expect_log_sha256_turn_another_package_into_invalid_naming_the_mismatch(self):
+        a, b = self.two_jobs_same_keys()
+        sha_a, sha_b = (kit.sha(kit.read(p, "job.log")) for p in (a, b))
+        self.assertNotEqual(sha_a, sha_b)
+        self.assertEqual(kit.check(b, *pins_for(b), expect_job="J-0412"), ([
+            "expected job J-0412 (--expect-job), but this package is job J-0413"], None))
+        self.assertEqual(kit.check(b, *pins_for(b), expect_log_sha256=sha_a), ([
+            f"expected job.log SHA-256 {sha_a} (--expect-log-sha256), but this package's job.log has SHA-256 {sha_b}"],
+            None))
+        rc, out = self.report_of(b, "--expect-job", "J-0412")
+        self.assertEqual((rc, out.splitlines()[:2]), (1, ["INVALID", "  expected job J-0412 (--expect-job), but this "
+                                                               "package is job J-0413"]))
+        self.assertNotIn("FOR:", out)
+
+    def test_expectations_that_match_are_valid_and_said_to_match(self):
+        a, _ = self.two_jobs_same_keys()
+        sha_a = kit.sha(kit.read(a, "job.log"))
+        rc, out = self.report_of(a, "--expect-job", "J-0412", "--expect-log-sha256", sha_a.upper())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  job: J-0412  (matches --expect-job)", out.splitlines())
+        self.assertIn(f"  job.log SHA-256: {sha_a}  (matches --expect-log-sha256)", out.splitlines())
+        self.assertFalse(any(x.startswith("  not compared by the check") for x in out.splitlines()))
+
+    def test_a_mistyped_expectation_is_refused_before_the_package_is_read(self):
+        for kw, value, why in (("expect_job", "J 0412", "--expect-job J 0412: not a job id (1 to 32 letters, digits "
+                                                          "or hyphens)"),
+                               ("expect_log_sha256", "abc", "--expect-log-sha256 abc: not a SHA-256 (64 hex digits)")):
+            with self.subTest(kw=kw):
+                self.assertEqual(kit.check(os.path.join(self.t, "no-such-package"), *pins_for(self.pkg),
+                                           **{kw: value}), ([why], None))
+
+    # ── job.log is lines of text, at make and at check ──
+
+    def assert_make_refuses_log(self, change, why):
+        """make, given the honest log changed by `change`, refuses for exactly `why` (and its own suffix) before it
+        signs anything: no package, and the robot folder holds no record."""
+        real = kit.job_log
+        kit.job_log = lambda: change(real())
+        try:
+            self.assert_make_refused(f"{why}; make signs nothing the check would refuse")
+        finally:
+            kit.job_log = real
+
+    SEPARATORS = (("\r", "U+000D CR (carriage return)"), ("\x0b", "U+000B VT (vertical tab)"),
+                  ("\x0c", "U+000C FF (form feed)"), ("\x1c", "U+001C FS (file separator)"),
+                  ("\x1d", "U+001D GS (group separator)"), ("\x1e", "U+001E RS (record separator)"),
+                  ("\x85", "U+0085 NEL (next line)"), (" ", "U+2028 LS (line separator)"),
+                  (" ", "U+2029 PS (paragraph separator)"), ("﻿", "U+FEFF BOM (byte-order mark)"),
+                  ("‮", "U+202E RLO (right-to-left override)"), ("\x1b", "U+001B ESC (escape)"),
+                  ("\x00", "U+0000 NUL"))
+    COL = len("120 self-test ok") + 1
+
+    def test_make_refuses_a_log_with_a_separator_or_control_character_inside_a_line_naming_it(self):
+        for ch, name in self.SEPARATORS:
+            with self.subTest(name=name):
+                self.assert_make_refuses_log(
+                    lambda log, ch=ch: log.replace(b"self-test ok", ("self-test ok" + ch + "999 x").encode(), 1),
+                    TEXT_REFUSED.format(2, name, self.COL))
+
+    def test_the_check_refuses_a_signed_log_with_a_separator_inside_a_line_naming_it(self):
+        """CR, FS, NEL and U+2028 inside line 2, each signed by a signer that does not apply make's rules (every
+        signature real): each is refused by the check, naming the character."""
+        for ch, name in (self.SEPARATORS[0], self.SEPARATORS[3], self.SEPARATORS[6], self.SEPARATORS[7]):
+            with self.subTest(name=name):
+                pkg = self.make_with_log(f"sep-{ord(ch):x}", lambda log, ch=ch: log.replace(
+                    b"self-test ok", ("self-test ok" + ch + "999 x").encode(), 1))
+                self.assertEqual(check(pkg), ([TEXT_REFUSED.format(2, name, self.COL)], None))
+
+    def test_make_refuses_crlf_and_cr_only_logs_naming_the_cr(self):
+        for name, change in (("crlf", lambda log: log.replace(b"\n", b"\r\n")),
+                             ("cr-only", lambda log: log.replace(b"\n", b"\r"))):
+            with self.subTest(name=name):
+                self.assert_make_refuses_log(change, TEXT_REFUSED.format(1, "U+000D CR (carriage return)",
+                                                                         len(START) + 1))
+
+    def test_make_refuses_a_log_that_is_not_utf8(self):
+        self.assert_make_refuses_log(lambda log: log.replace(b"self-test ok", b"self-test \xff ok", 1),
+                                     f"job.log: byte {len(START) + 1 + len('120 self-test ')} (line 2) is not UTF-8 "
+                                     "text; job.log is read as UTF-8 text, so it is refused")
+
+    def test_make_refuses_a_line_with_no_time_naming_it_never_with_a_traceback(self):
+        """A blank line, a TAB after the time, a quoted line break of a CSV export and a 16-digit time: before, make
+        crashed in int() on the first three and signed the fourth, which the check then refused."""
+        no_time = ("job.log: line {} does not start with its time in ms: 1 to 15 digits, then a space or the "
+                   "line's end")
+        for name, change, line in (
+                ("blank", lambda log: log.replace(b"\n120 ", b"\n\n120 ", 1), 2),
+                ("tab", lambda log: log.replace(b"\n120 ", b"\n120\t", 1), 2),
+                ("csv", lambda log: log.replace(b"self-test ok", b'self-test "ok\nstill ok"', 1), 3),
+                ("16-digit", lambda log: log.replace(b"\n120 ", b"\n1000000000000120 ", 1), 2)):
+            with self.subTest(name=name):
+                self.assert_make_refuses_log(change, no_time.format(line))
+
+    def test_make_refuses_a_log_with_no_final_newline_or_running_backwards(self):
+        self.assert_make_refuses_log(lambda log: log[:-1], "job.log: its last line does not end with a newline, so "
+                                                           "it is not a whole line yet")
+        self.assert_make_refuses_log(lambda log: log.replace(b" ok\n", b" ok\n500 clock set back\n", 1),
+                                     "job.log: line 6 says time 500, before line 5's time 1300; times may not "
+                                     "run backwards")
+
+    def test_make_refuses_a_log_over_any_cap_the_check_applies(self):
+        """The size cap, the line cap and the record cap: before, make signed each and the check refused it."""
+        def big(log):
+            pad = b"".join(b"16700 " + b"x" * 993 + b"\n" for _ in range(kit.MAX_LOG // 1000 + 1))
+            return log.replace(END + b"\n", pad + END + b"\n")
+        n = len(big(kit.job_log()))
+        self.assert_make_refuses_log(big, f"job.log: {n} bytes, over the cap of {kit.MAX_LOG} bytes the check reads")
+        long = b"120 " + b"x" * kit.MAX_LINE
+        self.assert_make_refuses_log(lambda log: log.replace(b"120 self-test ok: lidar, camera, ultrasonic probe, "
+                                                             b"tether", long, 1),
+                                     f"job.log: line 2 is {len(long)} bytes, over the cap of {kit.MAX_LINE} bytes for "
+                                     f"one line; a longer line is refused, also an honest one")
+
+        def many(log):
+            return log.replace(END + b"\n", b"".join(b"%d tick\n" % (17000 + 1000 * i) for i in range(40)) +
+                               b"60000 " + END.split(b" ", 1)[1] + b"\n")
+        k = len(kit.chunks(many(kit.job_log())))
+        self.assertGreater(k + 1, kit.MAX_ROBOT_RECORDS)
+        self.assert_make_refuses_log(many, f"job.log: {k} chunks; with the hand-over that is {k + 1} records, over "
+                                           f"the robot log's cap of {kit.MAX_ROBOT_RECORDS} records the check verifies")
+
+    def test_make_prints_the_job_and_the_log_sha256_to_hand_over(self):
+        pkg = os.path.join(self.t, "printed")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
+        h = kit.sha(kit.read(pkg, "job.log"))
+        self.assertIn(f"  job: J-0412; job.log SHA-256: {h}", out.getvalue().splitlines())
+        self.assertIn(f"--expect-job J-0412 --expect-log-sha256 {h}", out.getvalue())
+
+    # ── links inside the package ──
+
+    def test_a_symbolic_link_anywhere_in_the_package_is_refused(self):
+        """A folder or file of the package replaced by a link to an identical copy outside it: before, the copy
+        decided the verdict (VALID), and a later change there would change it."""
+        for where in (("handover",), ("anchor",), ("robot-log", "records"), ("robot-log", "chain.json"),
+                      ("customer-log",), ("job.log",)):
+            with self.subTest(where=where):
+                self.setUp()
+                p = self.path(*where)
+                outside = os.path.join(self.t, "outside-" + "-".join(where) + "-" + os.path.basename(self.pkg))
+                os.rename(p, outside)
+                os.symlink(outside, p)
+                self.assertEqual(check(self.pkg), ([f"package: {os.path.join(*where)} is a symbolic link; a package "
+                                                    "holds its files and folders themselves, so a link, whose target "
+                                                    "lies wherever it points, is refused"], None))
+
+    def test_a_file_with_a_second_name_is_refused(self):
+        for where in (("job.log",), ("handover", "document.txt")):
+            with self.subTest(where=where):
+                self.setUp()
+                os.link(self.path(*where), os.path.join(self.t, "second-name-" + os.path.basename(self.pkg)))
+                self.assertEqual(check(self.pkg), ([f"package: {os.path.join(*where)} has another name (a hard "
+                                                    "link), so its bytes can be changed from outside the package; "
+                                                    "give a copy; refused"], None))
+
+    # ── one changed byte in a file the check reads ──
+
+    def test_one_changed_byte_in_random_hex_chain_txt_chain_json_or_anchor_json_is_refused(self):
+        """Each change leaves the meaning the same (case, spacing, a line end), so before they all checked VALID."""
+        rand_why = ["handover: random.hex is not 64 lower-case hex digits and a newline, as make writes it; one "
+                    "form only, so one changed byte is refused"]
+        cases = [(("handover", "random.hex"), f, rand_why) for f in (
+                    lambda b: b[:-1] + b"\x0b", lambda b: b[:-1] + b" \n", lambda b: b.upper(),
+                    lambda b: b[:-1] + b"\r\n")]
+        for side in ("robot-log", "customer-log"):
+            why = [f"{side}/chain.txt: not byte for byte the lines the notebook writes for its records (each record's "
+                   "SHA-256 in lower-case hex, then a newline); one form only, so one changed byte is refused"]
+            cases += [((side, "chain.txt"), f, why) for f in (
+                lambda b: b[:-1] + b"\x0b", lambda b: b[:-1] + b" \n", lambda b: b.replace(b"\n", b"\r\n"),
+                lambda b: b + b"\n")]
+            cases.append(((side, "chain.json"), lambda b: json.dumps(json.loads(b), indent=1).encode() + b"\n",
+                          [f"{side}: chain.json is not byte for byte in the form notebook.py init writes it "
+                           '({"chain_id": ..., "genesis_hash": ...} on one line, then a newline); one form only, so '
+                           "one changed byte is refused"]))
+        cases.append((("anchor", "anchor.json"), lambda b: b[:-1],
+                      ['anchor: anchor.json is not byte for byte what make writes ({"status": "not-anchored"} and a '
+                       'newline); one form only, so one changed byte is refused']))
+        for i, (where, change, why) in enumerate(cases):
+            with self.subTest(i=i, where=where):
+                self.setUp()
+                self.rewrite(change, *where)
+                self.assertEqual(check(self.pkg), (why, None))
 
 
 if __name__ == "__main__":

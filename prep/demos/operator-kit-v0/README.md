@@ -63,8 +63,18 @@ timed again for the kit.
        python3 prep/demos/operator-kit-v0/kit.py check /tmp/kit/pkg \
            --robot-pin /tmp/kit/pins/robot.pin --customer-pin /tmp/kit/pins/customer.pin
 
+`make` prints the job id and the SHA-256 of `job.log`; hand both to the customer with the package.
 `check` prints `VALID` or `INVALID`, a line per problem, a `CHAIN:` line, and then two lists:
-what this shows and what it does not show. Try changing one byte of `/tmp/kit/pkg/job.log` and run
+what this shows and what it does not show. A `VALID` also prints, under `FOR:`, what it was checked for:
+the job id, the SHA-256 of `job.log`, the log root, the chunk count and both pinned key ids. Without
+`--expect-job` and `--expect-log-sha256` the check compares none of these with what you agreed, and says so:
+a package of another job signed by the same two keys checks VALID too. With them, a package naming another
+job or another `job.log` is INVALID and the mismatch is named:
+
+    python3 prep/demos/operator-kit-v0/kit.py check /tmp/kit/pkg \
+        --robot-pin /tmp/kit/pins/robot.pin --customer-pin /tmp/kit/pins/customer.pin \
+        --expect-job J-0412 --expect-log-sha256 <the SHA-256 make printed>
+ Try changing one byte of `/tmp/kit/pkg/job.log` and run
 `check` again: it names the chunk. In one command (it flips one bit of byte 100, then checks):
 
     python3 -c "p='/tmp/kit/pkg/job.log'; b=bytearray(open(p,'rb').read()); b[100]^=1; open(p,'wb').write(b)" &&
@@ -119,6 +129,11 @@ All through the real notebook and `tet-cli`; nothing is mocked (`test_kit.py`):
 | Change | Refused as |
 |---|---|
 | one byte of `job.log` | `chunk N: the bytes in job.log differ from the signed hash` |
+| a CR, another line separator (VT, FF, FS, GS, RS, NEL, U+2028, U+2029), any other control character or a format character (a byte-order mark, a direction override) inside a line of `job.log`, also signed | `job.log: line N holds U+000D CR (carriage return) at character C; ...` naming the character |
+| `job.log` not UTF-8 | `job.log: byte N (line L) is not UTF-8 text; ...` |
+| a symbolic link anywhere in the package (a folder or a file replaced by a link to a copy outside), or a file with a second name (a hard link) | `package: <path> is a symbolic link; ...` or `package: <path> has another name (a hard link), ...` |
+| `random.hex`, a `chain.txt` or a `chain.json` changed in case, spacing or a line end only; `anchor.json` without its newline | `handover: random.hex is not 64 lower-case hex digits and a newline, ...`, `<side>/chain.txt: not byte for byte ...`, `<side>: chain.json is not byte for byte ...`, `anchor: anchor.json is not byte for byte ...` |
+| a valid package of another job, checked with `--expect-job` or `--expect-log-sha256` of the agreed one | `expected job J-0412 (--expect-job), but this package is job J-0413` (and the same for the SHA-256) |
 | bytes added after the last chunk | `chunks: job.log has N bytes after the last signed chunk` |
 | one half of a chunk signature swapped for a valid one over another chunk (each half on its own) | `robot log: record N: ...` naming that half |
 | one half of a hand-over signature swapped the same way | `handover: <side>: signature: ...` naming that half |
@@ -214,7 +229,14 @@ time and a chunk's t0 and t1 are the robot's own clock readings: the check shows
 other, not that any of them is true); anything about a chain (nothing is anchored); who holds either key,
 or that the two sides are different organisations; that the robot's side did not sign a second,
 different log with the same key; that the pins handed to it are the right ones (it trusts the pin
-files it is given; here one person made both).
+files it is given; here one person made both); that this is the job you agreed, unless you give
+`--expect-job` and `--expect-log-sha256`; that this is the only hand-over of the job (the same two keys can
+sign another, and it checks VALID too); that two packages of one job are the same bytes (every `make` draws a
+new random value and signs again, so most files differ; `job.log` and `document.txt` do not).
+
+`make` signs the customer's side on the operator's machine, from the customer's key file: in this version
+that is the only way the customer's side signs. The customer's key file must be on that machine and readable
+by the user who runs `make`.
 
 No phrase and no key appears in what `make` or `check` print, in the package, in the robot's records,
 or in the temp folder they were given: a test runs both with a temp folder of its own and searches all
@@ -236,7 +258,7 @@ that line names another job than the hand-over does):
 - a word split by another character, `0 j-ob J-0412 start: ...`, or over two lines when no id follows
   the word job on its line: `0 job` / `1 J-0412 start: ...`;
 - another noun than job, or an id with no word `job` right before it: `0 task J-0412 start: ...`,
-  `5 switched to J-0413`, or a lone CR that starts a new log line inside one line;
+  or `5 switched to J-0413`;
 - `begin` or `finish` instead of `start` and `end` where no `job <id>` is written: `0 J-0412 begin` /
   `16700 J-0412 finish` (written as `job J-0412 begin`, the id rule refuses it).
 
@@ -245,6 +267,23 @@ inside the id is followed by `1`, which is not the start line's id, so the reaso
 `line 1 names job 1, another job than the one its start line 1 and end line 2 name`. That is the id rule
 judging every word job, as it must; a separate refusal of every id that holds the word job would answer
 before the other job rules and leave their tests nothing to check.
+
+### What job.log may hold (its text)
+
+`job.log` is lines of UTF-8 text. Each line ends at a newline (LF) and nowhere else, and holds no CR, no
+other character a tool splits lines at (VT, FF, FS, GS, RS, NEL, U+2028, U+2029), no other control character
+(TAB is allowed) and no format character (a byte-order mark, a direction override, a zero-width space). A
+screen or a tool could split, hide or reorder a line at any of them, so what a reader sees would not be the
+lines the robot signed. The check refuses such a log naming the line, the character and its place, also when
+every signature is valid; this fails closed, so an honest log written with Windows line ends (CR LF), or one
+holding an emoji joined with a zero-width joiner, is refused too.
+
+`make` applies every rule the check applies to the form of `job.log` before it signs anything: the text rule,
+the size and line caps, a newline at the end, a time of 1 to 15 digits at the start of every line (then a
+space or the line's end), times that never run backwards, and no more chunks than the robot log's cap leaves
+room for. It refuses a log that breaks one, naming the line, and writes nothing. So `make` never signs a log
+the check would refuse for its form. Which job the log names is the check's alone to judge (The summary's
+job, the two job rules).
 
 ### The summary's job
 
@@ -323,12 +362,16 @@ ids, each side's `seq` and `prev`, the agreed hash, the summary, any permit); `s
 | every record of the robot's log | "the chunks, then one hand-over, then nothing" | yes | What a log may hold: by each record's unit, then its value (a chunk line, or `two-party <hash of record.bin>`), and every field (the row below) |
 | every record of the customer's log | "one record, the hand-over" | yes | the cap of 1, the two-party check that record 1 is this hand-over, and every field (the row below) |
 | `robot-log/chain.json` | `customer-log/chain.json`; every signature | yes | the two must name one chain, and every signature is verified for it |
-| each log's `chain.txt` | its records | yes | the notebook's check |
+| each log's `chain.txt` | its records | yes | the notebook's check, then byte for byte (the row below) |
 | every field of every record, in both logs | the fields `make` writes | yes | an extra or missing field, another source, a `clock_utc` in another form, or a permit is refused (What a log may hold) |
 | each log's `permits/` | "empty" | yes | any file there is refused |
 | each log folder and its `records/` | the notebook's own files, each envelope beside its record | yes | any other file, an envelope with no record, or a hash stamp is refused |
 | `chain.json`'s other fields (an `anchored` claim) | "none" | yes | a field besides `chain_id` and `genesis_hash` is refused |
-| `anchor/anchor.json` | "not anchored" | yes | anything else is refused |
+| `anchor/anchor.json` | "not anchored" | yes | anything else is refused, and its bytes must be exactly what `make` writes |
+| `random.hex`, each log's `chain.txt` and `chain.json` | the one byte form each is written in | yes | byte for byte: lower-case hex and one newline; one hash line per record, in order; `chain.json` on one line as `init` writes it |
+| the job and `job.log`'s SHA-256 | what the reader agreed | only when given | `--expect-job`, `--expect-log-sha256`; without them the `FOR:` lines print both, and the report says they were not compared |
+| the JSON layout of `sig.a.json`, `sig.b.json` and every `records/N.json.sig.json` | one byte form | no | what each signs is verified byte for byte; its spacing and line breaks are not compared |
+| a second, different hand-over of the same job | this one | no | each package's customer log is made fresh by `make`, so neither log shows how many hand-overs the customer's key signed; listed under What it does not show |
 | `chain.json`'s chain id | the kit's own local chain, or any real chain | no | the two logs must agree with each other and every signature is verified for that chain, but the check does not know which chain is meant: a package signed for a chain id such as `tet-mainnet` checks VALID. Nothing in this version is on any chain |
 | a chunk's `t0` and `t1` | exactly the first and last line times | no | they must bound the lines' times (above); `make` writes them equal |
 | `clock_utc` of a record | `job.log`'s times; the other side's `clock_utc`; the record before | no | `job.log`'s times count ms from the job's start, `clock_utc` is the signing machine's wall clock: two clocks, no common scale. A wall clock may be set back honestly, and requiring order would prove nothing about the real time. Listed under What it does not show |
@@ -368,5 +411,8 @@ full without permits took 7.5 s at most, the honest sample 2.4 s. The count of `
 caps bound: at most 2 per record and 2 for the hand-over's signatures, 118 with the old customer cap of 4 and 112 now; the size of an envelope
 or a payload did not change the time of one call.
 Another machine, or a busy one, takes longer; the bound is in records, not seconds.
+
+`make` applies the size, line and record caps too, before it signs anything (What job.log may hold), so it
+never signs a log the check would refuse for its length.
 
 The keys are test keys, and this is a sketch, not a format.

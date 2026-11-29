@@ -7,6 +7,7 @@ the whole thing is written as one folder that a stranger checks with no key and 
 
     python3 kit.py make  <package> --robot-dir <folder> --customer-key <file>
     python3 kit.py check <package> --robot-pin <file> --customer-pin <file>
+                         [--expect-job <id>] [--expect-log-sha256 <hex>]
 
 make signs the job with the keys in their files: the robot's device folder (as `notebook.py init`
 makes it, holding no records yet) and the customer's key file (a 12- or 24-word phrase, mode 0600,
@@ -136,10 +137,17 @@ def job_log(job=JOB):
 
 
 def chunks(log):
-    """(off, len, t0, t1) for runs of whole lines in the same second of log time; every byte, in order."""
+    """(off, len, t0, t1) for runs of whole lines in the same second of log time; every byte, in order. A line
+    ends at a newline (LF) only, as the check counts lines; its time is read by LINE_TIME, as the check reads it.
+    make runs make_log_problem first, so every line here has a time; a line with none raises Fail, never a
+    traceback."""
     out, start, sec, t0, t1, off = [], 0, None, None, None, 0
-    for line in log.splitlines(keepends=True):
-        ms = int(line.split(b" ", 1)[0])
+    for line in re.findall(rb"[^\n]*\n|[^\n]+\Z", log):
+        m = LINE_TIME.match(line.rstrip(b"\n"))
+        if not m:
+            no = log.count(b"\n", 0, off) + 1
+            raise Fail(f"job.log: line {no} does not start with its time in ms")
+        ms = int(m.group(1))
         if sec is not None and ms // 1000 != sec:
             out.append((start, off - start, t0, t1))
             start, t0 = off, None
@@ -158,6 +166,78 @@ def log_root(lines):
 
 def handover_document(job, log_sha, root, n):
     return f"{DOC_TAG}\njob={job}\nlog-sha256={log_sha}\nlog-root={root}\nchunks={n}\n".encode()
+
+
+# What a line of job.log may hold, at make and at check (log_text_problem): UTF-8 text and TAB. Each line ends at a
+# newline (LF) and nowhere else: a CR, another separator a tool splits lines at (VT, FF, FS, GS, RS, NEL, U+2028,
+# U+2029), any other control character, and any format character (a byte-order mark, a direction override, a
+# zero-width character) is refused, because a reader's screen or tool could split, hide or reorder the line there,
+# so what a reader sees would not be the lines the robot signed. Also when the log is honest.
+LOG_TEXT_OK = re.compile(r"[\x20-\x7e\t]*")
+LOG_REFUSED_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
+CHAR_NAMES = {0x00: "NUL", 0x08: "BS (backspace)", 0x0b: "VT (vertical tab)", 0x0c: "FF (form feed)",
+              0x0d: "CR (carriage return)", 0x1b: "ESC (escape)", 0x1c: "FS (file separator)",
+              0x1d: "GS (group separator)", 0x1e: "RS (record separator)", 0x1f: "US (unit separator)",
+              0x7f: "DEL", 0x85: "NEL (next line)", 0x2028: "LS (line separator)",
+              0x2029: "PS (paragraph separator)", 0x200b: "ZWSP (zero-width space)",
+              0x202e: "RLO (right-to-left override)", 0xfeff: "BOM (byte-order mark)"}
+
+
+def char_name(c):
+    name = CHAR_NAMES.get(ord(c))
+    return f"U+{ord(c):04X}" + (f" {name}" if name else "")
+
+
+def log_text_problem(log):
+    """The refusal for a job.log that is not lines of text, or None: not UTF-8, or a line holding a character
+    LOG_REFUSED_CATEGORIES names (TAB aside). The reason names the line, the character and its place."""
+    try:
+        text = log.decode("utf-8")
+    except UnicodeDecodeError as e:
+        no = log.count(b"\n", 0, e.start) + 1
+        return (f"job.log: byte {e.start} (line {no}) is not UTF-8 text; job.log is "
+                f"read as UTF-8 text, so it is refused")
+    for no, line in enumerate(text.split("\n"), 1):
+        if LOG_TEXT_OK.fullmatch(line):
+            continue
+        for col, c in enumerate(line, 1):
+            if c != "\t" and unicodedata.category(c) in LOG_REFUSED_CATEGORIES:
+                return (f"job.log: line {no} holds {char_name(c)} at character {col}; a line ends at a newline (LF) "
+                        f"only and holds no other control, format or separator character, because a reader's "
+                        f"screen or tool could split or hide the line there; refused, also when the log is honest")
+    return None
+
+
+def make_log_problem(log):
+    """Why make will not sign `log`, or None: every rule the check applies to job.log's form, so make never signs
+    a log the check would refuse for its form. Its size and line caps, its text (log_text_problem), a newline
+    at its end, a time of 1 to 15 digits at the start of every line (then a space or the line's end), times
+    that never run backwards, and no more chunks than the robot log's record cap leaves room for. The job
+    rules (which job the log names) are the check's alone: make names the job its document and summary give."""
+    if len(log) > MAX_LOG:
+        return f"job.log: {len(log)} bytes, over the cap of {MAX_LOG} bytes the check reads"
+    if not log:
+        return "job.log: empty"
+    why = log_text_problem(log) or long_line(log)
+    if why:
+        return why
+    if not log.endswith(b"\n"):
+        return "job.log: its last line does not end with a newline, so it is not a whole line yet"
+    prev = None
+    for no, line in enumerate(log.split(b"\n")[:-1], 1):
+        m = LINE_TIME.match(line)
+        if not m:
+            return (f"job.log: line {no} does not start with its time in ms: 1 to 15 digits, then a space or "
+                    f"the line's end")
+        at = int(m.group(1))
+        if prev is not None and at < prev:
+            return f"job.log: line {no} says time {at}, before line {no - 1}'s time {prev}; times may not run backwards"
+        prev = at
+    n = len(chunks(log))
+    if n + 1 > MAX_ROBOT_RECORDS:
+        return (f"job.log: {n} chunks; with the hand-over that is {n + 1} records, over the robot log's cap of "
+                f"{MAX_ROBOT_RECORDS} records the check verifies")
+    return None
 
 
 # ── make ──────────────────────────────────────────────────────────────────────────────────────
@@ -268,6 +348,9 @@ def make(pkg, robot, customer_key):
         if tp.pin_of(customer) == tp.pin_of(robot):
             raise Fail("the customer's key file holds the robot's key; each side signs with its own key")
         log = job_log()
+        why = make_log_problem(log)  # before anything is signed
+        if why:
+            raise Fail(f"{why}; make signs nothing the check would refuse")
         lines = []
         for i, (off, n, t0, t1) in enumerate(chunks(log)):
             lines.append(f"{UNIT} {i} off={off} len={n} t0={t0} t1={t1} sha256={sha(log[off:off + n])}")
@@ -338,11 +421,30 @@ def package_entries(pkg):
         where = "the package folder" if os.path.abspath(e.filename) == os.path.abspath(pkg) else os.path.relpath(e.filename, pkg)
         raise Fail(f"package: {where} cannot be listed, so the check cannot tell what it holds; refused")
 
-    for _, dirs, files in os.walk(pkg, onerror=unlistable):
+    for top, dirs, files in os.walk(pkg, onerror=unlistable):
         n += len(dirs) + len(files)
         if n > MAX_ENTRIES:
             raise Fail(f"package: more than {MAX_ENTRIES} files and folders, over the cap the check reads; refused "
                        f"before anything in it is read, also an honest one")
+        for name in dirs + files:
+            link_problem(pkg, os.path.join(top, name))
+
+
+def link_problem(pkg, p):
+    """Refuse `p`, an entry of the package, if it is a symbolic link (to a file or a folder) or a file with
+    another name (a hard link): the bytes the check would read through it live, or can be changed, outside
+    the package, and a later change there would change the verdict."""
+    where = os.path.relpath(p, pkg)
+    try:
+        st = os.lstat(p)
+    except OSError:
+        raise Fail(f"package: {where} cannot be read, so the check cannot tell what it is; refused") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise Fail(f"package: {where} is a symbolic link; a package holds its files and folders themselves, so a "
+                   f"link, whose target lies wherever it points, is refused")
+    if stat.S_ISREG(st.st_mode) and st.st_nlink != 1:
+        raise Fail(f"package: {where} has another name (a hard link), so its bytes can be changed from outside "
+                   f"the package; give a copy; refused")
 
 
 def outside_pins(pkg, robot_pin, customer_pin):
@@ -543,6 +645,23 @@ def chunk_problems(log, bodies):
     return problems, lines
 
 
+RANDOM_HEX = re.compile(rb"[0-9a-f]{%d}\n" % (tp.RANDOM_LEN * 2))
+
+
+def exact_files_problem(pkg, side):
+    """The refusal for a side's chain.txt that is not byte for byte what the notebook writes for the records it
+    holds (one line per record: the SHA-256 of its bytes in lower-case hex and a newline, in order), or None.
+    The notebook's own check reads chain.txt leniently (spaces, blank lines and CR are passed over), so without
+    this a changed byte there would still check VALID. Run after the log verifies, so every record is there."""
+    rec_dir = os.path.join(pkg, side, "records")
+    names = sorted((int(m.group(1)), n) for n in os.listdir(rec_dir) if (m := re.fullmatch(r"([0-9]+)\.json", n)))
+    want = b"".join(sha(nb.read_file(os.path.join(rec_dir, n))).encode() + b"\n" for _, n in names)
+    if nb.read_file(os.path.join(pkg, side, "chain.txt"), nb.MAX_CHAIN_TXT) != want:
+        return (f"{side}/chain.txt: not byte for byte the lines the notebook writes for its records (each record's "
+                f"SHA-256 in lower-case hex, then a newline); one form only, so one changed byte is refused")
+    return None
+
+
 def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
     record = read(pkg, "handover", "record.bin")
     sigs = {p: read(pkg, "handover", f"sig.{p}.json") for p in ("a", "b")}
@@ -554,7 +673,11 @@ def handover_problems(pkg, log, lines, robot_pin, customer_pin, cenv):
     rec = tp.decode(record)
     document = read(pkg, "handover", "document.txt", cap=4096)
     try:
-        rand = bytes.fromhex(read(pkg, "handover", "random.hex", cap=200).decode().strip())
+        text = read(pkg, "handover", "random.hex", cap=200)
+        if not RANDOM_HEX.fullmatch(text):
+            return [f"handover: random.hex is not {tp.RANDOM_LEN * 2} lower-case hex digits and a newline, as make "
+                    f"writes it; one form only, so one changed byte is refused"]
+        rand = bytes.fromhex(text.decode())
         opens = tp.agreed_of(document, rand) == rec["agreed"]
     except (ValueError, tp.Refused):
         opens = False
@@ -814,6 +937,10 @@ def chain_of(pkg, side):
     for k in ("chain_id", "genesis_hash"):
         if not isinstance(c[k], str) or not CHAIN_VALUE.fullmatch(c[k]):
             raise Fail(f"{side}: chain.json: {k} is not a string of 1 to 256 printable ASCII characters; refused")
+    if nb.read_file(os.path.join(d, "chain.json")) != (json.dumps(c) + "\n").encode():
+        raise Fail(f"{side}: chain.json is not byte for byte in the form notebook.py init writes it "
+                   f"({{\"chain_id\": ..., \"genesis_hash\": ...}} on one line, then a newline); one form only, "
+                   f"so one changed byte is refused")
     env = nb.chain_env(d)
     if env != {"TET_CHAIN_ID": c["chain_id"], "TET_GENESIS_HASH": c["genesis_hash"]}:
         raise Fail(f"{side}: chain.json changed while being read; refused")
@@ -857,27 +984,54 @@ def no_duplicate_keys(pairs):
     return dict(pairs)
 
 
+ANCHOR_BYTES = (json.dumps(NOT_ANCHORED) + "\n").encode()  # what make writes: json.dump, then a newline
+
+
 def anchor_line(pkg):
+    raw = read(pkg, "anchor", "anchor.json", cap=4096)
     try:
-        a = json.loads(read(pkg, "anchor", "anchor.json", cap=4096), object_pairs_hook=no_duplicate_keys)
+        a = json.loads(raw, object_pairs_hook=no_duplicate_keys)
     except DuplicateKey:
         return None, "anchor: anchor.json names a key twice, so what it says cannot be told; refused"
     except ValueError:
         a = None
     if a != NOT_ANCHORED:
         return None, "anchor: this version reads no chain proof, so an anchor claim is refused"
+    if raw != ANCHOR_BYTES:
+        return None, ("anchor: anchor.json is not byte for byte what make writes "
+                      f"({ANCHOR_BYTES.decode().strip()} and a newline); one form only, so one changed byte is refused")
     return ("CHAIN: not anchored. PLANNED (設計中), not built: a running local TET node and a signed "
             "TxV1::FileFee carrying the hand-over record's stamp, posted to POST /tx/submit and mined; "
             "no tet-cli command signs one yet (prep/design/CHAIN-ANCHOR-OPTIONS.md)"), None
 
 
-def check(pkg, robot_pin=None, customer_pin=None):
+JOB_ID = re.compile(r"[A-Za-z0-9-]{1,32}")
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def expect_problem(expect_job, expect_log_sha256):
+    """The refusal for an --expect-job that is not a job id or an --expect-log-sha256 that is not 64 hex
+    digits, or None. Judged before the package is read: a mistyped expectation never compares as a match."""
+    if expect_job is not None and not JOB_ID.fullmatch(expect_job):
+        return f"--expect-job {expect_job}: not a job id (1 to 32 letters, digits or hyphens)"
+    if expect_log_sha256 is not None and not SHA256_HEX.fullmatch(expect_log_sha256.lower()):
+        return f"--expect-log-sha256 {expect_log_sha256}: not a SHA-256 (64 hex digits)"
+    return None
+
+
+def check(pkg, robot_pin=None, customer_pin=None, expect_job=None, expect_log_sha256=None, facts=None):
     """(problems, chain line). `robot_pin` and `customer_pin` are paths to pin files outside the package;
-    without both the check refuses. Problems are in order: pins, job.log, record caps, both chain bindings,
+    without both the check refuses. `expect_job` and `expect_log_sha256`, if given, are what the reader
+    agreed: a package naming another job or another job.log is INVALID, the mismatch named. On VALID,
+    `facts` (a dict, if given) is filled with what the package was checked FOR: the job, job.log's SHA-256,
+    the log root, the chunk count and both pins' key ids (FACTS), so the report names them. Problems are in order: pins, job.log, record caps, both chain bindings,
     envelopes' types, permits, robot log, its records' form and what it holds, the customer's records' form,
     chunks and their times, hand-over, anchor. Any exception raised while a handed-over file is read or checked ends in a refusal
     that names the file, never a traceback (unreadable)."""
     os.environ["TET_CLI"] = tetcli_path.tet_cli()  # twoparty.py reads it
+    bad_expect = expect_problem(expect_job, expect_log_sha256)
+    if bad_expect:
+        return [bad_expect], None
     step = "pins"
     try:
         with each_log_verified_once(), files_held():
@@ -885,7 +1039,7 @@ def check(pkg, robot_pin=None, customer_pin=None):
             robot_pin, customer_pin = outside_pins(pkg, robot_pin, customer_pin)
             step = "job.log"
             log = read(pkg, "job.log")
-            too_long = long_line(log)  # before any pattern reads a line of job.log
+            too_long = log_text_problem(log) or long_line(log)  # before any other pattern reads a line of job.log
             if too_long:
                 return [too_long], None
             too_many = too_many_records(pkg, "robot-log") or too_many_records(pkg, "customer-log")
@@ -907,13 +1061,15 @@ def check(pkg, robot_pin=None, customer_pin=None):
             lp, _, _, bodies = nb.check_chain(os.path.join(pkg, "robot-log"), tetcli_path.tet_cli(), robot_pin)
             if lp:
                 return [f"robot log: {'record ' + str(s) if s is not None else 'log'}: {why}" for s, why in lp], None
-            holds = record_shape_problem("robot-log", bodies) or log_holds_problem(bodies)
+            holds = (exact_files_problem(pkg, "robot-log") or record_shape_problem("robot-log", bodies) or
+                     log_holds_problem(bodies))
             if holds:
                 return [holds], None
             # The customer's log, verified here only to read its record's form: the two-party check below
             # reuses this result (each_log_verified_once), and names any problem the verify found.
             cp, _, _, cbodies = nb.check_chain(os.path.join(pkg, "customer-log"), tetcli_path.tet_cli(), customer_pin)
-            shape = None if cp else record_shape_problem("customer-log", cbodies)
+            shape = None if cp else (exact_files_problem(pkg, "customer-log") or
+                                     record_shape_problem("customer-log", cbodies))
             if shape:
                 return [shape], None
             problems, lines = chunk_problems(log, bodies)
@@ -925,7 +1081,22 @@ def check(pkg, robot_pin=None, customer_pin=None):
                 return problems, None
             step = "anchor/anchor.json"
             chain, why = anchor_line(pkg)
-            return ([why] if why else []), chain
+            if why:
+                return [why], None
+            found = {"job": job_in_log(log), "log_sha256": sha(log), "log_root": log_root(lines),
+                     "chunks": len(lines), "robot_pin": robot_pin, "customer_pin": customer_pin}
+            mismatch = []
+            if expect_job is not None and expect_job != found["job"]:
+                mismatch.append(f"expected job {expect_job} (--expect-job), but this package is job {found['job']}")
+            if expect_log_sha256 is not None and expect_log_sha256.lower() != found["log_sha256"]:
+                mismatch.append(f"expected job.log SHA-256 {expect_log_sha256.lower()} (--expect-log-sha256), but "
+                                f"this package's job.log has SHA-256 {found['log_sha256']}")
+            if mismatch:
+                return mismatch, None
+            if facts is not None:
+                facts.update(found, expected=[k for k, v in (("job", expect_job), ("log_sha256", expect_log_sha256))
+                                              if v is not None])
+            return [], chain
     except (Fail, nb.Fail, tp.Refused) as e:
         return [str(e)], None
     except Exception as e:  # noqa: BLE001 - fail closed on any crash in a reading tool, with a report
@@ -938,7 +1109,12 @@ SHOWS = [
     "that the robot's pinned key signed every chunk of job.log (both halves, Ed25519 and ML-DSA-44), "
     "in order, with no byte changed, added or left out",
     "that both pinned keys signed one hand-over record, and that its agreed hash opens to a document "
-    "naming this job, this job.log and its signed chunks",
+    "naming the job, the job.log SHA-256, the log root and the chunk count printed under FOR",
+    "with --expect-job or --expect-log-sha256: that the package names that job, or that job.log; a package naming "
+    "another is INVALID, with the mismatch named",
+    "that job.log is lines of UTF-8 text, each ending at a newline (LF) and holding no CR, no other line "
+    "separator, control or format character (TAB aside), so the lines a reader sees are the lines that were "
+    "signed; make refuses to sign any other log, and refuses a log the check would refuse for its form",
     "that the summary both sides signed names the same job as job.log and document.txt",
     "that each side's log holds the hand-over at the place the record names, and nothing else: the robot's log "
     "holds the chunks of job.log, in order, then the hand-over; the customer's log holds the hand-over alone; and "
@@ -951,8 +1127,18 @@ DOES_NOT_SHOW = [
     "when anything happened: a log line's time and a chunk's t0 and t1 are the robot's own clock readings, and "
     "each notebook record's clock_utc is what the signing machine wrote; the check shows that these statements "
     "agree with each other where it compares them (README, What the check compares), not that any time is true",
-    "anything in a file the check does not read: only the files listed in the README are checked; extra files, "
-    "and where a folder link inside the package points, are not judged",
+    "anything in a file the check does not read: only the files listed in the README are checked; extra files "
+    "are not judged (a symbolic link or a file with a second name anywhere in the package is refused)",
+    "that this is the job you agreed, unless you gave --expect-job and --expect-log-sha256: without them, "
+    "compare the job and the job.log SHA-256 printed under FOR with your own record; a package of another job "
+    "signed by the same two keys also checks VALID",
+    "that this is the only hand-over of the job: the same two keys can sign another, different hand-over of "
+    "the same job, and it would check VALID too; each package's customer log is made fresh, so it never shows "
+    "how many hand-overs the customer's key signed",
+    "that two packages of one job are the same bytes: every make draws a new random value and signs again, so "
+    "two makes of one job.log with the same keys differ in most files (job.log and document.txt do not)",
+    "the layout of the signature files (handover/sig.a.json, sig.b.json and each records/N.json.sig.json): "
+    "what each signs is checked byte for byte, but their JSON spacing is not compared",
     "the chain: NOTHING is anchored in this version. The chain anchor is PLANNED (設計中), not built. "
     "It will need a running local TET node and a signed TxV1::FileFee carrying the hand-over record's "
     "stamp, posted to POST /tx/submit and mined; no tet-cli command signs one yet. It will be a local "
@@ -966,7 +1152,7 @@ DOES_NOT_SHOW = [
     "spacing) nor the word job followed by an id on the same line: a look-alike letter from another alphabet "
     "('jоb J-0412' with a Cyrillic о), a word split by another character ('j-ob J-0412') or over two lines "
     "('job' / 'J-0412 start'), another noun ('task J-0412'), an id with no word "
-    "job right before it ('J-0412\\r6 now J-0413', 'switched to J-0413'), or begin or finish where no "
+    "job right before it ('switched to J-0413'), or begin or finish where no "
     "'job <id>' is written ('J-0412 begin') is not seen, so neither job rule judges it",
     "that every honest log checks VALID: wherever the word job is followed by an id, it must "
     "be the start line's id, so an honest log that names a second job, the job site, or 'jobs', is refused too",
@@ -1001,10 +1187,30 @@ def shown(s, stream=None):
     return s.encode(enc, "backslashreplace").decode(enc)
 
 
-def report(problems, chain):
-    """Prints the verdict, the reasons, the chain line and both lists; every line through shown(): a reason
-    may quote bytes from the package, and the lists hold words the stream's encoding may not have."""
+def facts_lines(facts):
+    """What a VALID was checked FOR, one line each: the job, job.log's SHA-256, the log root, the chunk count
+    and both pins' key ids; and whether the job and job.log were compared with what the reader gave."""
+    said = facts.get("expected", [])
+    lines = ["FOR: this package names the following; compare them with what you agreed:",
+             f"  job: {facts['job']}" + ("  (matches --expect-job)" if "job" in said else ""),
+             f"  job.log SHA-256: {facts['log_sha256']}" + ("  (matches --expect-log-sha256)" if "log_sha256" in said else ""),
+             f"  log root: {facts['log_root']}",
+             f"  chunks: {facts['chunks']}",
+             f"  robot key (from --robot-pin): {facts['robot_pin'][0]} {facts['robot_pin'][1]}",
+             f"  customer key (from --customer-pin): {facts['customer_pin'][0]} {facts['customer_pin'][1]}"]
+    if len(said) < 2:
+        lines.append("  not compared by the check: " + " and ".join(
+            w for k, w in (("job", "the job (give --expect-job)"), ("log_sha256", "job.log (give --expect-log-sha256)"))
+            if k not in said) + "; a package of another job signed by the same two keys also checks VALID")
+    return lines
+
+
+def report(problems, chain, facts=None):
+    """Prints the verdict, the reasons, the chain line, what a VALID was checked for, and both lists; every line
+    through shown(): a reason may quote bytes from the package, and the lists hold words the stream's encoding
+    may not have."""
     lines = ["INVALID" if problems else "VALID"] + ["  " + p for p in problems] + ([chain] if chain else [])
+    lines += facts_lines(facts) if facts and not problems else []
     lines += ["What a VALID would show (this package is INVALID, so it shows none of it):" if problems else
               "What this shows:"] + ["  - " + s for s in SHOWS]
     lines += ["What this does NOT show:"] + ["  - " + s for s in DOES_NOT_SHOW]
@@ -1012,7 +1218,8 @@ def report(problems, chain):
         print(shown(line))
 
 
-OPTIONS = {"make": ("--robot-dir", "--customer-key"), "check": PIN_FLAGS}
+EXPECT_FLAGS = ("--expect-job", "--expect-log-sha256")
+OPTIONS = {"make": ("--robot-dir", "--customer-key"), "check": PIN_FLAGS + EXPECT_FLAGS}
 
 
 def parse(argv):
@@ -1041,13 +1248,20 @@ def main(argv=None):
             if missing:
                 raise Fail(f"no {' and no '.join(missing)} given; make signs with the keys in their files")
             n = make(pkg, opts["--robot-dir"], opts["--customer-key"])
+            with open(os.path.join(pkg, "job.log"), "rb") as f:
+                log_sha = sha(f.read())
             print(shown(f"made {pkg}: {n} chunks signed, hand-over signed by both sides, not anchored"))
+            print(shown(f"  job: {JOB}; job.log SHA-256: {log_sha}"))
+            print(shown(f"  give these two to the customer with the package; they check it with "
+                        f"--expect-job {JOB} --expect-log-sha256 {log_sha}"))
             return 0
     except (Fail, nb.Fail, tp.Refused) as e:
         print(shown(f"make: {e}", sys.stderr), file=sys.stderr)
         return 1
-    problems, chain = check(pkg, opts.get("--robot-pin"), opts.get("--customer-pin"))
-    report(problems, chain)
+    facts = {}
+    problems, chain = check(pkg, opts.get("--robot-pin"), opts.get("--customer-pin"),
+                            opts.get("--expect-job"), opts.get("--expect-log-sha256"), facts)
+    report(problems, chain, facts)
     return 1 if problems else 0
 
 
