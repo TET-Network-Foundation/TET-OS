@@ -10,8 +10,12 @@ and what the record does NOT show. The longer story is in `README.md` next to th
 - **In this version the kit signs only its own made-up job log** (job `J-0412`, a tank inspection that
   never happened). It cannot take your robot's log yet. Use it to learn the steps and to see what a
   record and its check look like, not to record a real job.
-- The site's side does not countersign in a browser in this version. `make` signs both sides on the
-  operator's machine, so the site's key file has to be on that machine.
+- The site's side does not countersign in a browser in this version. There are two ways to make a record:
+  - **The operator alone** (step 2a): `make` without `--customer-key` signs with the robot's key only. The
+    site's key is not needed on the operator's machine. The site's key enters later, when the site
+    countersigns a record of `job.log`; that countersign is made and checked outside this kit.
+  - **Both sides at once** (step 2b): `make` with `--customer-key` signs both sides on the operator's
+    machine, so the site's key file has to be on that machine.
 - Nothing is put on a chain. The record says so itself.
 
 ## What to get
@@ -59,7 +63,25 @@ Never send `device.key`. Anyone who has it can sign as you.
 Works: it prints one line, `tet-ed25519:` and 64 letters and digits (the robot key's public id).
 Does not work: `error: .../device.key exists; refusing to replace a device key` means that folder was made already; pick a new name.
 
-**2. Make the record** (the operator):
+**2a. Make the record, the operator alone** (no key of the site's needed):
+
+    python3 prep/demos/operator-kit-v0/kit.py make ~/kit/pkg-J-0412 --robot-dir ~/kit/robot-J-0412
+
+Works: it prints
+
+    made /Users/you/kit/pkg-J-0412: 17 chunks signed by the robot's key only, no hand-over, not anchored
+      job: J-0412; job.log SHA-256: <64 letters and digits>
+      the customer's key enters when the customer countersigns a record of job.log; check this package with --robot-pin alone, ...
+
+The folder holds `job.log`, `robot-log/`, `pins/robot.pin` and `anchor/`, and nothing of the site's. Check it
+with `--robot-pin` alone (step 3); its first line is then
+`VALID: signed by the operator only (the robot's key, from --robot-pin); not countersigned`, and under
+`FOR:` the line `customer key: none; this package is signed by the operator only`. Giving `--customer-pin`
+for such a folder is refused: `pins: --customer-pin given, but this package is signed by the operator only`.
+A folder that once held the site's side and had it removed is refused too (`robot log: record 18 is a
+hand-over, but the package holds no customer-log and no handover`).
+
+**2b. Make the record, both sides at once** (the site's key file is on the operator's machine):
 
     python3 prep/demos/operator-kit-v0/kit.py make ~/kit/pkg-J-0412 \
         --robot-dir ~/kit/robot-J-0412 --customer-key ~/kit/customer-keys/device.key
@@ -100,13 +122,29 @@ The usual ones:
 - `chunk N: the bytes in job.log differ from the signed hash` — the log was changed after it was signed.
 - `robot log: record 1: key: signed by tet-ed25519:..., not this device's ...` — the pins do not match the
   keys that signed (or `--robot-pin` and `--customer-pin` were swapped).
-- `pins: no --robot-pin and no --customer-pin given` — give both pins, from your own folder, never from
+- `pins: no --robot-pin and no --customer-pin given` — give the pins (`--robot-pin` always, `--customer-pin` for a record both sides signed), from your own folder, never from
   inside the package.
 - `job.log: line N holds U+000D CR (carriage return) ...` — the log holds a character the check refuses
   (Windows line ends, a hidden control character). The check refuses it even if it is honest.
 
 Read the verdict from the first line only. An INVALID report also holds the words "What a VALID would
 show", so searching the report for the word VALID finds it in an INVALID one too.
+
+## How you know a key is the site's
+
+Nothing in the kit, or in any check, can know whose a key is. A check only says which key ids signed,
+and that they are the ones in the pin file you gave it. Whether that pin is the site's is for you to make sure of:
+
+- The site makes its key on its own computer and gets its **key sheet**: the two lines of its `device.pin`
+  (`tet-ed25519:` and 64 letters and digits, `tet-mldsa44:` and 64 letters and digits). It is public.
+- It gives you the sheet in a way you can tie to the person: printed and handed over, or read aloud on a
+  call you placed yourself to a number you already had. A pin that only came by email, or inside the
+  record folder, could have been swapped by anyone in between.
+- Keep it as your copy of the site's pin, outside every record folder. When a check names the key that
+  countersigned, compare its two ids with your sheet by eye, all 64 characters of each, not only the
+  first few.
+
+The same holds the other way: the site gets the operator's pin (`robot.pin`) the same way.
 
 ## What the record does NOT show
 
@@ -118,8 +156,9 @@ show", so searching the report for the word VALID finds it in an INVALID one too
   two keys also says `VALID`.
 - **That it is the only record of the job.** The same two keys can sign a second, different hand-over of
   the same job, and it would also say `VALID`.
-- **Who holds the keys**, or that the site is a different company from the operator. In this version
-  one machine signs both sides.
+- **Who holds the keys**, or that the site is a different company from the operator. With `--customer-key`
+  one machine signs both sides. Without it the record is the operator's alone and shows nothing of the
+  site's.
 - **That the pins are right.** The check trusts the pin files you give it. Get each pin from its owner,
   by a way you trust.
 - **Anything on a chain.** Nothing is anchored in this version.

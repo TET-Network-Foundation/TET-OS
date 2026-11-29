@@ -25,6 +25,12 @@ An inspection robot writes a job log. The kit does three things with it:
 2. **Makes a hand-over record.** The robot's side and the customer's side both sign one record
    (the two-party sketch in `../two-party-v0`). Its agreed hash opens to a short document naming the
    job, the log's SHA-256 and the log root: a hash over every signed chunk line.
+   Without `--customer-key`, make skips this step: the package is signed by the robot's key only and holds
+   no customer-log, no handover and no customer.pin. Its check takes `--robot-pin` alone, says
+   `VALID: signed by the operator only (the robot's key, from --robot-pin); not countersigned` and names no
+   customer key; it refuses a `--customer-pin`, and refuses a robot log holding anything but the chunks (a
+   two-sided package with its customer side removed). The customer's key enters later, when the customer
+   countersigns a record of `job.log`; that countersign is made and checked outside this kit.
 3. **Writes one folder** that anyone can check offline with `tet-cli` built: no key, no account and
    no server, but the check runs `tet-cli agent verify`, so it needs `tet-cli`.
 
