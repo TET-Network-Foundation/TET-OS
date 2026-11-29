@@ -106,6 +106,7 @@ PAGE_FILES = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
 # ── the live check: one arriving record folder, sent by the page, checked by itself ──
 LIVE_MAX_BODY = 8 << 20  # one folder's files, base64 in JSON; the page says so when a folder is larger
 LIVE_MAX_FILES = 16
+PIN_WORDS = ", not --pin-contact"  # jobrecord.py's words for a countersign by another key than the pin
 LIVE_SKIP = "countersign.html"  # the page the contact opens; jobrecord.py check does not read it
 # ── job records (v1): the list, the filing, the key sheet ──
 PIN_RE = re.compile(r"(tet-ed25519:[0-9a-f]{64})\n(tet-mldsa44:[0-9a-f]{64})\n?")  # notebook.py's own pin form
@@ -651,7 +652,8 @@ class Console:
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         if pin is not None:  # the checker names the flag; the page names the label
-            row["reasons"] = [r.replace(", not --pin-contact", f", not the key pinned for {label}") for r in row.get("reasons", [])]
+            row["reasons"] = [r[:-len(PIN_WORDS)] + f", not the key pinned for {label}" if r.startswith("contact: signed by ")
+                              and r.endswith(PIN_WORDS) else r for r in row.get("reasons", [])]
         elif row["state"] == "countersigned":
             row["state"] = "unpinned"
         return dict(row, sides=live_sides(row, row.pop("lines", []), label))

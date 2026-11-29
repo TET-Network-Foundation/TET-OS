@@ -102,9 +102,9 @@ class Watch(unittest.TestCase):
         w = self.watcher()
         w.one_pass()
         real = watch.os.lstat
-        def lstat(q):
-            st = real(q)
-            if q == p:
+        def lstat(q, **kw):  # the watcher reads the log by name, under the folder handle it opened at start
+            st = real(q, **kw)
+            if q in (p, name) and (q == p or kw.get("dir_fd") is not None):
                 swap(p)
                 watch.os.lstat = real
             return st
@@ -147,6 +147,32 @@ class Watch(unittest.TestCase):
             os.mkdir(p)
         self.assertEqual(self.swapped_after_lstat("d.log", folder), 0)
         self.assertIn("not signed: d.log: changed while being opened", self.lines)
+
+    def test_the_watched_folder_replaced_by_a_link_is_not_read(self):
+        write(os.path.join(self.logs, "a.log"), LOG + b"0 job J-1 start: again\n")  # not finished: never signed here
+        outside = os.path.join(os.path.dirname(self.logs), "outside")
+        os.makedirs(outside)
+        write(os.path.join(outside, "x.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        os.rename(self.logs, self.logs + ".old")
+        os.symlink(outside, self.logs)
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertEqual(self.records(), [])
+        self.assertIn(f"pass: {self.logs} is no longer the folder watched at start (moved, removed or replaced); not scanned",
+                      self.lines)
+
+    def test_a_folder_or_outbox_that_goes_away_ends_the_pass_with_a_line_not_a_crash(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        shutil.rmtree(self.outbox)
+        self.assertEqual(w.one_pass(), 0)
+        self.assertIn("pass: stopped early (No such file or directory); the next pass tries again", self.lines)
+        shutil.rmtree(self.logs)
+        self.assertEqual(w.one_pass(), 0)
+        self.assertIn(f"pass: {self.logs} is no longer the folder watched at start (moved, removed or replaced); not scanned",
+                      self.lines)
 
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):

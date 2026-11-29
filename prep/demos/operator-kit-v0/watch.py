@@ -62,6 +62,12 @@ class Watcher:
         self.max, self.out = max_per_pass, out
         self.seen = {}    # name -> (size, mtime_ns, ino) on the previous pass: rule (2)
         self.cursor = ""  # the last name opened; the next pass goes on after it
+        # the folder is opened once, not through a link, and every later read goes through this handle: a
+        # folder swapped for a link (or another folder) later is never read; the pass says so instead
+        try:
+            self.dir = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as e:
+            raise SystemExit(f"{folder}: cannot be watched ({e.strerror}); give a folder, not a link")
         os.makedirs(outbox, exist_ok=True)
         out(f"watching {folder}: at most {self.max} files per pass (effective bound {self.max}); "
             f"a folder of more than {MAX_LISTED} entries is not scanned; records go to {outbox}")
@@ -70,9 +76,24 @@ class Watcher:
         return any(n.startswith(digest + "-") for n in os.listdir(self.outbox))
 
     def one_pass(self):
-        """One scan. Returns the number of records made."""
+        """One scan. Returns the number of records made. A file system error ends the pass with a line, never
+        the watcher: the next pass tries again."""
+        try:
+            return self.scan()
+        except OSError as e:
+            self.out(f"pass: stopped early ({e.strerror}); the next pass tries again")
+            return 0
+
+    def scan(self):
+        try:
+            now, held = os.lstat(self.folder), os.fstat(self.dir)
+        except FileNotFoundError:
+            now = held = None
+        if now is None or (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
+            self.out(f"pass: {self.folder} is no longer the folder watched at start (moved, removed or replaced); not scanned")
+            return 0
         names = []
-        with os.scandir(self.folder) as it:
+        with os.scandir(self.dir) as it:
             for e in it:
                 if len(names) >= MAX_LISTED:
                     self.out(f"pass: {self.folder} holds more than {MAX_LISTED} entries; not scanned")
@@ -91,9 +112,8 @@ class Watcher:
         return made
 
     def consider(self, name):
-        p = os.path.join(self.folder, name)
         try:
-            st = os.lstat(p)
+            st = os.lstat(name, dir_fd=self.dir)
         except OSError:
             return 0
         if not stat.S_ISREG(st.st_mode):
@@ -111,7 +131,7 @@ class Watcher:
         # opened without following a link and without blocking, then judged again by what was opened: a
         # file swapped in after lstat (a link out of the folder, a FIFO) is not read
         try:
-            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.dir)
         except OSError as e:
             self.out(f"not signed: {name}: could not be opened ({e.strerror})")
             return 0
