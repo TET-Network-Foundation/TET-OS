@@ -625,6 +625,7 @@ class Watch(unittest.TestCase):
         self.assertEqual(w.one_pass(), 0)
         (n,) = names
         self.assertIn("not signed: a.log: simulated failure after the swap", self.lines)
+        self.assertTrue(os.path.isdir(os.path.join(self.outbox, n)), "the person's folder is not removed")
         self.assertEqual(os.listdir(os.path.join(self.outbox, n)), ["PERSONS-FILE"], "the person's folder is untouched")
         self.assertEqual(self.records(), [n])
 
