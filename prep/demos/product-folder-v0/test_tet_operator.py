@@ -133,6 +133,30 @@ class Operator(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertEqual(stat.S_IMODE(os.stat(k).st_mode), 0o755)
 
+    def test_a_phrase_with_more_after_it_keeps_its_mode(self):
+        self.started()
+        k = os.path.join(self.key, "device.key")
+        with open(k) as f:
+            phrase = f.read().strip()
+        os.remove(k)
+        with open(k, "w") as f:  # the phrase, spaces to the cap, then a script: only the size bound refuses it
+            f.write(phrase.ljust(op.kit.KEY_FILE_MAX + 1) + "\n#!/bin/sh\necho more\n")
+        os.chmod(k, 0o755)
+        r = run("start", "--home", self.home)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(stat.S_IMODE(os.stat(k).st_mode), 0o755)
+
+    @unittest.skipUnless(shutil.which("chflags"), "chflags (macOS) locks a file's mode; Linux CI has no user-level equivalent")
+    def test_a_locked_key_is_refused_in_one_sentence(self):
+        self.started()
+        k = os.path.join(self.key, "device.key")
+        os.chmod(k, 0o644)
+        subprocess.run(["chflags", "uchg", k], check=True)  # macOS: the mode cannot be changed now
+        self.addCleanup(subprocess.run, ["chflags", "nouchg", k])
+        r = run("start", "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("is wider than 0600; chmod 600 it", r.stdout)
+
     def test_a_key_with_a_second_name_keeps_its_mode(self):
         self.started()
         k = os.path.join(self.key, "device.key")

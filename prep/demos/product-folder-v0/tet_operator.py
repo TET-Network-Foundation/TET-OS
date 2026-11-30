@@ -69,14 +69,18 @@ def own_key_mode(key):
         return  # missing or a link: check_key_file names it
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or not st.st_mode & 0o7177:
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or not st.st_mode & 0o7177
+                or st.st_size > kit.KEY_FILE_MAX):
             return
         try:
             is_key = kit.PHRASE.fullmatch(os.read(fd, kit.KEY_FILE_MAX + 1).decode("ascii").strip()) is not None
         except UnicodeDecodeError:
             is_key = False
         if is_key:
-            os.fchmod(fd, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                return  # a locked file or a read-only disk: check_key_file names the mode
             print(f"{key} had mode {stat.S_IMODE(st.st_mode):04o} (a browser saves a download that way); "
                   f"it is now 600, readable by you only.")
     finally:
