@@ -50,17 +50,19 @@ macOS remembers the choice for this file. A new copy of the folder asks again.
 
 ## What we have and have not seen
 
-Seen on 2026-11-30, on macOS 26.3.1 (Apple silicon), on a copy of this tet-cli given the download mark by hand
-(`xattr -w com.apple.quarantine`; a file built on the same Mac has no mark, so macOS never stops it there):
-`spctl --assess` said `rejected`. What happened next differed between runs:
+Seen on 2026-11-30, on macOS 26.3.1 (Apple silicon), on copies of this tet-cli given the download
+mark by hand (`xattr -w com.apple.quarantine`; a file built on the same Mac has no mark, so macOS never
+stops it there). `spctl --assess` said `rejected` each time.
 
-- In 3 of 3 runs on the same day, macOS killed tet-cli (exit 137) after 2 to 6 seconds, and `start` printed
-  "the key could not be made". It did not end at once, as an earlier version of this page said.
-- In 2 of 3 runs of an earlier check, tet-cli gave no answer at all and `start` waited 120 seconds in
-  silence before it stopped. `start` now gives up after 10 seconds and prints "tet-cli did not answer".
-  That 10-second stop was tested with a stand-in tet-cli that never answers, not with macOS holding it.
-
-Once the mark was gone, the same `start` made the key.
+- In 3 of 3 runs of the last check (and 4 of 4 in a second pass), macOS held tet-cli. `start` printed
+  its first line at 0.3 seconds, then at 10.3 seconds printed "tet-cli did not answer" and wrote
+  `~/record/problem.txt`.
+- In 3 of 3 runs of an earlier check the same day, macOS killed tet-cli (exit 137) after 2 to 6 seconds,
+  and `start` printed "the key could not be made".
+- Removing the mark did not help the file macOS had already stopped. After `xattr -d com.apple.quarantine`,
+  and again after `xattr -c`, that same file still did not run (macOS keeps a second mark,
+  `com.apple.provenance`, which neither removes). A fresh copy of the same bytes that had never been
+  marked ran at once.
 
 Not seen: the window itself and the clicks in Settings. The window's wording and the steps are Apple's as
 described for macOS 15; nobody has watched them happen with this file, and other versions word them differently.

@@ -16,7 +16,7 @@ in one folder, ~/record (--home to change it); deleting it removes all of it, th
 """
 
 import os
-import signal
+import _signal as signal  # the C module, already loaded: `import signal` runs Python code where Ctrl-C printed a traceback
 import sys
 
 STOPPED = "\nNOT DONE: stopped before the end; nothing half-made was left. Run the same command again to do it."
