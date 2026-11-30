@@ -27,7 +27,9 @@ Three steps, one folder:
    work offline (no network address, a policy that allows no connection) and asks for no account. It shows what was agreed (the summary), the log the operator handed over (the log
    file and whether the copy in the folder is the one signed), and checks the operator's signature, each
    half on its own (Ed25519 and ML-DSA-44). The contact makes a key in the page, or loads a key file of
-   12 words, and countersigns with both halves. The page saves `countersigned.json`; the contact puts it
+   12 words, and countersigns with both halves. A key made in the page can be saved as `device.key` and
+   `device.pin`, in the formats `notebook.py init` writes; the operator takes that `device.pin` as
+   `--pin-contact`. The page saves `countersigned.json`; the contact puts it
    back into the folder.
 3. **Either side** checks the folder later with one command:
 
@@ -46,17 +48,25 @@ Three steps, one folder:
 
 A terminal works too: `node countersign_cli.mjs <folder> <key file>` runs the page's own code.
 
-## Where the contact's key is kept between visits: NOT decided
+## Where the contact's key is kept between visits
 
-The page says so: a key made in the page is for that visit only, and is gone when the page is closed.
-The options, for a decision:
+The page offers a key file: after **Make a key** it offers `device.key` (the 12 words and a newline) and
+`device.pin` (both key ids, one per line), and says that `device.key` is secret, leaves the page only as
+the file the contact saves, and that a lost file is a lost key (a new key, and a new pin for the operator).
+A copied file is a copied key. The browser saves it with the mode it gives downloads, so the terminal
+tools (`notebook.py`) refuse it until it is `chmod 600`; the page itself does not mind. The other options
+stay open for a later version: the browser's own storage (lost when cleared; file pages are not isolated
+from each other in every browser), a passkey (needs a served origin), the 12 words on paper.
 
-- a key file the page offers to save, which the contact keeps (a lost file is a lost key; a copied file
-  is a copied key);
-- the browser's own storage for this page (lost when the browser is cleared; file pages are not
-  isolated from each other in every browser);
-- a passkey or security key (WebAuthn), which does not run from a file page and needs a served origin;
-- the 12 words written on paper and typed in again (the kit's key file holds the same words).
+## Checking a finished record in the page
+
+Section 4 of the page checks `countersigned.json` against the operator's pin and `chain.json` the contact
+was given another way, and, if chosen, the contact's own `device.pin`. It gives `VALID` under the same
+conditions as `jobrecord.py check`: both halves of both envelopes, the record's operator is the pinned one,
+the contact is the pinned one and not the operator, and the log chosen is the one signed; `record.bin` and
+`sig-operator.json`, if chosen, must be the copies the countersigned file holds. Otherwise `NOT VALID`
+and each problem on its own line, or `NOT CHECKED` and why. Unlike the terminal check, the page cannot
+see which folder a file came from, so it prints no `FROM:` line; it says so beside the file choosers.
 
 ## The record (netstrings, `<decimal length>:<bytes>,`)
 
@@ -90,5 +100,11 @@ it: `0x` + the 64 digits of the genesis hash (see `../README.md`, v0.4).
     TET_CLI=<tet-cli> python3 controls_countersign.py      # each check taken out: its tests must fail
 
 The page, screen included, has run in headless Chromium with every network request refused, and
-countersigned there; no person has used it in a browser yet. No test here starts a browser: the tests
-above run the page's pqc and logic scripts in node.
+countersigned there; no person has used it in a browser yet. Safari and Firefox have not been tried.
+
+    TET_CLI=<tet-cli> PLAYWRIGHT_DIR=<node_modules/playwright> python3 test_site_in_browser.py
+
+starts headless Chromium (`site_in_page.mjs`): the key made in the page is the one tet-cli derives from its
+`device.key`, a record countersigned in the page checks VALID with `jobrecord.py check` and in the page,
+one half of one side swapped is refused by both naming that half, and a wrong operator pin is refused in
+the page. CI does not run it (no Playwright there); the other tests above run the page's scripts in node.

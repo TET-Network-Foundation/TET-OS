@@ -147,3 +147,100 @@ test("the chain is read with one 0x taken off; other forms refused naming the fi
     assert.throws(() => C.parseChain(JSON.stringify({ chain_id: "c", genesis_hash: x })),
                   { message: `chain.json: "genesis_hash" ${why}; this check reads 64 lowercase hex digits, with or without one leading 0x` });
 });
+
+// ── checking a finished record in the page (section 4) ───────────────────────────────────────────
+
+const COUNTERSIGNED = await C.countersign(RECORD, OP_TEXT, CHAIN, contactKey, pqc);
+const finished = (over = {}) => C.checkFinished({ countersigned: COUNTERSIGNED, chain: CHAIN, opPin: operatorKey.pin,
+  ctPin: contactKey.pin, log: LOG, record: RECORD, operatorText: OP_TEXT, ...over }, pqc)
+  .then((r) => ({ ok: r.ok, lines: [...r.lines], problems: [...r.problems] }));  // arrays of the page's realm, copied for deepEqual
+
+test("a key made in the page is saved as notebook.py writes it: device.key 12 words, device.pin two lines", async () => {
+  const phrase = await C.newPhrase(WORDS);
+  const key = await C.keyFromPhrase(phrase, WORDS, pqc);
+  assert.match(C.keyFileText(phrase), /^[a-z]+( [a-z]+){11}\n$/);
+  assert.match(C.pinText(key), /^tet-ed25519:[0-9a-f]{64}\ntet-mldsa44:[0-9a-f]{64}\n$/);
+  // read back, the saved key file gives the same key, and the pin file the same two ids
+  assert.deepEqual((await C.keyFromPhrase(C.keyFileText(phrase), WORDS, pqc)).pin, key.pin);
+  assert.deepEqual(C.parsePin(C.pinText(key), "pin"), key.pin);
+  assert.equal(await refusal(Promise.resolve().then(() => C.parsePin(key.pin.join(" "), "the operator's pin"))),
+               "the operator's pin: is not a pin file: two lines, tet-ed25519:<64 hex> and tet-mldsa44:<64 hex>");
+});
+
+test("check in the page: an honest finished record is VALID, every line names what was found", async () => {
+  const r = await finished();
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.lines, [
+    `CHAIN: tet-countersign-tests, genesis 0x${"c3".repeat(32)}`,
+    "RECORD: box 7 placed on shelf 3",
+    `OPERATOR: signed, both halves: ${operatorKey.pin[0]} ${operatorKey.pin[1]}`,
+    `CONTACT: signed, both halves: ${contactKey.pin[0]} ${contactKey.pin[1]}`,
+    `LOG: job.log is the one signed (SHA-256 ${await C.sha256hex(LOG)})`,
+  ]);
+});
+
+for (const [name, prefix] of [["Ed25519", "tet-ed25519:"], ["ML-DSA-44", "tet-mldsa44:"]]) {
+  for (const [who, key, type] of [["operator", operatorKey, C.JOB_TYPE], ["contact", contactKey, C.COUNTER_TYPE]]) {
+    test(`check in the page: the ${who}'s ${name} half alone swapped for a valid one of another record: NOT VALID, that half named`, async () => {
+      const f = JSON.parse(COUNTERSIGNED);
+      f[who] = await swapHalf(f[who], key, type, prefix);
+      const text = JSON.stringify(f);
+      const r = await finished({ countersigned: text, operatorText: who === "operator" ? JSON.stringify(f.operator) : OP_TEXT });
+      assert.equal(r.ok, false);
+      assert.deepEqual(r.problems, [`${who}: ${name} half: the ${name} signature does not verify`]);
+    });
+  }
+}
+
+test("check in the page: a wrong operator pin is refused, naming the record's operator", async () => {
+  const r = await finished({ opPin: otherKey.pin });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.problems, [`operator: the record names ${operatorKey.pin[0]} as its operator; this key is not the one in the operator's pin you chose (${otherKey.pin[0]}): stop, ask them`]);
+});
+
+test("check in the page: a contact pin that is not the countersign's is refused", async () => {
+  const r = await finished({ ctPin: otherKey.pin });
+  assert.deepEqual(r.problems, [`contact: signed by ${contactKey.pin[0]} ${contactKey.pin[1]}, not the pin you chose as the contact's`]);
+});
+
+test("check in the page: a log that differs, or none chosen, is not VALID", async () => {
+  assert.deepEqual((await finished({ log: C.utf8("other log\n") })).problems, ["log: job.log is not the one signed: its SHA-256 differs"]);
+  assert.deepEqual((await finished({ log: null })).problems, ["log: job.log was not chosen; choose it to check it is the one signed"]);
+});
+
+test("check in the page: record.bin or sig-operator.json other than the countersigned file's copies are named", async () => {
+  assert.deepEqual((await finished({ record: await recordWith("box 8 placed on shelf 3") })).problems,
+                   ["record.bin: is not the record the countersigned file holds"]);
+  const other = JSON.stringify(await C.signEnvelope(operatorKey, C.JOB_TYPE, await recordWith("other bytes"), CHAIN, pqc));
+  assert.deepEqual((await finished({ operatorText: other })).problems, ["sig-operator.json: is not the operator envelope the countersigned file holds"]);
+});
+
+test("check in the page: a countersign made with the operator's own key is named", async () => {
+  const f = JSON.parse(COUNTERSIGNED);
+  f.contact = await C.signEnvelope(operatorKey, C.COUNTER_TYPE, RECORD, CHAIN, pqc);
+  const r = await finished({ countersigned: JSON.stringify(f), ctPin: null });
+  assert.deepEqual(r.problems, ["contact: the countersign is made with the operator's key"]);
+});
+
+test("check in the page: an operator pin wrong in ONE id only (each id in turn) is refused", async () => {
+  for (const pin of [[operatorKey.pin[0], otherKey.pin[1]], [otherKey.pin[0], operatorKey.pin[1]]])
+    assert.deepEqual((await finished({ opPin: pin })).problems,
+                     [`operator: the record names ${operatorKey.pin[0]} as its operator; this key is not the one in the operator's pin you chose (${pin[0]}): stop, ask them`]);
+});
+
+test("check in the page: a contact pin wrong in ONE id only (each id in turn) is refused", async () => {
+  for (const pin of [[contactKey.pin[0], otherKey.pin[1]], [otherKey.pin[0], contactKey.pin[1]]])
+    assert.deepEqual((await finished({ ctPin: pin })).problems,
+                     [`contact: signed by ${contactKey.pin[0]} ${contactKey.pin[1]}, not the pin you chose as the contact's`]);
+});
+
+test("check in the page: a countersign with ONE half of the operator's key (each half in turn) is named", async () => {
+  const mix = (ed, ml) => ({ priv: ed.priv, edHex: ed.edHex, ml: ml.ml, pin: [ed.pin[0], ml.pin[1]] });
+  for (const key of [mix(operatorKey, contactKey), mix(contactKey, operatorKey)]) {
+    const f = JSON.parse(COUNTERSIGNED);
+    f.contact = await C.signEnvelope(key, C.COUNTER_TYPE, RECORD, CHAIN, pqc);
+    assert.deepEqual((await finished({ countersigned: JSON.stringify(f), ctPin: null })).problems,
+                     ["contact: the countersign is made with the operator's key"]);
+  }
+});
