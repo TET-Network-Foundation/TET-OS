@@ -342,6 +342,47 @@ class Kit(unittest.TestCase):
         self.assertIn(f"handover: {p}: record 18 follows {prev[:16]}, not the 0000000000000000 the record names",
                       problems)
 
+    def test_a_correctly_signed_handover_naming_a_robot_permit_its_log_does_not_cite_is_refused_for_the_permit(self):
+        """Both sides correctly sign a record naming a permit held by the robot, and both logs hold that record at
+        the place it names, but the robot's log entry cites no permit: signatures, chain, place and hand-over all
+        pass, so only the robot-side permit rule can refuse it."""
+        pkg, pid = os.path.join(self.t, "robot-permit-not-cited"), "ab" * 16
+        real_make, real_sign, real_append, robot = tp.make, tp.sign, tp.append, []
+
+        def make(r, customer, agreed, summary, permit=None):
+            robot[:] = [r]
+            return real_make(r, customer, agreed, summary, (r, pid))
+
+        def sign(d, record, scratch, peer_pin, agreed, summary, permit):
+            return real_sign(d, record, scratch, peer_pin, agreed, summary,
+                             ("me" if os.path.samefile(d, robot[0]) else "them", pid))
+
+        def append(d, record, sigs, peer_pin):
+            if not os.path.samefile(d, robot[0]):
+                return real_append(d, record, sigs, peer_pin)
+            run = tp.subprocess.run  # the robot's notebook writes the record without its --permit
+
+            def no_permit(argv, **k):
+                return run([x for x in argv if x not in ("--permit", pid)], **k)
+            tp.subprocess.run = no_permit
+            try:
+                return real_append(d, record, sigs, peer_pin)
+            finally:
+                tp.subprocess.run = run
+
+        tp.make, tp.sign, tp.append = make, sign, append
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
+        finally:
+            tp.make, tp.sign, tp.append = real_make, real_sign, real_append
+        with open(os.path.join(pkg, "handover", "record.bin"), "rb") as f:
+            rec = tp.decode(f.read())
+        p = tp.party_of(rec, kit.nb.PIN_RE.fullmatch(kit.nb.read_file(PINS[pkg][0], 4096).decode()).groups())
+        self.assertEqual((rec["permit.party"], rec["permit.id"]), (p, pid))
+        self.assertNotIn("permit", json.loads(kit.read(pkg, "robot-log", "records", rec[p + ".seq"] + ".json")))
+        self.assertEqual(check(pkg), ([f"handover: {p}: record {rec[p + '.seq']} does not cite permit {pid}"], None))
+
     def test_changed_document_does_not_open_the_agreed_hash(self):
         self.rewrite(lambda b: b.replace(b"job=J-0412", b"job=J-0413"), "handover", "document.txt")
         self.assertEqual(check(self.pkg),
