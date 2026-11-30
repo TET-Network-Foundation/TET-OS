@@ -156,6 +156,9 @@ def chain_env(d):
         raise Fail(f"no chain.json in {d}; run init before this")
 
 
+CLI_TIMEOUT = 120  # seconds for one tet-cli call; then subprocess.TimeoutExpired
+
+
 def run_cli(cli, argv, env_extra=None):
     """Run tet-cli. Its output is returned, never echoed: `keys generate` prints the phrase."""
     env = dict(os.environ)
@@ -163,7 +166,7 @@ def run_cli(cli, argv, env_extra=None):
     if env_extra:
         env.update(env_extra)
     try:
-        p = subprocess.run([cli] + argv, capture_output=True, text=True, env=env, timeout=120)
+        p = subprocess.run([cli] + argv, capture_output=True, text=True, env=env, timeout=CLI_TIMEOUT)
     except FileNotFoundError:
         raise Fail(f"tet-cli not found at {cli} (build it: RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release, or pass --tet-cli)")
     return p.returncode, p.stdout, p.stderr
