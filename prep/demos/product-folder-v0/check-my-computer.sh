@@ -8,7 +8,7 @@
 # and a tet-cli it finds is taken as built if the file can be run; it is not started.
 
 # Measured on 2026-11-30 (INSTALL.md item 3): a build from nothing left a target folder of 1.5 GB (5 min 14 s);
-# the Rust toolchain from rustup takes 1.4 GB. With the 0.35 GB of downloaded parts, the free space asked for is their sum, 3.2 GB, rounded up.
+# the Rust toolchain from rustup takes 1.4 GB. With the downloaded parts (62 MB as downloaded, 0.29 GB unpacked), the free space asked for is their sum, 3.2 GB, rounded up.
 NEED_GB=4
 
 missing=0

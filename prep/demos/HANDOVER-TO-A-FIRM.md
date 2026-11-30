@@ -28,7 +28,7 @@ The firm reads three files, in this order:
 
 Two computers, one for the operator and one for the site's contact.
 
-**The site's side** (most firms we write to are on it): the contact countersigns in a web browser, and
+**The site's side**: the contact countersigns in a web browser, and
 that step needs nothing else. The countersign page has run only in headless Chromium under a test,
 never by a person; Safari and Firefox have not been tried. But today the contact also makes a key once
 and checks the record afterwards, and those need everything the operator's side needs except node,

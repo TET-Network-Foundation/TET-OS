@@ -22,7 +22,7 @@ A way for two people to sign the record of one finished job:
 - It does not put anything on a chain. Anchoring is planned; it is not built.
 - It does not come ready to run. One program, `tet-cli`, has to be built from this repository before anything else, on
   both computers. The build needs Apple's Command Line Tools, the Rust toolchain, the internet and 4 GB of
-  free disk; it took about five minutes here. `INSTALL.md` lists each of them.
+  free disk; it took about five minutes here, with its parts already downloaded. `INSTALL.md` lists each of them.
 
 ## Before you begin
 
