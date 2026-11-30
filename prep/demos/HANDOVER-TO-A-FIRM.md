@@ -1,7 +1,8 @@
 # Handing the product folder to a firm (draft)
 
-**Not yet to be sent.** The folder is still a draft: test keys, a made-up job, and one part, the operator
-kit, has not passed its gate. This page says what a hand-over would be once it is ready.
+**Not yet to be sent.** The folder is still a draft: test keys, a made-up job, and two things in it have
+not passed a gate: the operator kit (v0n), and the two changes this folder makes to `jobrecord.py check`
+(`prep/demos/product-folder-v0/README.md`, line 1). This page says what a hand-over would be once it is ready.
 
 ## What to send
 
@@ -18,7 +19,8 @@ The firm reads three files, in this order:
 1. `prep/demos/product-folder-v0/START-HERE.md`: what the folder does and does not do.
 2. `prep/demos/product-folder-v0/INSTALL.md`: what each computer needs, then the steps, each with
    what the screen shows when it worked.
-3. `INSTALL.md` step 4 again, only if a check prints `VERDICT: problems found` or `NOT CHECKED:`.
+3. `INSTALL.md` step 4 again (the same file, a second time), only if a check prints
+   `VERDICT: problems found` or `NOT CHECKED:`.
 
 `README.md` and `run_e2e.py` in that folder are for whoever looks after the folder, not for the firm.
 
@@ -40,7 +42,7 @@ Firefox have not been tried.
 - The steps of `INSTALL.md` from item 1 to step 5, typed by a script on one Mac with `tet-cli` already
   built, both sides on the same computer: 12 and 16 seconds (two runs). This leaves out the build, carrying the files by
   email or USB, and the browser (the contact countersigned with the terminal way INSTALL gives).
-- The whole run of `run_e2e.py`, with the page in headless Chromium: 20 and 28 seconds (two runs).
+- The whole run of `run_e2e.py`, with the page in headless Chromium: 28 seconds (the run whose log is kept).
 - Building `tet-cli` from nothing: **not measured.** Every run here used a copy already built. Until
   it is measured, the cover note says it takes time and needs the toolchain, and gives no figure.
 

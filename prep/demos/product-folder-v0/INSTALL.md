@@ -11,7 +11,7 @@ shows what the screen prints when it worked.
 
 **Words used here.** A *terminal* is the Mac app **Terminal**, where you type a command and press Return.
 The *repository* is the folder you were given that holds the folders `prep` and `tools`; this page
-is three folders inside it, at `prep/demos/product-folder-v0`. `~` means your home folder (on a Mac,
+is in the folder `prep/demos/product-folder-v0` inside it. `~` means your home folder (on a Mac,
 `/Users/<your name>`), so `~/record` is a folder called `record` in it. A *key* is a pair of files made
 for you: `device.key` is secret and never leaves your computer; `device.pin` (the *pin*) holds your public
 key ids, like a name tag, and is not secret. A line ending in `\` goes on to the next line: copy and paste
@@ -178,7 +178,8 @@ it needs; the other files in the folder do no harm.
    `Countersigned. Save the file below.`
 5. Press **Save countersigned.json**. Move the saved file into `~/record/from-operator/J-0412`. The check reads
    any file whose name starts `countersigned` and ends `.json`, so a name your browser changed, such as
-   `countersigned (1).json`, still works; keep only one such file in the folder.
+   `countersigned (1).json`, still works; keep only one such file in the folder: the one you just saved
+   (`ls -t ~/Downloads` lists the newest first).
 
 Or, without a browser, the same code runs in a terminal (it needs node 20 or later):
 
@@ -203,8 +204,8 @@ The contact:
 The operator puts the returned `countersigned.json` into `~/record/out/J-0412` (from the Downloads
 folder: `cp ~/Downloads/countersigned.json ~/record/out/J-0412/`; if the browser saved it as
 `countersigned (1).json`, type `cp ~/Downloads/"countersigned (1).json" ~/record/out/J-0412/`, which the
-check reads just the same; `ls ~/Downloads` shows the names it used, and an older `countersigned.json` there
-is from another visit), and runs:
+check reads just the same; `ls -t ~/Downloads` lists the newest first: take the newest `countersigned`
+file, an older one is from another visit), and runs:
 
     python3 prep/demos/two-party-v0/countersign/jobrecord.py check ~/record/out/J-0412 \
         --pin-operator ~/record/operator-key/device.pin --pin-contact ~/record/contact.pin \
