@@ -40,7 +40,8 @@ Options: `--work FOLDER` (default `~/TET-console`), `--records FOLDER` (default 
   it is empty, and **Look again** lists it. Pick the folder. The console runs
   `tools/machine-notebook/notebook.py verify` on it, with the pin file kept next to the folder
   (`<folder>.pin`). You see VALID or INVALID, the tool's reason, and the tool's own lists of what the
-  check shows and what it does not show.
+  check shows and what it does not show. The tool prints its list either way; under INVALID the page heads
+  it "A pass would show", never "Shows".
 - **Step 5, hand it over.** Pick a hand-over folder: the logs of two robots that worked one job (the
   tool names them `aircraft-A` and `aircraft-B`) and `registry/` with a pin for each. The console runs `prep/demos/robot-sim/encounter/encounter.py check` on
   both logs. You see VALID or INVALID, the reason, and the tool's own Shows / Does not show line. To that
@@ -54,7 +55,8 @@ engineer, see `INSTALL-CONSOLE.md`. Every row's state is `prep/demos/two-party-v
 check <folder> --pin-operator <notebook>/device.pin --chain <notebook>/chain.json`, so a folder never
 vouches for the key it is checked against: countersigned (exit 0), signed by us only (exit 1 and the
 only problem is that there is no countersigned.json), refused (any other exit 1, with the checker's own
-lines), cannot be read (NOT CHECKED, no verdict, exit 2, or too slow). **File the countersigned records**
+lines), cannot be read (NOT CHECKED, no verdict, exit 2, or too slow). The record's summary is called "What was agreed" only on
+a row the checker called countersigned; on every other row it is "What this file claims". **File the countersigned records**
 checks each record again and renames only countersigned ones to `filed/site-<16 hex of the contact's
 Ed25519 key>/<YYYY-MM of countersigned.json's file date>/<name>`, comparing every file's SHA-256 before and
 after; it never replaces a folder already there. **Key sheet** (`/keysheet`) is one printable page with
