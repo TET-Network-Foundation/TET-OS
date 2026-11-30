@@ -201,7 +201,7 @@ A log of a job that never happened, signed the same way, checks `VALID`. That is
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail: 96 controls, each run by `controls.py` in two parts (`--part 1/2`, `--part 2/2`); the result on the commit is in its message. Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail: 138 controls (the count in CONTROLS, controls.py), each run by `controls.py` in two parts (`--part 1/2`, `--part 2/2`); the result on the commit is in its message. Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
