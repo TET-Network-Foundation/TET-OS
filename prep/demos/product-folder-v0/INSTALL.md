@@ -203,7 +203,8 @@ The contact:
 The operator puts the returned `countersigned.json` into `~/record/out/J-0412` (from the Downloads
 folder: `cp ~/Downloads/countersigned.json ~/record/out/J-0412/`; if the browser saved it as
 `countersigned (1).json`, type `cp ~/Downloads/"countersigned (1).json" ~/record/out/J-0412/`, which the
-check reads just the same), and runs:
+check reads just the same; `ls ~/Downloads` shows the names it used, and an older `countersigned.json` there
+is from another visit), and runs:
 
     python3 prep/demos/two-party-v0/countersign/jobrecord.py check ~/record/out/J-0412 \
         --pin-operator ~/record/operator-key/device.pin --pin-contact ~/record/contact.pin \

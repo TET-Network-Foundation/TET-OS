@@ -1,0 +1,60 @@
+# Handing the product folder to a firm (draft)
+
+**Not yet to be sent.** The folder is still a draft: test keys, a made-up job, and one part, the operator
+kit, has not passed its gate. This page says what a hand-over would be once it is ready.
+
+## What to send
+
+The whole repository, as one folder, at the commit named in the cover note. Not only
+`prep/demos/product-folder-v0`: its steps run tools from four other folders of the repository
+(`tools/machine-notebook`, `prep/demos/operator-kit-v0`, `prep/demos/two-party-v0`,
+`prep/demos/console-v0`), and `tet-cli` is built from the repository's Rust sources.
+
+Size, measured with `git archive` on the commit that added this page: 1295 files, 89.6 MB as a tar, 73.3 MB as a tar.gz.
+A `target` folder from a build is not part of it; leave it out.
+
+The firm reads three files, in this order:
+
+1. `prep/demos/product-folder-v0/START-HERE.md`: what the folder does and does not do.
+2. `prep/demos/product-folder-v0/INSTALL.md`: what each computer needs, then the steps, each with
+   what the screen shows when it worked.
+3. `INSTALL.md` step 4 again, only if a check prints `VERDICT: problems found` or `NOT CHECKED:`.
+
+`README.md` and `run_e2e.py` in that folder are for whoever looks after the folder, not for the firm.
+
+## What the firm needs on its computers
+
+Two computers, one for the operator and one for the site's contact. On each:
+
+- a Mac with the app Terminal (the steps have been run on a Mac only; Linux and Windows not tried);
+- Python 3 (nothing installed with `pip`);
+- the Rust toolchain from rustup.rs, to build `tet-cli` once. This needs someone who can install a
+  programming toolchain.
+
+The operator's computer also needs node 20 or later. The contact's needs a web browser; the
+countersign page has run only in headless Chromium under a test, never by a person, and Safari and
+Firefox have not been tried.
+
+## How long the first run takes, measured here
+
+- The steps of `INSTALL.md` from item 1 to step 5, typed by a script on one Mac with `tet-cli` already
+  built, both sides on the same computer: 12 seconds. This leaves out the build, carrying the files by
+  email or USB, and the browser (the contact countersigned with the terminal way INSTALL gives).
+- The whole run of `run_e2e.py`, with the page in headless Chromium: 20 seconds.
+- Building `tet-cli` from nothing: **not measured.** Every run here used a copy already built. Until
+  it is measured, the cover note says it takes time and needs the toolchain, and gives no figure.
+
+Measured on macOS 26.3.1, Python 3.14.4, node v24.13.0.
+
+## What we do not claim
+
+- That the work was done, done well, or that the log is complete or true. Only that these bytes
+  were signed by these keys.
+- When anything was signed. The record holds no date.
+- Who holds each key. Pins travel by hand and are compared by eye.
+- That the contact read the log.
+- That anything is sent, anchored or on a chain. Nothing is.
+- That it signs a real machine's log. It signs only the kit's made-up sample job.
+- That a person who is not an engineer has done the steps. The walks so far were typed by the people
+  who wrote the folder.
+- That the build of `tet-cli` works on the firm's computer, or how long it takes.
