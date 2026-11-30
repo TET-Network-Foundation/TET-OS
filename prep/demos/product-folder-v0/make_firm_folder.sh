@@ -47,6 +47,7 @@ done
 for f in "${DOCS[@]}"; do cp -p "$PF/$f" "$stage/$NAME/$f"; done
 cp -p tet-cli/prebuilt/check-download.sh "$stage/$NAME/$PF/check-download.sh"  # beside the binary it checks
 chmod 755 "$stage/$NAME/$PF/$BIN"
+rm -f "$ZIP.part"  # zip adds to an archive that exists: a part left by a failed run must not end up inside
 (cd "$stage" && zip -qrX "$ZIP.part" "$NAME")
 mv "$ZIP.part" "$ZIP"
 echo "$ZIP"
