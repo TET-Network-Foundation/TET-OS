@@ -41,7 +41,8 @@ function row(name) {
   return rows.get(name);
 }
 
-function side(s) { return s.state === "valid" ? "VALID: " + s.why.join("; ") : s.state === "unpinned" ? "signed, key not pinned: " + s.why.join("; ") : s.state === "waiting" ? "waiting for countersign" : s.state === "refused" ? "refused: " + s.why.join("; ") : "not checked"; }
+// a side's halves can hold on a row that is waiting, refused or unpinned: only a countersigned row says VALID
+function side(s, row) { return s.state === "valid" ? (row === "countersigned" ? "VALID: " : "signature holds: ") + s.why.join("; ") : s.state === "unpinned" ? "signed, key not pinned: " + s.why.join("; ") : s.state === "waiting" ? "waiting for countersign" : s.state === "refused" ? "refused: " + s.why.join("; ") : "not checked"; }
 const STATE = { countersigned: "VALID", unpinned: "signatures match; the site's key is not pinned", "ours-only": "waiting for countersign", refused: "refused", unreadable: "cannot be read" };
 
 async function check(name, r, read) {
@@ -58,7 +59,7 @@ async function check(name, r, read) {
   r.checked = read.fp;
   r.tr.dataset.state = ans.state;
   cell(r.tr, 1, STATE[ans.state] || "cannot be read", "state-" + ans.state);
-  if (ans.sides) { cell(r.tr, 2, side(ans.sides.operator)); cell(r.tr, 3, side(ans.sides.contact)); }
+  if (ans.sides) { cell(r.tr, 2, side(ans.sides.operator, ans.state)); cell(r.tr, 3, side(ans.sides.contact, ans.state)); }
   cell(r.tr, 4, (ans.reasons || []).join("\n"));
 }
 

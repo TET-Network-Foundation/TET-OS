@@ -112,8 +112,9 @@ if [ -n "${PLAYWRIGHT_DIR:-}" ]; then
   control "page: the chosen site is not sent" $J 's/, label: \$\("site"\)\.value \|\| null//' "$TB"
   control "page: choosing another site does not check again" $J 's/\$\("site"\)\.addEventListener\("change", \(\) => \{ if \(inbox\) watch\(inbox\); \}\);//' "$TB"
   control "page: the end-to-end row ignores the server's state" $J 's/cell\(r\.tr, 1, STATE\[ans\.state\] \|\| "cannot be read", "state-" \+ ans\.state\);/cell(r.tr, 1, "VALID", "state-countersigned");/' "$TB"
+  control "page: a side's halves are called VALID on a row that is not countersigned" $J 's/\(row === "countersigned" \? "VALID: " : "signature holds: "\)/"VALID: "/' "$TB"
 else
-  echo "PLAYWRIGHT_DIR not set: the five page controls did not run"; bad=$((bad + 1))
+  echo "PLAYWRIGHT_DIR not set: the six page controls did not run"; bad=$((bad + 1))
 fi
 [ -z "$(git status --porcelain -- prep/demos/console-v0 prep/demos/operator-kit-v0 prep/demos/two-party-v0/countersign)" ] || { echo "tree not clean after the controls"; bad=$((bad + 1)); }
 echo "$n controls, $bad wrong"

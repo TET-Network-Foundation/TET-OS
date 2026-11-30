@@ -88,17 +88,20 @@ try {
   ok(await waitState("ours-only"), "the watcher's record arrives: its row is checked");
   ok((await page.textContent(`${row} td:nth-child(2)`)) === "waiting for countersign", "the row says waiting for countersign");
   ok((await page.textContent(`${row} td:nth-child(4)`)) === "waiting for countersign", "the site's side says waiting for countersign");
-  ok((await page.textContent(`${row} td:nth-child(3)`)).startsWith("VALID: Ed25519 and ML-DSA-44"), "the operator's two halves are named valid");
+  ok((await page.textContent(`${row} td:nth-child(3)`)) === "signature holds: Ed25519 and ML-DSA-44: both halves checked",
+     "the operator's two halves hold, and a waiting row does not call them VALID");
 
   execFileSync("node", [join(HERE, "..", "two-party-v0", "countersign", "countersign_cli.mjs"), rec, join(t, "site", "device.key")], { env });
   await drop(made[0], { "countersigned.json": [...readFileSync(join(rec, "countersigned.json"))] });
   ok(await waitState("countersigned"), "the countersign arrives: the row is checked again");
   ok((await page.textContent(`${row} td:nth-child(2)`)) === "VALID", "the row says VALID");
+  ok((await page.textContent(`${row} td:nth-child(3)`)).startsWith("VALID: Ed25519 and ML-DSA-44"), "a countersigned row names the operator's halves VALID");
 
   await page.selectOption("#site", "");
   ok(await waitState("unpinned"), "with no pinned key chosen, the same folder is checked again");
   ok((await page.textContent(`${row} td:nth-child(2)`)) === "signatures match; the site's key is not pinned", "the row says the key is not pinned");
   ok(!(await page.textContent(`${row} td:nth-child(4)`)).includes("VALID"), "and the site's side does not say VALID");
+  ok(!(await page.textContent(`${row} td:nth-child(3)`)).includes("VALID"), "nor the operator's side");
   await page.selectOption("#site", "site");
   ok(await waitState("countersigned"), "the pinned key chosen again: VALID again");
 
@@ -106,6 +109,8 @@ try {
   await drop(made[0], { "tank-3.log": log });
   ok(await waitState("refused"), "one byte of the log changed in the inbox: the row is checked again");
   ok((await page.textContent(`${row} td:nth-child(2)`)) === "refused", "the row says refused");
+  ok(!(await page.textContent(`${row} td:nth-child(3)`)).includes("VALID") && !(await page.textContent(`${row} td:nth-child(4)`)).includes("VALID"),
+     "a refused row calls neither side VALID");
   ok((await page.textContent(`${row} td:nth-child(5)`)) === "log: tank-3.log in the folder is not the one signed: its SHA-256 differs",
      "the row names the checker's reason");
   ok(external.length === 0, "the page asked nothing of any other address: " + external.join(" "));

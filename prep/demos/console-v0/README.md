@@ -76,8 +76,8 @@ needs); nothing leaves the computer, and there is no account. Every two seconds 
 folder in the inbox (at most 50, and at most 16 files and 6 MiB each; it says so when it stops short) and,
 whenever a folder's bytes differ from the ones last checked, sends them to `POST /api/live/check`. The console
 writes them to a new scratch folder, runs `jobrecord.py check` on that alone against the notebook's pin and
-chain, and removes it. A row shows each side's two signature halves as the checker judged them: VALID, the
-checker's exact reason, or "waiting for countersign" where only the operator signed. The operator is pinned by the notebook. The site's contact is pinned per site: start with
+chain, and removes it. A row shows each side's two signature halves as the checker judged them: VALID (only on a row the checker called countersigned; on any other row a side whose halves
+hold says "signature holds"), the checker's exact reason, or "waiting for countersign" where only the operator signed. The operator is pinned by the notebook. The site's contact is pinned per site: start with
 `--live-pin LABEL=FILE` (one per label, the site's two key ids as `device.pin` holds them, kept outside any record
 folder) and choose the site on the page, which lists each pin by its short form. A row says VALID only when the
 countersign was made with the key pinned for the chosen site; another key, even with valid signatures, is refused
