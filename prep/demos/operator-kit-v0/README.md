@@ -132,8 +132,9 @@ What a VALID shows: that the key behind the robot pin you hold signed exactly th
 chunk, and the three names written with them. What it does not show, printed on the same screen: that
 the log is complete or true, that the three names are right, when it was signed (no chain anchor;
 planned), anything inside a file whose contents were not read, which machine held the key, or that the
-site agreed (no countersign in this package). A refused check prints the names as what the package
-claims, not as checked.
+site agreed (no countersign in this package). A refused check prints "Shows: nothing", and the names
+as what the package claims, not as checked. A file record whose fields are not of the types this
+version writes (whole numbers for sizes, text for the rest) is refused in one line.
 
 `own_controls.py` breaks each of these checks in turn, in a scratch copy, and requires its tests to fail.
 

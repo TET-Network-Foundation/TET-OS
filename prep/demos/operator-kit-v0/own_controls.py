@@ -72,6 +72,16 @@ CONTROLS = [
     ("the file record's claimed fields printed unescaped",
      '    v = {k: kit.shown(str(head[k])) for k in', '    v = {k: str(head[k]) for k in',
      ["OwnLog.test_a_signed_shape_holding_a_control_character_prints_escaped"]),
+    ("a refused check still prints what a VALID shows",
+     '        print_limits("Shows:" if verdict == "VALID" else None)', '        print_limits("Shows:")',
+     ["OwnLog.test_a_refused_check_prints_names_as_claims_not_as_checked"]),
+    ("the file record's field types not checked",
+     " or canonical(head) != records[head_seq] or not typed(head):", " or canonical(head) != records[head_seq]:",
+     ["OwnLog.test_a_signed_file_record_with_a_name_that_is_not_text_is_one_line_not_a_traceback",
+      "OwnLog.test_a_signed_file_record_with_a_size_that_is_not_a_whole_number_is_refused"]),
+    ("a record nested too deep for the JSON reader not caught",
+     "    except (ValueError, RecursionError):\n        pass\n", "    except ValueError:\n        pass\n",
+     ["OwnLog.test_a_signed_file_record_nested_too_deep_is_one_line_not_a_traceback"]),
 ]
 
 

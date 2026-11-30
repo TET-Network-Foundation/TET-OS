@@ -176,6 +176,11 @@ def file_record(job, robot, site, buf):
             "chunks": len(chunk_ranges(len(buf))), "chunk_bytes": CHUNK_BYTES, "shape": shape, "read": read}
 
 
+def typed(head):
+    """Every field of a file record has the type this version writes: whole numbers (not bool), else strings."""
+    return all(type(head[k]) is int if k in ("bytes", "chunks", "chunk_bytes") else type(head[k]) is str for k in FIELDS)
+
+
 def canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -245,8 +250,8 @@ def check(pkg, robot_pin):
         if rc not in (0, 1) or verdict not in ("VALID", "INVALID"):
             raise Fail("package: robot-log could not be checked by notebook.py verify")
         records, twice = ulogsign.read_records(copy)
-    problems = [f"notebook: {w}" for w in log]
-    problems += [f"record {s}: {w}" for s, ws in sorted(by_seq.items()) for w in ws]
+    problems = [f"notebook: {w}".replace(copy, os.path.join(pkg, "robot-log")) for w in log]
+    problems += [f"record {s}: {w}".replace(copy, os.path.join(pkg, "robot-log")) for s, ws in sorted(by_seq.items()) for w in ws]
     problems += [f"records: {n} gives a record number another file already gives" for n in twice]
     seqs = sorted(records)
     if not seqs:
@@ -255,9 +260,9 @@ def check(pkg, robot_pin):
     head = None
     try:
         head = json.loads(records[head_seq]) if isinstance(records[head_seq], str) else None
-    except ValueError:
+    except (ValueError, RecursionError):
         pass
-    if not isinstance(head, dict) or set(head) != FIELDS or canonical(head) != records[head_seq]:
+    if not isinstance(head, dict) or set(head) != FIELDS or canonical(head) != records[head_seq] or not typed(head):
         return "INVALID", problems + [f"record {head_seq}: not the file record this version writes"], None
     expect = file_record(head["job"], head["robot"], head["site"], buf)
     for k in ("v", "bytes", "sha256", "chunks", "chunk_bytes", "shape", "read"):
@@ -286,16 +291,17 @@ def check(pkg, robot_pin):
 def print_record(head, label):
     print(label)
     for k in ("job", "robot", "site"):
-        print(f"  {k}: {kit.shown(head[k])}")
+        print(f"  {k}: {kit.shown(str(head[k]))}")
     v = {k: kit.shown(str(head[k])) for k in ("bytes", "sha256", "chunks", "shape", "read")}  # a refused record is the signer's text
     print(f"  file: {v['bytes']} bytes, sha256 {v['sha256']}, in {v['chunks']} signed chunk(s)")
     print(f"  shape: {v['shape']} ({v['read']})")
 
 
-def print_limits():
+def print_limits(shows):
+    """`shows`: the heading over SHOWS, or None when the check did not give VALID (then nothing is shown)."""
     print(limits_line())
-    print("Shows:")
-    for x in SHOWS:
+    print(shows or "Shows: nothing; the check did not give VALID")
+    for x in SHOWS if shows else []:
         print(f"  {x}")
     print("Does not show:")
     for x in DOES_NOT_SHOW:
@@ -340,7 +346,7 @@ def main(argv=None, ask=None):
             print_record(head, "signed:")
             if head["shape"] == "bytes":
                 print("  the kit did not read this file's contents; the record says so")
-            print_limits()
+            print_limits("Shows, once checked against the robot pin kept outside the package:")
             return 0
         verdict, problems, head = check(pos[0], opts["--robot-pin"])
         print(verdict)
@@ -348,7 +354,7 @@ def main(argv=None, ask=None):
             print(f"  {kit.shown(p)}")
         if head is not None:
             print_record(head, "checked:" if verdict == "VALID" else "what the package claims (not checked, not agreed):")
-        print_limits()
+        print_limits("Shows:" if verdict == "VALID" else None)
         return 0 if verdict == "VALID" else 1
     except (Fail, nb.Fail) as e:
         print(f"NOT DONE: {kit.shown(str(e))}")

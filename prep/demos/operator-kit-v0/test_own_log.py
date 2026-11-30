@@ -232,7 +232,7 @@ class OwnLog(unittest.TestCase):
         verdict, problems, _ = own_log.check(pkg, other)
         self.assertEqual(verdict, "INVALID")
         self.assertTrue(problems)
-        self.assertTrue(all(p.startswith("record ") or p.startswith("notebook: ") for p in problems), problems)
+        self.assertEqual([p for p in problems if not p.startswith("record ")], [])
 
     def test_more_records_than_the_bound_are_refused_before_any_is_verified(self):
         pkg, pin, _ = self.sign(self.file("job.log", kit.job_log()))
@@ -252,6 +252,37 @@ class OwnLog(unittest.TestCase):
         self.assertEqual(out.splitlines()[0], "INVALID")
         self.assertIn("what the package claims (not checked, not agreed):\n  job: WO 1182", out)
         self.assertNotIn("checked:\n", out.replace("not checked, not agreed):\n", ""))
+        self.assertIn("Shows: nothing; the check did not give VALID\nDoes not show:", out)
+        self.assertNotIn(own_log.SHOWS[0], out)
+
+    def signed_with(self, attr, fake):
+        """A package whose file record is what `fake` makes it, signed by the robot's key (a signer holding its
+        own key can sign any record), so only the check's own reading of the record can refuse it."""
+        path = self.file("job.log", kit.job_log())
+        real = getattr(own_log, attr)
+        setattr(own_log, attr, fake)
+        try:
+            return self.sign(path)[:2]
+        finally:
+            setattr(own_log, attr, real)
+
+    def test_a_signed_file_record_with_a_name_that_is_not_text_is_one_line_not_a_traceback(self):
+        real = own_log.file_record
+        pkg, pin = self.signed_with("file_record", lambda *a: {**real(*a), "job": 5})
+        rc, out = run(["check", pkg, "--robot-pin", pin])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.splitlines()[:2], ["INVALID", "  record 2: not the file record this version writes"])
+
+    def test_a_signed_file_record_with_a_size_that_is_not_a_whole_number_is_refused(self):
+        real = own_log.file_record
+        pkg, pin = self.signed_with("file_record", lambda *a: {**real(*a), "bytes": float(real(*a)["bytes"])})
+        self.assertEqual(own_log.check(pkg, pin)[:2], ("INVALID", ["record 2: not the file record this version writes"]))
+
+    def test_a_signed_file_record_nested_too_deep_is_one_line_not_a_traceback(self):
+        pkg, pin = self.signed_with("canonical", lambda obj: "[" * 200000)
+        rc, out = run(["check", pkg, "--robot-pin", pin])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.splitlines()[:2], ["INVALID", "  record 2: not the file record this version writes"])
 
 
     def test_a_signed_shape_holding_a_control_character_prints_escaped(self):
