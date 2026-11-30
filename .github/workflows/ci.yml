@@ -334,6 +334,11 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/operator-kit-v0/test_own_log.py
 
+      # The refusal sweep (prep/demos/operator-kit-v0/sweep_refusals.py) on a small planted kit, no tet-cli.
+      - if: needs.gate.outputs.code == 'true'
+        name: operator kit — the refusal sweep names an untested refusal and a refusal whose test passes with it off
+        run: python3 prep/demos/operator-kit-v0/test_sweep_refusals.py
+
       # The demo folders: a file of a listed video type, a flight log outside a
       # fixtures/ folder or over 300 KiB, and any file over 1 MiB (except a vendored file whose sha256 its
       # SHA256SUMS lists) are refused. Videos are kept outside git.
@@ -451,6 +456,11 @@ jobs:
       - if: needs.gate.outputs.code == 'true'
         name: product folder — the firm's zip names nobody, each kind refused with its count
         run: python3 prep/demos/product-folder-v0/test_check_zip_names_nobody.py
+
+      # The check a firm runs on the ready-made tet-cli before its first run (tet-cli/prebuilt/check-download.sh).
+      - if: needs.gate.outputs.code == 'true'
+        name: ready-made tet-cli — a changed byte is refused, and the OK line names what it compared with
+        run: bash tet-cli/prebuilt/check-download.test.sh
 
       # The console v1's job records (prep/demos/console-v0): every row's state is jobrecord.py check's,
       # run against the notebook's own pin; filing moves only countersigned records and keeps every byte;

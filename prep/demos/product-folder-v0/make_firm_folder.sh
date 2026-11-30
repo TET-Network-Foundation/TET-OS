@@ -47,8 +47,10 @@ done
 for f in "${DOCS[@]}"; do cp -p "$PF/$f" "$stage/$NAME/$f"; done
 cp -p tet-cli/prebuilt/check-download.sh "$stage/$NAME/$PF/check-download.sh"  # beside the binary it checks
 chmod 755 "$stage/$NAME/$PF/$BIN"
+# One fixed time for every entry, in UTC: the zip shows neither the day it was built nor the builder's time zone.
+find "$stage/$NAME" -exec env TZ=UTC0 touch -h -t 202601010000 {} +
 rm -f "$ZIP.part"  # zip adds to an archive that exists: a part left by a failed run must not end up inside
-(cd "$stage" && zip -qrX "$ZIP.part" "$NAME")
+(cd "$stage" && TZ=UTC0 zip -qrX "$ZIP.part" "$NAME")
 # A file handed to a firm names neither the person nor the machine that built it (build_tet_cli.sh remaps the paths).
 python3 "$PF/check_zip_names_nobody.py" "$ZIP.part" >&2 || { rm -f "$ZIP.part"; echo "refused: the zip names its builder; nothing written." >&2; exit 1; }
 mv "$ZIP.part" "$ZIP"

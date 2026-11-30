@@ -206,8 +206,24 @@ class Operator(unittest.TestCase):
         r = subprocess.run([sys.executable, TOOL, "start", "--home", self.home], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, env=env, timeout=60)
         self.assertIn("NOT DONE: the key could not be made", r.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(self.home, "problem.txt")))
         r = self.started()
         self.assertIn(f"made your key in {self.key}", r.stdout)
+        self.assertFalse(os.path.lexists(os.path.join(self.home, "problem.txt")), "the failed run's words outlived a good run")
+
+    def test_help_prints_each_command(self):
+        for flag in ("--help", "-h"):
+            r = run("record", flag)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual([ln.split()[2] for ln in r.stdout.splitlines()[:3]], ["start", "record", "check"])
+            self.assertIn("check <record folder> --contact-pin <their device.pin>", r.stdout)
+
+    def test_a_quoted_tilde_path_is_taken_as_the_home_folder(self):
+        home = os.path.join(SAFE_HOME, "tilde-home")
+        self.addCleanup(shutil.rmtree, home, True)
+        r = run("start", "--home", "~/tilde-home")  # as typed in quotes: the shell leaves the ~ to the tool
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(home, "operator-key", "device.pin")))
 
     def test_start_with_a_path_is_refused(self):
         r = run("start", self.tmp, "--home", self.home)
@@ -602,7 +618,7 @@ class Stopped(unittest.TestCase):
             with open(os.path.join(part, "device.key"), "w") as f:
                 f.write(" ".join(["abandon"] * 11 + ["about"]) + "\n")
         real = subprocess.run
-        self.stop_inside(subprocess, "run", before=key_only)
+        self.stop_inside(subprocess, "run", when=lambda argv: "init" in argv, before=key_only)  # not the --version probe
         self.main(["start", "--home", self.home])
         self.assertEqual(os.listdir(self.home), [])
         subprocess.run = real
@@ -677,6 +693,85 @@ class Pins(unittest.TestCase):
         self.addCleanup(os.chmod, log, 0o600)
         r = run("record", log, *NAMES, "--out", os.path.join(self.tmp, "send"), "--home", self.home)
         self.assertIn(f"NOT DONE: {log} cannot be read by you: copy it somewhere", r.stdout)
+
+
+
+class StoppedEarly(unittest.TestCase):
+    """Ctrl-C typed in a real terminal (a pty: SIGINT to the whole process group) at fixed moments from the start
+    of each verb, the imports included: one quiet line or the verb's own end, never a traceback."""
+    setUp, started, contact_key, recorded_and_countersigned = (
+        Operator.setUp, Operator.started, Operator.contact_key, Operator.recorded_and_countersigned)
+    MOMENTS = (0.0, 0.02, 0.05, 0.1, 0.5)
+    RUNS = int(os.environ.get("CTRL_C_RUNS", "2"))  # 20 by hand before a release; 2 keeps CI short
+
+    def typed_ctrl_c(self, argv, after):
+        import pty
+        import time
+        env = {**op.kit.tetcli_path.tool_env(), "HOME": SAFE_HOME}
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(sys.executable, [sys.executable, TOOL, *argv], env)
+        time.sleep(after)
+        os.write(fd, b"\x03")
+        out = b""
+        while True:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:  # the child closed the terminal
+                break
+            if not chunk:
+                break
+            out += chunk
+        _, st = os.waitpid(pid, 0)
+        os.close(fd)
+        return os.waitstatus_to_exitcode(st), out.decode("utf-8", "replace")
+
+    def test_ctrl_c_in_the_first_half_second_of_each_verb_prints_no_traceback(self):
+        self.started()
+        folder, cpin = self.recorded_and_countersigned()
+        verbs = {"start": ["start"], "record": ["record", LOG, *NAMES], "check": ["check", folder, "--contact-pin", cpin]}
+        n = 0
+        for verb, argv in verbs.items():
+            for after in self.MOMENTS:
+                for i in range(self.RUNS):
+                    n += 1
+                    extra = ["--out", os.path.join(self.tmp, f"r{n}")] if verb == "record" else []
+                    rc, out = self.typed_ctrl_c([*argv, *extra, "--home", self.home], after)
+                    with self.subTest(verb=verb, after=after, run=i):
+                        self.assertNotIn("Traceback", out)
+                        self.assertNotIn("KeyboardInterrupt", out)
+                        if rc == 130:
+                            self.assertEqual(out.count("NOT DONE"), 1, out)
+                            self.assertIn(STOPPED.strip(), out)
+
+
+class SilentTetCli(unittest.TestCase):
+    setUp = Operator.setUp
+
+    def test_a_tet_cli_that_does_not_answer_is_said_within_the_probe(self):
+        import time
+        quiet = os.path.join(self.tmp, "tet-cli")
+        with open(quiet, "w") as f:
+            f.write("#!/bin/sh\nsleep 30\n")  # as macOS holds a downloaded tet-cli on its first run
+        os.chmod(quiet, 0o755)
+        saved = os.environ.get("TET_CLI"), op.PROBE_S
+        os.environ["TET_CLI"], op.PROBE_S = quiet, 1
+
+        def restore():
+            os.environ["TET_CLI"], op.PROBE_S = saved
+        self.addCleanup(restore)
+        out = io.StringIO()
+        began = time.monotonic()
+        with contextlib.redirect_stdout(out):
+            rc = op.main(["start", "--home", self.home])
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(rc, 2)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "Checking that tet-cli runs. The first time, macOS may hold it for some seconds, or stop it "
+                                   "and show a window about it: FIRST-RUN-ON-A-MAC.md says what to do.")
+        self.assertEqual(lines[1], "NOT DONE: tet-cli did not answer (macOS may be holding or blocking it the first time it "
+                                   "runs): FIRST-RUN-ON-A-MAC.md says what to click; then run the same command again.")
+        self.assertFalse(os.path.lexists(self.key))
 
 
 if __name__ == "__main__":

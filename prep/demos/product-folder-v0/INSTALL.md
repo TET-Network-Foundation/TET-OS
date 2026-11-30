@@ -19,7 +19,8 @@ prints `there:` or `missing:` for each thing needed (node 20 or later among them
 
        cd prep/demos/product-folder-v0 && bash check-download.sh tet-cli-macos-arm64 SHA256SUMS; cd -
 
-   It prints `OK: tet-cli-macos-arm64 matches`. Compare the SHA-256 it prints with the one we gave you
+   It prints `OK: tet-cli-macos-arm64 matches the SHA-256 in SHA256SUMS`. That file came in this zip, so this
+   shows only that the zip arrived whole: compare the SHA-256 it prints with the one we gave you
    another way (by message, not inside this zip). Do not go on after `NOT OK`.
 
 **4. Start (operator, once).** `python3 prep/demos/product-folder-v0/tet_operator.py start`
@@ -29,7 +30,9 @@ prints `there:` or `missing:` for each thing needed (node 20 or later among them
    `~/record/operator-key/chain.json`; start says so too.
 
 **5. Record (operator).** `python3 prep/demos/product-folder-v0/tet_operator.py record <log file>`
-   (drag the log file into the window to type its path). It asks for the job, the robot and the site,
+   (drag the log file into the window to type its path). Any file up to 64 MiB is taken and signed as its
+   bytes; with `--own-log`, text, CSV, JSON lines and PX4 ULog are also read by their shape, and anything
+   else (MCAP included) is signed as bytes only. It asks for the job, the robot and the site,
    then prints `made …/to-send/<log>.record` and says to send that whole folder.
 
 **6. Send (operator).** Zip that folder and email it, or use a USB stick.

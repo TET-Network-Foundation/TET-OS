@@ -41,7 +41,7 @@ printf '\x00' | dd of="$WORK/c/tet-cli-macos-arm64" bs=1 seek=2048 conv=notrunc 
 [ "$(shasum -a 256 "$WORK/c/tet-cli-macos-arm64" | awk '{print $1}')" != "$sum" ] \
   || printf '\x01' | dd of="$WORK/c/tet-cli-macos-arm64" bs=1 seek=2048 conv=notrunc 2>/dev/null
 expect "a changed byte is refused (sum given)"      1 "does not match the published SHA-256: do not run it" -- "$WORK/c/tet-cli-macos-arm64" "$sum"
-expect "a changed byte is refused (sums file)"      1 "does not match the published SHA-256: do not run it" -- "$WORK/c/tet-cli-macos-arm64" "$WORK/SHA256SUMS"
+expect "a changed byte is refused (sums file)"      1 "does not match the SHA-256 in $WORK/SHA256SUMS: do not run it" -- "$WORK/c/tet-cli-macos-arm64" "$WORK/SHA256SUMS"
 
 expect "a missing sum is refused"                   1 "No published SHA-256 was given" -- "$bin"
 expect "an empty sum is refused"                    1 "No published SHA-256 was given" -- "$bin" ""

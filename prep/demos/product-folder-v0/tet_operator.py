@@ -15,15 +15,28 @@ this repository (TET_CLI, when set, comes first), and the chain is the product f
 in one folder, ~/record (--home to change it); deleting it removes all of it, the key included.
 """
 
-import json
 import os
-import platform
-import re
-import shutil
-import stat
-import subprocess
+import signal
 import sys
-import traceback
+
+STOPPED = "\nNOT DONE: stopped before the end; nothing half-made was left. Run the same command again to do it."
+
+
+def _stopped_early(*_):
+    print(STOPPED, flush=True)
+    os._exit(130)  # nothing is made before main() takes Ctrl-C over, so there is nothing to clean up
+
+
+signal.signal(signal.SIGINT, _stopped_early)  # first, before the imports below: Ctrl-C in them would print a traceback
+
+import contextlib  # noqa: E402
+import json  # noqa: E402
+import platform  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+import traceback  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "operator-kit-v0"), os.path.join(HERE, "..", "two-party-v0", "countersign")]
@@ -35,6 +48,7 @@ kit, tp, nb = own_log.kit, jobrecord.tp, jobrecord.nb
 HOME = os.path.join(os.path.expanduser("~"), "record")
 ME = f"python3 {os.path.relpath(os.path.abspath(__file__))}"  # as typed from where the person is
 READY_MADE = os.path.join(HERE, f"tet-cli-macos-{platform.machine()}")  # the names tet-cli/prebuilt/README.md gives
+PROBE_S = 10  # seconds for tet-cli --version, which answers in well under one
 
 
 class Stop(Exception):
@@ -154,6 +168,16 @@ def find_tet_cli():
                    f"tet_operator.py ({HERE}); INSTALL.md item 3 says how to check it.")
     if not os.access(path, os.X_OK):
         raise Stop(f"tet-cli at {path} is not allowed to run (unzipping drops that): type chmod +x {path} once, then again.")
+    try:  # a short first call: macOS can hold a downloaded tet-cli in silence far longer than any real call takes
+        subprocess.run([path, "--version"], capture_output=True, timeout=PROBE_S)
+        raw = None  # an exit that is not 0 (macOS killing it at once, too) is named by the call that needs it
+    except subprocess.TimeoutExpired:
+        raw = f"tet-cli --version: no answer within {PROBE_S} s"
+    except OSError as e:
+        raw = f"tet-cli --version: {e}"
+    if raw:
+        raise Stop(f"tet-cli did not answer (macOS may be holding or blocking it the first time it runs): FIRST-RUN-ON-A-MAC.md "
+                   f"says what to click; then run the same command again.", raw=raw)
     os.environ["TET_CLI"] = path
     return path, which
 
@@ -220,6 +244,8 @@ def ready_key(home):
 
 
 def start(home):
+    print("Checking that tet-cli runs. The first time, macOS may hold it for some seconds, or stop it and show a window "
+          "about it: FIRST-RUN-ON-A-MAC.md says what to do.", flush=True)
     path, which = find_tet_cli()
     print(f"tet-cli: {which} ({path})")
     d = key_folder(home)
@@ -307,6 +333,8 @@ def check(home, folder, contact_pin):
 
 def parse(argv):
     flags = {"start": (), "record": ("--job", "--robot", "--site", "--out", "--own-log"), "check": ("--contact-pin",)}
+    if "-h" in argv or "--help" in argv:
+        return "help", [], {}
     if not argv or argv[0] not in flags:
         raise Stop(f"say what to do: {ME} start, {ME} record <log file>, or {ME} check <record folder>.")
     cmd, pos, opts, it = argv[0], [], {}, iter(argv[1:])
@@ -315,11 +343,11 @@ def parse(argv):
             v = next(it, None)
             if v is None or a in opts:
                 raise Stop(f"{a} takes one value, once: type it again with one.")
-            opts[a] = v
+            opts[a] = v if a in ("--job", "--robot", "--site") else os.path.expanduser(v)  # a quoted "~/..." too
         elif a.startswith("--"):
             raise Stop(f"{a} is not something {cmd} takes; it takes {', '.join(flags[cmd] + ('--home',))}.")
         else:
-            pos.append(a)
+            pos.append(os.path.expanduser(a))
     if len(pos) != (0 if cmd == "start" else 1):
         raise Stop({"start": "start takes nothing after it.", "record": "record takes one log file: record <log file>.",
                     "check": "check takes one folder: check <record folder>."}[cmd])
@@ -332,18 +360,28 @@ def main(argv=None, ask=None):
         ask = input
     home = HOME
     try:
+        signal.signal(signal.SIGINT, signal.default_int_handler)  # from here Ctrl-C unwinds, so each step cleans up
         cmd, pos, o = parse(argv)
         home = o.get("--home", HOME)
+        if cmd == "help":
+            print(f"{ME} start\n{ME} record <log file> [--job J] [--robot R] [--site S] [--out <folder>] [--own-log <robot folder>]"
+                  f"\n{ME} check <record folder> --contact-pin <their device.pin>\n"
+                  "Each takes --home <folder> (~/record when not given). INSTALL.md has the steps.")
+            return 0
         if cmd == "start":
             start(home)
-            return 0
-        if cmd == "record":
+        elif cmd == "record":
             names = {k: o.get("--" + k) for k in ("job", "robot", "site")}
             record(home, pos[0], names, o.get("--out"), o.get("--own-log"), ask)
-            return 0
-        return check(home, pos[0], o.get("--contact-pin"))
+        else:
+            rc = check(home, pos[0], o.get("--contact-pin"))
+            if rc:
+                return rc
+        with contextlib.suppress(OSError):  # an earlier run's words no longer apply once a run ends well
+            os.remove(os.path.join(home, PROBLEM))
+        return 0
     except (KeyboardInterrupt, EOFError):  # Ctrl-C anywhere, Ctrl-D at a question; each step leaves nothing half-made
-        print("\nNOT DONE: stopped before the end; nothing half-made was left. Run the same command again to do it.")
+        print(STOPPED)
         return 130
     except Stop as e:
         if e.raw is not None:

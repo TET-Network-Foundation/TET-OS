@@ -20,7 +20,7 @@
 <body>
 <main>
 <h1>Countersign a job record</h1>
-<p class="note">This page is built to work offline: it holds no network address and its security policy allows no connection. It asks for no account. With it you make your key, countersign a record and check a finished one; nothing else is needed. It is a design sketch: it has run in headless Chromium with every network request refused, and no person has used it yet. The record format may change.</p>
+<p class="note">This page is built to work offline: it holds no network address, and its own rules let it open no connection. It asks for no account. With it you make your key, countersign a record and check a finished one; nothing else is needed. It is a design sketch: it has run in headless Chromium with every network request refused, and no person has used it yet. The record format may change.</p>
 
 <h2>1. Open the files you were given</h2>
 <p><label for="files">Choose these files from the hand-over folder: <code>record.bin</code>, <code>sig-operator.json</code>, <code>chain.json</code>, the log file the record names, and <code>countersigned.json</code> if the folder already holds one.</label></p>
@@ -53,7 +53,7 @@
 <p><button id="sign" type="button" disabled>Countersign this record with both halves of my key</button></p>
 <p id="sign-status" role="status"></p>
 <p><a id="save" hidden download="countersigned.json">Save countersigned.json</a></p>
-<p>Put <code>countersigned.json</code> back into the hand-over folder. The check (<code>python3 jobrecord.py check &lt;folder&gt;</code>) then names both keys: the operator's and yours.</p>
+<p>Put <code>countersigned.json</code> back into the hand-over folder. The operator's check (<code>tet_operator.py check</code>, step 9 of their INSTALL.md) then names both keys: the operator's and yours.</p>
 
 <h2>4. Check a finished record</h2>
 <p><label for="check-files">Choose from the hand-over folder: <code>countersigned.json</code> and the log file the record names; <code>record.bin</code> and <code>sig-operator.json</code> too if you have them (they must be the copies the countersigned file holds).</label></p>
