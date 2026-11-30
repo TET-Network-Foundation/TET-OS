@@ -1,7 +1,7 @@
 # The record beside the job: install and use (draft)
 
-**DRAFT, not for hand-over.** None of the three parts this folder joins has passed its gate at the commit used here, and the console's did not pass (`README.md` names them and the console's open fault). Test keys
-only. The job is made up (job `J-0412`, a tank inspection that never happened). Nothing is put on a chain.
+**DRAFT, not for hand-over.** Not every part this folder joins has passed its gate at the commit used here
+(`README.md` names them). Test keys only. The job is made up (job `J-0412`, a tank inspection that never happened). Nothing is put on a chain.
 
 This page is for two people: the **operator**, who ran the job, and the site's **contact**, who receives
 the record of it. Each works on their own computer. Do the steps in order. After each command, this page
@@ -93,8 +93,13 @@ and copy them there. The `device.pin` in your Downloads folder is the operator's
     cp ~/Downloads/device.pin ~/record/pins/operator.pin
     cp ~/Downloads/chain.json ~/record/pins/chain.json
 
+If your Downloads folder already held a `device.pin`, the browser saves the new one as `device (1).pin`.
+Then type that name, in quotes, instead: `cp ~/Downloads/"device (1).pin" ~/record/pins/operator.pin`.
+`ls ~/Downloads` shows the names it used.
+
 Give the operator your `~/record/contact-key/device.pin` the same way. The operator keeps it as
-`~/record/contact.pin` (from the Downloads folder: `cp ~/Downloads/device.pin ~/record/contact.pin`).
+`~/record/contact.pin` (from the Downloads folder: `cp ~/Downloads/device.pin ~/record/contact.pin`; if it was saved as
+`device (1).pin`, type `cp ~/Downloads/"device (1).pin" ~/record/contact.pin`).
 **Never give anyone `device.key`.**
 
 ## For each job
@@ -113,6 +118,8 @@ alone here; the contact countersigns later, in step 3:
       job: J-0412; job.log SHA-256: <64 letters and digits>
       the customer's key enters when the customer countersigns a record of job.log; check this package with --robot-pin alone, ...
 
+(The kit says "customer"; on this page that is the site's contact.)
+
 The job log is now the file `~/record/pkg-J-0412/job.log`. The folder `~/record/pkg-J-0412` stays with
 you. The job id and SHA-256 that `make` prints are for checking that folder with `kit.py check`; the
 contact does not need them, because the record in step 2 names the log's SHA-256 itself.
@@ -125,6 +132,14 @@ contact does not need them, because the record in step 2 names the log's SHA-256
 The screen shows one line:
 
     made /Users/you/record/out/J-0412: give the folder to the site's contact; they open countersign.html
+
+`make` never writes over a folder. If it shows `make could not run: FileExistsError`, a record for this
+job is already in `~/record/out/J-0412`. To make it again (for example to fix the summary), first move
+the old one out of the way, then run `make` again:
+
+    mv ~/record/out/J-0412 ~/record/old-J-0412
+
+If the contact already has the old folder, tell them not to use it; they countersign the new one.
 
 Send the whole folder `~/record/out/J-0412` to the contact. As a zip file by email:
 
@@ -186,7 +201,9 @@ The contact:
         --chain ~/record/pins/chain.json
 
 The operator puts the returned `countersigned.json` into `~/record/out/J-0412` (from the Downloads
-folder: `cp ~/Downloads/countersigned.json ~/record/out/J-0412/`), and runs:
+folder: `cp ~/Downloads/countersigned.json ~/record/out/J-0412/`; if the browser saved it as
+`countersigned (1).json`, type `cp ~/Downloads/"countersigned (1).json" ~/record/out/J-0412/`, which the
+check reads just the same), and runs:
 
     python3 prep/demos/two-party-v0/countersign/jobrecord.py check ~/record/out/J-0412 \
         --pin-operator ~/record/operator-key/device.pin --pin-contact ~/record/contact.pin \
@@ -240,13 +257,12 @@ The console's receiver's page shows the same check as a web page on your own com
 It prints a line `open http://127.0.0.1:` and more. Copy the whole address, from `http` to the end of the
 line, everything after the `?` too, and open it in your browser. When
 it worked, the page shows "Both keys signed this record: the operator's and the site contact's."
-**Known fault, not fixed in this version:** under every answer, also a refusal or `NOT CHECKED`, the page
-shows the line "This shows that the two keys signed exactly this record, and that the log in the folder is
-the one signed". Read the answer above it, not that line. If the console stops at once with
+If the console stops at once with
 `... must be kept outside the folder it checks`, a pin or `chain.json` you gave is inside the record
 folder; give the copies in `~/record/pins`. If the page says "This is not a hand-over folder.", the
 folder you gave is not the record folder (the console does not yet say which one it wanted): give the one
-that holds `record.bin`, `~/record/from-operator/J-0412`. The
+that holds `record.bin`, `~/record/from-operator/J-0412`. If it stops at once with `--receive: give a
+folder`, the folder you typed is not there: check its name against `ls ~/record/from-operator`. The
 terminal stays busy while the console runs; when you are done, click the Terminal window and press Ctrl+C (hold the Control key and press C) to stop
 the console. To type other commands while it runs, open a new window and do item 1 again there.
 

@@ -1,4 +1,4 @@
-**DRAFT, not for hand-over. Gates: two-party record v0.4e (cec432b2) passed its gate; this folder uses v0.4f (83eee43c), which contains it and has not been gated, with two changes to `jobrecord.py check` made in this folder (below). The operator kit v0n (af733c08) has not been gated. The console v1d (2cfc636b) did not pass its gate: its receiver's page draws the line "This shows that the two keys signed exactly this record ..." under every state, also under a refused or unchecked record (`app.js:195`). Given the folder above the record folder, it says "This is not a hand-over folder." and does not name the folder it wanted. Both faults are open here; they are being fixed in the console (v1f), not in this folder.**
+**DRAFT, not for hand-over. Gates: two-party record v0.4g (93d5493b) passed its gate; this folder uses it with two changes to `jobrecord.py check` made in this folder (below), which have not been gated. The console v1f (ecb7309c) passed its gate. The operator kit v0n (af733c08) has not been gated; v0p is being built.**
 
 # Product folder v0: the record beside the job
 
@@ -13,8 +13,8 @@ that says what to do (see the table below). The kit and the console are as at th
 | Part | Where | What it does here |
 |---|---|---|
 | Operator kit v0n, af733c08 | `prep/demos/operator-kit-v0/` | signs the kit's sample job log in one-second chunks, the operator alone |
-| Two-party record v0.4f, 83eee43c, countersign page, `jobrecord.py check` changed here | `prep/demos/two-party-v0/countersign/` | the operator's record of the log, the contact's page, the check |
-| Console v1d, 2cfc636b | `prep/demos/console-v0/` | its receiver's page checks the countersigned record against the pins kept outside it |
+| Two-party record v0.4g, 93d5493b, countersign page, `jobrecord.py check` changed here | `prep/demos/two-party-v0/countersign/` | the operator's record of the log, the contact's page, the check |
+| Console v1f, ecb7309c | `prep/demos/console-v0/` | its receiver's page checks the countersigned record against the pins kept outside it |
 
 ## Files
 
@@ -62,7 +62,7 @@ the message in the table above; the console will not start with one.
 2. **Two `export` lines.** The kit's `INSTALL.md` uses chain `kit-demo` and this folder's uses
    `product-folder-demo`. Both write the genesis hash `0x` + 64 hex, as a TET node gives it.
 3. **The kit's own tests beside two-party v0.4f: 128 of 128 passed** (1868 s) with kit v0m, at the folder's
-   v0c commit 867b68b5; they have not been re-run with kit v0n and the changed `jobrecord.py check`. v0.4e
+   v0c commit 867b68b5; they have not been re-run with kit v0n, two-party v0.4g and the changed `jobrecord.py check`. v0.4e
    raised the two-party bound to the kit's cap of 54 records in a robot log, and kit v0m reads each log's
    chain once. The two kit tests that failed beside v0.4d now pass.
 4. **The page has run in a browser only under a test.** `countersign_in_page.mjs` ran it in headless

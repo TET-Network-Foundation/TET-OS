@@ -42,9 +42,8 @@ anywhere in your home folder, and keep it whole; the first step of `INSTALL.md` 
 
 `README.md` and `run_e2e.py` are for whoever looks after the folder; a firm does not need them.
 
-## One fault you should know of
+## If the console names no folder
 
-The console's page (step 5 of `INSTALL.md`) shows the sentence "This shows that the two keys signed
-exactly this record ..." under every answer, even when the record was refused. Read the answer above it.
-This is not fixed in this version. If you give it the wrong folder, it says "This is not a hand-over
-folder." without saying which folder it wanted: give it the folder that holds `record.bin`, as in step 5.
+The console's page (step 5 of `INSTALL.md`) does not yet name the folder it wanted. If it says "This is
+not a hand-over folder.", or stops at once with `--receive: give a folder`, give it the folder that holds
+`record.bin`, as in step 5.
