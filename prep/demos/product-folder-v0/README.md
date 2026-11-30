@@ -19,6 +19,14 @@ that says what to do (see the table below); in `make`, a computer without node g
 
 ## Files
 
+- `tet_operator.py`: the operator's one command, with nothing to export. `start` finds tet-cli (TET_CLI if
+  set, else a ready-made `tet-cli-macos-<arch>` beside it, else the one built in this repository; it says which),
+  makes the operator's key folder in `~/record` if there is none, and prints the pin to give the site. `record <log>`
+  asks for the job, robot and site (or takes `--job`, `--robot`, `--site`), makes the record the site countersigns
+  (`jobrecord.py make`), and says which folder to send; `--own-log <robot folder>` also writes the chunked own-log
+  package (`own_log.py sign`). `check <folder> [--contact-pin <file>]` runs `jobrecord.py check` against the
+  operator's own pin and chain. A `device.key` saved by the browser page is set to mode 600, and the tool says so.
+  `test_tet_operator.py` runs it on a real PX4 log with the real tet-cli; `INSTALL.md` does not use it yet.
 - `START-HERE.md`: what the folder is and is not, for a reader who is not an engineer, and where to go next.
 - `INSTALL.md`: the steps for the operator and the contact, with what the screen shows after each.
 - `run_e2e.py`: the whole run on the kit's sample log, with the real tools at every step, then the same

@@ -438,6 +438,14 @@ jobs:
         name: product folder — check my computer names each missing thing and changes nothing
         run: python3 prep/demos/product-folder-v0/test_check_my_computer.py
 
+      # The operator's one command (prep/demos/product-folder-v0/tet_operator.py): start, record and check
+      # on a real PX4 log with tet-cli, countersigned by the page's own code; each refusal asserts its own sentence.
+      - if: needs.gate.outputs.code == 'true'
+        name: product folder — the operator's one command, start to a countersigned record, each refusal named
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/product-folder-v0/test_tet_operator.py
+
       # The console v1's job records (prep/demos/console-v0): every row's state is jobrecord.py check's,
       # run against the notebook's own pin; filing moves only countersigned records and keeps every byte;
       # the key sheet holds the two pin lines and no key words. Controls: prep/demos/console-v0/controls_v1.sh.
