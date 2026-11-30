@@ -247,7 +247,9 @@ def parse_envelope(b, shown):
 
 
 def parse_pin(b, shown):
-    m = nb.PIN_RE.fullmatch(b.decode("ascii", "replace"))
+    # A pin copied through Windows or e-mail: a BOM, CRLF line ends, spaces at line ends and blank lines at the end are taken.
+    t = b.removeprefix(b"\xef\xbb\xbf").decode("ascii", "replace").rstrip()
+    m = nb.PIN_RE.fullmatch("\n".join(ln.rstrip(" \t\r") for ln in t.split("\n")))
     if not m:
         raise Refused(f"{shown}: is not a pin file: two lines, tet-ed25519:<64 hex> and tet-mldsa44:<64 hex>")
     return m.group(1), m.group(2)

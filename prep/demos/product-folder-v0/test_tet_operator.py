@@ -231,12 +231,12 @@ class Operator(unittest.TestCase):
         r = run("record", LOG, *NAMES, "--home", self.home)
         self.assertEqual(r.returncode, 2)
         self.assertIn(f"NOT DONE: there is no operator key in {self.home}: if you moved that folder, add --home <where it is now>", r.stdout)
-        self.assertIn("if you have no key yet, run python3 tet_operator.py start.", r.stdout)
+        self.assertIn(f"if you have no key yet, run {op.ME} start.", r.stdout)
 
     def test_check_before_start_is_refused(self):
         r = run("check", self.tmp, "--home", self.home)
         self.assertEqual(r.returncode, 2)
-        self.assertIn("if you have no key yet, run python3 tet_operator.py start.", r.stdout)
+        self.assertIn(f"if you have no key yet, run {op.ME} start.", r.stdout)
 
     def test_record_into_a_folder_that_exists_is_refused(self):
         self.started()
@@ -353,7 +353,7 @@ class Operator(unittest.TestCase):
         r = run("start", "--home", self.home)
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn(f"NOT DONE: {self.key} holds no device.key: put your device.key back into it, or move {self.key} away "
-                      "and run python3 tet_operator.py start for a new key.", r.stdout)
+                      f"and run {op.ME} start for a new key.", r.stdout)
 
     def test_a_linked_device_pin_is_refused_by_start_as_check_would(self):
         self.started()
@@ -546,6 +546,130 @@ class Messages(unittest.TestCase):
             rc = op.main(["start", "--home", home])
         self.assertEqual(rc, 2)
         self.assertIn(f"NOT DONE: {home}/problem.txt could not be written: give --home a folder of your own", out.getvalue())
+
+
+STOPPED = "\nNOT DONE: stopped before the end; nothing half-made was left. Run the same command again to do it.\n"
+
+
+class Stopped(unittest.TestCase):
+    """Ctrl-C (KeyboardInterrupt) or Ctrl-D (EOFError) at the worst moment of each verb: one quiet line, and
+    nothing half-made on disk."""
+    setUp, started, contact_key, recorded_and_countersigned = (
+        Operator.setUp, Operator.started, Operator.contact_key, Operator.recorded_and_countersigned)
+
+    def main(self, argv, ask=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = op.main(argv, ask=ask)
+        self.assertEqual((rc, out.getvalue()[-len(STOPPED):]), (130, STOPPED))  # what the step said before it stays
+        self.assertEqual(out.getvalue().count("NOT DONE"), 1, out.getvalue())
+
+    def stop_inside(self, obj, name, when=lambda *a: True, before=None):
+        """obj.name raises KeyboardInterrupt on a call `when` picks, after `before(*args)` (part of the real
+        thing); every other call is the real one."""
+        real = getattr(obj, name)
+
+        def stopped(*a, **k):
+            if not when(*a):
+                return real(*a, **k)
+            if before:
+                before(*a, **k)
+            raise KeyboardInterrupt
+        setattr(obj, name, stopped)
+        self.addCleanup(setattr, obj, name, real)
+
+    def test_ctrl_c_and_ctrl_d_at_a_question_leave_no_record(self):
+        self.started()
+        out = os.path.join(self.tmp, "send")
+        for stop in (KeyboardInterrupt, EOFError):
+            with self.subTest(stop=stop):
+                self.main(["record", LOG, "--out", out, "--home", self.home], ask=lambda q: (_ for _ in ()).throw(stop()))
+                self.assertFalse(os.path.lexists(out))
+
+    def test_ctrl_c_while_the_record_is_signed_leaves_no_record(self):
+        self.started()
+        out = os.path.join(self.tmp, "send")
+        # stopped after the page and record.bin are written, as tet-cli signs the record: the worst moment
+        self.stop_inside(op.nb, "run_cli", when=lambda cli, argv, env: argv[:2] == ["agent", "sign"] and
+                         os.path.dirname(argv[argv.index("--out") + 1]) == out)
+        self.main(["record", LOG, *NAMES, "--out", out, "--home", self.home])
+        self.assertFalse(os.path.lexists(out))
+
+    def test_ctrl_c_while_the_key_is_made_leaves_no_key_and_start_makes_it_after(self):
+        def key_only(argv, **k):  # init has written device.key, not yet device.pin
+            part = argv[argv.index("--dir") + 1]
+            os.makedirs(part)
+            with open(os.path.join(part, "device.key"), "w") as f:
+                f.write(" ".join(["abandon"] * 11 + ["about"]) + "\n")
+        real = subprocess.run
+        self.stop_inside(subprocess, "run", before=key_only)
+        self.main(["start", "--home", self.home])
+        self.assertEqual(os.listdir(self.home), [])
+        subprocess.run = real
+        r = self.started()
+        self.assertIn(f"made your key in {self.key}", r.stdout)
+
+    def test_ctrl_c_while_the_own_log_package_is_written_leaves_the_record_and_no_package(self):
+        self.started()
+        robot = os.path.join(self.tmp, "robot")
+        subprocess.run([sys.executable, op.tp.NOTEBOOK, "--tet-cli", op.kit.tetcli_path.tet_cli(), "init", "--dir", robot],
+                       check=True, capture_output=True, env={**os.environ, **op.CHAIN})
+        out = os.path.join(self.tmp, "send")
+        self.stop_inside(op.kit, "notebook", when=lambda argv, *a: argv[0] == "export")
+        self.main(["record", LOG, *NAMES, "--out", out, "--own-log", robot, "--home", self.home])
+        self.assertTrue(os.path.isfile(os.path.join(out, "sig-operator.json")))
+        self.assertFalse(os.path.lexists(out + ".own-log"))
+
+    def test_ctrl_c_during_check_is_one_line(self):
+        self.started()
+        out, cpin = self.recorded_and_countersigned()
+        self.stop_inside(op.jobrecord, "check")
+        self.main(["check", out, "--contact-pin", cpin, "--home", self.home])
+
+
+class Pins(unittest.TestCase):
+    setUp, started, contact_key, recorded_and_countersigned = (
+        Operator.setUp, Operator.started, Operator.contact_key, Operator.recorded_and_countersigned)
+
+    def test_a_contact_pin_copied_through_windows_or_mail_is_taken(self):
+        self.started()
+        out, cpin = self.recorded_and_countersigned()
+        with open(cpin) as f:
+            lf = f.read()
+        for name, text in (("crlf", lf.replace("\n", "\r\n")), ("bom", "﻿" + lf.replace("\n", "\r\n")),
+                           ("spaces", lf.replace("\n", " \n") + "\n\n")):
+            with self.subTest(name=name):
+                p = os.path.join(self.tmp, name + ".pin")
+                with open(p, "w", encoding="utf-8", newline="") as f:
+                    f.write(text)
+                r = run("check", out, "--contact-pin", p, "--home", self.home)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertIn("VERDICT: both keys signed", r.stdout)
+
+    def test_an_operator_signature_by_another_key_is_the_home_sentence_once(self):
+        self.assertEqual(op.said("check", "operator: signed by tet-ed25519:aa, not the pinned tet-ed25519:bb", **CTX),
+                         op.said("check", "operator: the record names another operator than --pin-operator", **CTX))
+        self.assertEqual(op.said("check", "operator: its ML-DSA-44 half is signed by tet-mldsa44:aa, not the pinned "
+                                          "tet-mldsa44:bb", **CTX),
+                         op.said("check", "operator: the record names another operator than --pin-operator", **CTX))
+
+    def test_a_countersign_with_no_key_in_it_says_so_not_question_marks(self):
+        self.started()
+        out, cpin = self.recorded_and_countersigned()
+        with open(os.path.join(out, "countersigned.json"), "w") as f:
+            f.write("{}")
+        r = run("check", out, "--contact-pin", cpin, "--home", self.home)
+        self.assertIn("CONTACT: NOT VALID: no key could be read from the countersigned file", r.stdout)
+        self.assertNotIn("? ?", r.stdout)
+
+    def test_a_log_you_cannot_read_is_said(self):
+        self.started()
+        log = os.path.join(self.tmp, "locked.ulg")
+        shutil.copy(LOG, log)
+        os.chmod(log, 0)
+        self.addCleanup(os.chmod, log, 0o600)
+        r = run("record", log, *NAMES, "--out", os.path.join(self.tmp, "send"), "--home", self.home)
+        self.assertIn(f"NOT DONE: {log} cannot be read by you: copy it somewhere", r.stdout)
 
 
 if __name__ == "__main__":

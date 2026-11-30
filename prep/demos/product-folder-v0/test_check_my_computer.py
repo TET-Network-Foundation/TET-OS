@@ -18,8 +18,8 @@ NEED_GB = 4  # the measured build (INSTALL.md item 3); a change to the script's 
 GB_KB = 1024 * 1024
 
 HEAD = "Checking this computer for the product folder. Nothing is changed or installed."
-REPO = "there: the repository folder (this window is in it)"
-CLT = "there: Apple's Command Line Tools (a C compiler and linker)"
+REPO = "there: the right folder, the one that holds prep and tools (this window is in it)"
+CLT = "there: Apple's Command Line Tools (Python 3 comes with them)"
 PY = "there: Python 3"
 NO_CLI = ("missing: tet-cli, not built yet: build it as INSTALL.md item 3 says, once the Rust toolchain and the "
           "free disk space below say there, with the internet on")
@@ -31,7 +31,7 @@ NODE = "there: node 20 or later (the operator's computer only)"
 BROWSER = ("not checked: a web browser (the contact's computer). The countersign page has run only in "
            "Chromium, under a test.")
 NONE_MISSING = "Nothing is missing."
-NO_CLT = ("missing: Apple's Command Line Tools (a C compiler and linker): type  xcode-select --install  and "
+NO_CLT = ("missing: Apple's Command Line Tools (Python 3 comes with them): type  xcode-select --install  and "
           "click Install in the window that opens")
 NO_PY = "missing: Python 3: it comes with Apple's Command Line Tools (the line above)"
 NO_RUST = ("missing: the Rust toolchain (cargo and rustc): open https://rustup.rs in a browser, paste the one "
@@ -146,7 +146,7 @@ class CheckMyComputer(unittest.TestCase):
         os.makedirs(elsewhere)
         rc, out, err = self.run_script(cwd=elsewhere)
         self.assertEqual(len(out), len(BASE))
-        self.assertRegex(out[1], r"^missing: the repository folder: this window is in (/private)?"
+        self.assertRegex(out[1], r"^missing: the right folder, the one that holds prep and tools: this window is in (/private)?"
                          + elsewhere.replace("/private", "") + "; do INSTALL.md item 1 first, then run this again$")
         self.assertEqual(out[:1] + out[2:], [HEAD] + BASE[2:-1] + [missing(2)])
         self.assertEqual(rc, 1)
@@ -223,7 +223,7 @@ class CheckMyComputer(unittest.TestCase):
         os.makedirs(elsewhere)
         rc, out, _ = self.run_script(cwd=elsewhere)
         self.assertEqual(out[0], HEAD)
-        self.assertTrue(out[1].startswith("missing: the repository folder: "))
+        self.assertTrue(out[1].startswith("missing: the right folder, the one that holds prep and tools: "))
         self.assertEqual(out[2:], [NO_CLT, NO_PY, NO_CLI, NO_RUST,
                          f"missing: free disk space for the build: could not read it (df -k . gave no number); "
                          f"{NEED_GB} GB needed", NET, NO_NODE, BROWSER, missing(7)])

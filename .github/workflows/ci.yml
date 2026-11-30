@@ -446,6 +446,12 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/product-folder-v0/test_tet_operator.py
 
+      # The zip a firm is given names neither the person nor the machine that built it
+      # (prep/demos/product-folder-v0/check_zip_names_nobody.py, run by make_firm_folder.sh on every zip it writes).
+      - if: needs.gate.outputs.code == 'true'
+        name: product folder — the firm's zip names nobody, each kind refused with its count
+        run: python3 prep/demos/product-folder-v0/test_check_zip_names_nobody.py
+
       # The console v1's job records (prep/demos/console-v0): every row's state is jobrecord.py check's,
       # run against the notebook's own pin; filing moves only countersigned records and keeps every byte;
       # the key sheet holds the two pin lines and no key words. Controls: prep/demos/console-v0/controls_v1.sh.

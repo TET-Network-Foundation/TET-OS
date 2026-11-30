@@ -219,10 +219,14 @@ def sign(path, pkg, robot_dir, names):
     kit.notebook(["record", "--dir", robot_dir, "--source", "stdin-json"],
                  json.dumps({"value": canonical(head), "unit": UNIT_FILE}))
     os.makedirs(os.path.join(pkg, "pins"))
-    with open(os.path.join(pkg, "own.log"), "wb") as f:
-        f.write(buf)
-    kit.notebook(["export", "--dir", robot_dir, "--out", os.path.join(pkg, "robot-log")])
-    shutil.copy(os.path.join(robot_dir, "device.pin"), os.path.join(pkg, "pins", "robot.pin"))
+    try:
+        with open(os.path.join(pkg, "own.log"), "wb") as f:
+            f.write(buf)
+        kit.notebook(["export", "--dir", robot_dir, "--out", os.path.join(pkg, "robot-log")])
+        shutil.copy(os.path.join(robot_dir, "device.pin"), os.path.join(pkg, "pins", "robot.pin"))
+    except BaseException:
+        shutil.rmtree(pkg)  # made by this call just above: a stop half-way (Ctrl-C) leaves no half a package
+        raise
     return head
 
 

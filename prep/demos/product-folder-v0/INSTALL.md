@@ -8,12 +8,12 @@ what is wrong and what to do; fix that one thing and type the same command again
 the folder `tet-record-v0` and choose **New Terminal at Folder** (or open Terminal and type `cd `, drag
 the folder into the window, press Return). Then paste this line and press Return:
 
-       test -f tools/machine-notebook/notebook.py && echo "right folder" || echo "wrong folder: be in the repository, the folder that holds prep and tools (this window is in $PWD)"
+       test -f tools/machine-notebook/notebook.py && echo "right folder" || echo "wrong folder: be in tet-record-v0, the folder that holds prep and tools (this window is in $PWD)"
 
-   It prints `right folder`. ("The repository" here is this folder, `tet-record-v0`.)
+   It prints `right folder`.
 
 **2. Check the computer (operator, optional).** `bash prep/demos/product-folder-v0/check-my-computer.sh`
-prints `there:` or `missing:` for each thing needed, and how to get what is missing.
+prints `there:` or `missing:` for each thing needed (node 20 or later among them), and how to get what is missing.
 
 **3. Check tet-cli, once (operator).**
 
@@ -25,7 +25,8 @@ prints `there:` or `missing:` for each thing needed, and how to get what is miss
 **4. Start (operator, once).** `python3 prep/demos/product-folder-v0/tet_operator.py start`
    The first time, macOS stops tet-cli: follow `FIRST-RUN-ON-A-MAC.md`, then type it again. It prints
    `made your key in ~/record/operator-key` and your pin, two lines. Give the contact your pin
-   (the file `~/record/operator-key/device.pin`) and `~/record/operator-key/chain.json`.
+   (the file `~/record/operator-key/device.pin`). For their own check (step 8) they also need
+   `~/record/operator-key/chain.json`; start says so too.
 
 **5. Record (operator).** `python3 prep/demos/product-folder-v0/tet_operator.py record <log file>`
    (drag the log file into the window to type its path). It asks for the job, the robot and the site,

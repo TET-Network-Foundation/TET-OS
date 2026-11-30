@@ -1,7 +1,7 @@
 #!/bin/bash
 # Check my computer: looks for each thing INSTALL.md says a computer needs and prints, one line each,
 # what is there and what is missing, with the one command or click that gets it. It changes nothing,
-# installs nothing and does not go online. Run it from the repository folder:
+# installs nothing and does not go online. Run it from the folder that holds prep and tools:
 #   bash prep/demos/product-folder-v0/check-my-computer.sh
 # Exit 0 when nothing is missing, 1 when something is.
 # Known gaps: it does not check the internet connection or that a browser is there (said in its output),
@@ -18,19 +18,18 @@ lack() { echo "missing: $1"; missing=$((missing + 1)); }
 echo "Checking this computer for the product folder. Nothing is changed or installed."
 
 if [ -f tools/machine-notebook/notebook.py ]; then
-  there "the repository folder (this window is in it)"
+  there "the right folder, the one that holds prep and tools (this window is in it)"
 else
-  lack "the repository folder: this window is in $PWD; do INSTALL.md item 1 first, then run this again"
+  lack "the right folder, the one that holds prep and tools: this window is in $PWD; do INSTALL.md item 1 first, then run this again"
 fi
 
-# Apple's Command Line Tools: rustc links with their linker and a part of tet-cli is C, built with their
-# compiler. `xcode-select -p` only prints where they are; it never opens the install dialog.
+# Apple's Command Line Tools: Apple's python3 is one of them, and a build of tet-cli links and compiles with them. `xcode-select -p` only prints where they are; it never opens the install dialog.
 clt=0
 if command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; then
   clt=1
-  there "Apple's Command Line Tools (a C compiler and linker)"
+  there "Apple's Command Line Tools (Python 3 comes with them)"
 else
-  lack "Apple's Command Line Tools (a C compiler and linker): type  xcode-select --install  and click Install in the window that opens"
+  lack "Apple's Command Line Tools (Python 3 comes with them): type  xcode-select --install  and click Install in the window that opens"
 fi
 
 # Python 3. Apple's /usr/bin/python3 is part of the Command Line Tools: without them, running it opens the

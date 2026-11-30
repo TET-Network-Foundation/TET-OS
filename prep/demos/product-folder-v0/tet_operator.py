@@ -19,6 +19,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -69,7 +70,7 @@ SAID = [
      "tell us its size and format."),
     ("record", r"^record: summary", "the job, robot and site names go into the record in plain letters, digits and single spaces "
      "(no accents, no other scripts): type them again that way."),
-    ("record", r"^node was not found|build_page\.mjs \(node\)", "record needs node 20 or later to write the page the site opens: install it (INSTALL.md says how), " + AGAIN),
+    ("record", r"^node was not found|build_page\.mjs \(node\)", "record needs node 20 or later to write the page the site opens: check-my-computer.sh (INSTALL.md item 2) says where to get it; " + AGAIN),
     ("own-log", r"exists; sign writes", "the record {out} is made and ready to send; the own-log package was not, because "
      "{out}.own-log exists already: move that away and run record again with a new --out."),
     ("pin", r"missing", "{cpin} was not found: give the device.pin file the contact sent you, with --contact-pin <file>."),
@@ -94,7 +95,7 @@ SAID = [
      "is theirs; until it matches, this record is not countersigned by them."),
     ("check", r"made with the operator's key", "the countersign was made with your own key, not the contact's: the contact countersigns "
      "with their own key; send them the folder again."),
-    ("check", r"^operator: (the record names another operator|the record names .* as its operator)",
+    ("check", r"^operator: (the record names another operator|the record names .* as its operator|(its ML-DSA-44 half is )?signed by .*, not the pinned)",
      "this record was made with another key than yours in {d}: check it with --home <the folder whose key made it>."),
     ("check", r"^log: .* is not the one signed", "the log in {folder} is not the one the record was made from: put that one back, "
      "then run check again."),
@@ -149,8 +150,8 @@ def find_tet_cli():
     else:
         path, which = os.path.join(kit.tetcli_path.ROOT, "target", "release", "tet-cli"), "the one built in this repository"
     if not os.path.isfile(path):
-        raise Stop(f"tet-cli was not found ({path}): put the ready-made tet-cli-macos-{platform.machine()} beside "
-                   f"tet_operator.py (INSTALL.md says how to check it), or build it (INSTALL.md).")
+        raise Stop(f"tet-cli was not found: put the ready-made tet-cli-macos-{platform.machine()} from the zip back beside "
+                   f"tet_operator.py ({HERE}); INSTALL.md item 3 says how to check it.")
     if not os.access(path, os.X_OK):
         raise Stop(f"tet-cli at {path} is not allowed to run (unzipping drops that): type chmod +x {path} once, then again.")
     os.environ["TET_CLI"] = path
@@ -222,13 +223,16 @@ def start(home):
     d = key_folder(home)
     if not os.path.lexists(d):
         os.makedirs(home, mode=0o700, exist_ok=True)
-        r = subprocess.run([sys.executable, tp.NOTEBOOK, "--tet-cli", path, "init", "--dir", d],
-                           capture_output=True, text=True, env={**os.environ, **CHAIN})
+        part = d + ".part"  # the key is made here and moved to d whole: a stop half-way (Ctrl-C) leaves no half a key
+        shutil.rmtree(part, ignore_errors=True)  # this tool's own, left by a run that was killed; never a key in use
+        try:
+            r = subprocess.run([sys.executable, tp.NOTEBOOK, "--tet-cli", path, "init", "--dir", part],
+                               capture_output=True, text=True, env={**os.environ, **CHAIN})
+            if r.returncode == 0:
+                os.rename(part, d)
+        finally:
+            shutil.rmtree(part, ignore_errors=True)
         if r.returncode != 0:
-            try:
-                os.rmdir(d)  # made by init before tet-cli failed (macOS stops it on a first run); only when empty
-            except OSError:
-                pass
             raise Stop(f"the key could not be made; nothing to undo. If macOS showed a window about tet-cli, "
                        f"FIRST-RUN-ON-A-MAC.md says what to click; then run start again. If it says the same, "
                        + SEND.format(problem=os.path.join(home, PROBLEM)), raw=r.stderr)
@@ -239,6 +243,7 @@ def start(home):
     print(f"Give the site's contact your pin, the two lines below (or the file {d}/device.pin):")
     print(pin.rstrip("\n"))
     print("They compare it with the pin the record shows before they countersign.")
+    print(f"For their own check in the page (optional), also give them {d}/chain.json.")
     print(f"Everything is in {home}: deleting that folder removes it all, your key too.")
     print(f"Next, when a job is finished: {ME} record <its log file>")
 
@@ -248,6 +253,8 @@ def record(home, log, names, out, own_log_dir, ask):
     d = ready_key(home)
     if not os.path.isfile(log):
         raise Stop(f"{log} is not a file: give the finished-job log file itself (dragging it into Terminal types its path).")
+    if not os.access(log, os.R_OK):
+        raise Stop(f"{log} cannot be read by you: copy it somewhere you can read it (or ask whoever owns it), then record the copy.")
     if os.path.getsize(log) == 0:  # a record of nothing would still end "both keys signed"
         raise Stop(f"{log} is empty (0 bytes), so a record of it would say nothing about the job: give the log of a finished "
                    f"job, or wait until the robot's software has finished writing it.")
@@ -289,6 +296,7 @@ def check(home, folder, contact_pin):
     shown = []
     for line in text.splitlines():  # the check's own lines pass; each problem line is said in our words
         line = line if HEAD.match(line) else ("  " if line.startswith("  ") else "") + said("check", line.strip(), **ctx)
+        line = line.replace("NOT VALID: ? ?", "NOT VALID: no key could be read from the countersigned file")
         if line not in shown:
             shown.append(line)
     print("\n".join(shown))
@@ -332,6 +340,9 @@ def main(argv=None, ask=None):
             record(home, pos[0], names, o.get("--out"), o.get("--own-log"), ask)
             return 0
         return check(home, pos[0], o.get("--contact-pin"))
+    except (KeyboardInterrupt, EOFError):  # Ctrl-C anywhere, Ctrl-D at a question; each step leaves nothing half-made
+        print("\nNOT DONE: stopped before the end; nothing half-made was left. Run the same command again to do it.")
+        return 130
     except Stop as e:
         if e.raw is not None:
             keep(home, e.raw)

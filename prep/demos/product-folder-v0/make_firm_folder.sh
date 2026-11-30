@@ -5,7 +5,7 @@
 #
 #   bash prep/demos/product-folder-v0/make_firm_folder.sh <out folder>
 #
-# Needs the ready-made tet-cli-macos-<arch> and its SHA256SUMS beside tet_operator.py (not committed);
+# Needs the ready-made tet-cli-macos-<arch> and its SHA256SUMS beside tet_operator.py (not committed; build_tet_cli.sh makes both);
 # the binary is checked against SHA256SUMS with tet-cli/prebuilt/check-download.sh before it goes in.
 # Prints the zip's path, size and SHA-256. Exit 0 when written, 1 when refused.
 set -euo pipefail
@@ -49,6 +49,8 @@ cp -p tet-cli/prebuilt/check-download.sh "$stage/$NAME/$PF/check-download.sh"  #
 chmod 755 "$stage/$NAME/$PF/$BIN"
 rm -f "$ZIP.part"  # zip adds to an archive that exists: a part left by a failed run must not end up inside
 (cd "$stage" && zip -qrX "$ZIP.part" "$NAME")
+# A file handed to a firm names neither the person nor the machine that built it (build_tet_cli.sh remaps the paths).
+python3 "$PF/check_zip_names_nobody.py" "$ZIP.part" >&2 || { rm -f "$ZIP.part"; echo "refused: the zip names its builder; nothing written." >&2; exit 1; }
 mv "$ZIP.part" "$ZIP"
 echo "$ZIP"
 echo "size: $(stat -f %z "$ZIP") bytes"
