@@ -96,6 +96,47 @@ Run `check` with no pins and it refuses and says which are missing.
 A robot folder takes one job: `make` writes the job's records into it, and refuses a folder that
 already holds records. For a second job, `init` a new robot folder.
 
+## Your own log, not our sample
+
+`own_log.py` signs ONE finished-job log file your own software wrote, byte for byte as it is. Nothing
+is added to the file, and nothing is taken from it to name the job: the job's, the robot's and the
+site's names are what you type (three flags, or three questions when you run it in a terminal).
+
+    python3 own_log.py sign  <your log file> <new package folder> --robot-dir <robot folder> \
+        --job "<job name>" --robot "<robot name>" --site "<site name>"
+    python3 own_log.py check <package folder> --robot-pin <copy of the robot's pin, kept outside it>
+
+Which shapes it reads, as tried on the samples in this repository (`test_own_log.py`):
+
+| Your file | What the record says |
+|---|---|
+| text, one line per event (UTF-8) | read as text: the number of lines |
+| CSV (every row the same number of fields, two or more) | read as CSV: rows and fields |
+| JSON lines (every line one JSON object) | read as JSON lines: the number of lines |
+| PX4 ULog (`.ulg`) | read as PX4 ULog: the number of whole messages |
+| MCAP (`.mcap`), or any other file | bytes signed as given; contents not read by TET |
+| a folder, such as a ROS 2 bag | not signed: give the one recording file inside it (its `.mcap` or `.db3` file) |
+
+"Read" means only that the whole file reads as that shape and the count above; nothing in it is
+judged. A file the kit cannot read is still signed. No CSV, JSON lines or ROS 2 bag sample is in the
+repository: the tests write the CSV and JSON lines samples from the PX4 sample's message list, and the
+folder test holds the MCAP sample only. The MCAP sample (`fixtures/ros2-circle-1s.mcap`) was written by
+the repository's MCAP generator (`robot-sim/mcap/gen.py` on branch `demo/mcap-signer-v4`, `--seconds 1`);
+the MCAP reader on that branch is not part of the kit, so MCAP is signed as bytes.
+
+Limits, printed with every result: a file of at most 16777216 bytes (16 MiB), in at most 64 chunks of
+262144 bytes. A larger file gets one sentence saying so: sign the log of one shorter job, or tell us
+the size you need. The check reads at most 65 records (64 chunks and the file record).
+
+What a VALID shows: that the key behind the robot pin you hold signed exactly these bytes, chunk by
+chunk, and the three names written with them. What it does not show, printed on the same screen: that
+the log is complete or true, that the three names are right, when it was signed (no chain anchor;
+planned), anything inside a file whose contents were not read, which machine held the key, or that the
+site agreed (no countersign in this package). A refused check prints the names as what the package
+claims, not as checked.
+
+`own_controls.py` breaks each of these checks in turn, in a scratch copy, and requires its tests to fail.
+
 ## Where each key lives, and who can read it
 
 | Key | Where it lives after `make` | Who can read it |
