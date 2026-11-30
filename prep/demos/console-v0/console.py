@@ -46,6 +46,7 @@ existing --work folder keeps its own mode; the key file in it is 0600.
 """
 
 import argparse
+import base64
 import errno
 import hashlib
 import fcntl
@@ -56,6 +57,7 @@ import re
 import secrets
 import select
 import shutil
+import tempfile
 import stat
 import subprocess
 import sys
@@ -99,7 +101,13 @@ TEMP_DIR = ".console-temp"  # where console v0b's practice steps ran; only their
 PRACTICE_TMP = re.compile(r"(device|flight)-[a-z0-9_]{8}")
 PAGE_FILES = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
               "/app.css": ("app.css", "text/css; charset=utf-8"),
-              "/office.js": ("office.js", "text/javascript; charset=utf-8")}
+              "/office.js": ("office.js", "text/javascript; charset=utf-8"),
+              "/live.js": ("live.js", "text/javascript; charset=utf-8")}
+# ── the live check: one arriving record folder, sent by the page, checked by itself ──
+LIVE_MAX_BODY = 8 << 20  # one folder's files, base64 in JSON; the page says so when a folder is larger
+LIVE_MAX_FILES = 16
+PIN_WORDS = ", not --pin-contact"  # jobrecord.py's words for a countersign by another key than the pin
+LIVE_SKIP = "countersign.html"  # the page the contact opens; jobrecord.py check does not read it
 # ── job records (v1): the list, the filing, the key sheet ──
 PIN_RE = re.compile(r"(tet-ed25519:[0-9a-f]{64})\n(tet-mldsa44:[0-9a-f]{64})\n?")  # notebook.py's own pin form
 MAX_JOBS = 200  # rows checked and shown at once, oldest first; the answer names the bound and the total
@@ -144,8 +152,20 @@ def tool_env(extra=None):
 
 
 class Console:
-    def __init__(self, work, records, tet_cli, receive=None, notebook=None, receive_pins=()):
+    def __init__(self, work, records, tet_cli, receive=None, notebook=None, receive_pins=(), live_pins=()):
         self.tet_cli = os.path.abspath(tet_cli)
+        # the live check's site contact pins, one per label: read once here; a later change to a file is refused, not used
+        self.live_pins = {}
+        for given in live_pins:
+            label, eq, path = given.partition("=")
+            path = os.path.abspath(path)
+            why = label_problem(label) if eq else "give it as LABEL=FILE"
+            if why is None and fold_name(label) in {fold_name(x) for x in self.live_pins}:
+                why = "one pin per label"
+            pin = read_pin(path) if why is None else None
+            if why or pin is None:
+                raise StartRefused(f"--live-pin {given}: {why or 'the file is not a pin (two key ids, as device.pin holds them)'}")
+            self.live_pins[label] = (path, pin)
         # the receiver's own pins and chain for a job record, kept outside the folder: passed to the checker as given
         self.receive_pins = list(receive_pins)
         self.notebook = None
@@ -527,12 +547,7 @@ class Console:
 
     def firm_pin(self):
         """The firm's two key ids, as the pin file holds them, or None."""
-        raw = read_small(self.notebook[0]) if self.notebook else None
-        try:
-            m = PIN_RE.fullmatch(raw.decode("ascii")) if raw is not None else None
-        except UnicodeDecodeError:  # not ascii, so not a pin
-            return None
-        return (m.group(1), m.group(2)) if m else None
+        return read_pin(self.notebook[0]) if self.notebook else None
 
     def need_notebook(self):
         if self.notebook is None:
@@ -559,7 +574,7 @@ class Console:
                     stack.append((sub, e.path))
         return found
 
-    def check_job(self, names, path):
+    def check_job(self, names, path, keep_lines=False, extra=()):
         """One row, its state worked out by jobrecord.py check alone: countersigned, ours-only, refused or
         unreadable, with the checker's own lines."""
         row = {"path": names, "name": names[-1], "filed": names[0].casefold() == FILED and len(names) > 1}
@@ -573,10 +588,12 @@ class Console:
             return dict(row, state="unreadable", reasons=["a folder name holds a control or line-breaking character"])
         try:
             pins = self.receive_pins if self.receive is not None else ["--pin-operator", self.notebook[0], "--chain", self.notebook[1]]
-            rc, out, err = self.run([JOBRECORD, "check", path, *pins], {"TET_CLI": self.tet_cli})
+            rc, out, err = self.run([JOBRECORD, "check", path, *pins, *extra], {"TET_CLI": self.tet_cli})
         except subprocess.TimeoutExpired:
             return dict(row, state="unreadable", reasons=["the check took too long and was stopped"])
         row.update(classify_job(rc, out, err))
+        if keep_lines and self.receive is None:  # the live check reads each side's line from the checker's answer
+            row["lines"] = out.splitlines()[:80]
         if self.receive is not None:  # the receiver's page shows the checker's whole answer
             row["lines"] = out.splitlines()[:80]
             row["from"] = [ln for ln in row["lines"] if ln.startswith("FROM:")]  # the checker's words, never the console's
@@ -590,6 +607,63 @@ class Console:
         if not os.path.lexists(os.path.join(d, "record.bin")):
             return self.check_handover(self.receive)
         return dict(self.check_job(self.receive, d), kind="job")
+
+    def live_pin_list(self):
+        self.need_notebook()
+        return {"pins": [{"label": k, "short": pin_short(p), "ed": p[0], "ml": p[1]} for k, (_, p) in self.live_pins.items()]}
+
+    def live_check(self, files, label=None):
+        """One record folder the page read from its inbox, checked by itself: its files are written to a new
+        scratch folder, jobrecord.py check runs on that alone, and the folder is removed. Nothing is kept
+        between two checks, so a row's state is never an earlier answer. With a label, the countersign must
+        be by the contact key pinned for it at start; with none, no row is VALID."""
+        self.need_notebook()
+        pin = None
+        if label is not None:
+            if not isinstance(label, str) or label not in self.live_pins:
+                raise Refused(400, "label", "no pin was given at start for that label")
+            path, pin = self.live_pins[label]
+            if read_pin(path) != pin:
+                raise Refused(409, "pin-changed", f"the pin file for {label} changed after the console started (or cannot "
+                              "be read); it is not used: start the console again to check against the new pin")
+        if not isinstance(files, dict) or not files:
+            raise Refused(400, "body", "no files")
+        if len(files) > LIVE_MAX_FILES:
+            raise Refused(413, "too-many-files", f"the folder holds {len(files)} files; at most {LIVE_MAX_FILES} are read")
+        seen = {}
+        for n in sorted(x for x in files if isinstance(x, str)):
+            if fold_name(n) in seen:
+                raise Refused(400, "same-name", f"the folder holds two files whose names differ only in capital letters "
+                              f"({seen[fold_name(n)]} and {n}); this computer cannot keep both, so the folder is not "
+                              f"checked. Ask the sender for the folder again")
+            seen[fold_name(n)] = n
+        scratch = tempfile.mkdtemp(prefix="live-check-")
+        try:
+            d = os.path.join(scratch, "record")
+            os.mkdir(d)
+            for name, b64 in files.items():
+                if not isinstance(name, str) or not NAME.fullmatch(name) or name.startswith(".") or not isinstance(b64, str):
+                    raise Refused(400, "name", "a file name the check does not take")
+                try:
+                    data = base64.b64decode(b64, validate=True)
+                except ValueError:
+                    raise Refused(400, "body", "a file that is not base64")
+                with open(os.path.join(d, name), "xb") as f:
+                    f.write(data)
+            extra = []
+            if pin is not None:  # the pin as read at start, written outside the record folder
+                with open(os.path.join(scratch, "contact.pin"), "x") as f:
+                    f.write(f"{pin[0]}\n{pin[1]}\n")
+                extra = ["--pin-contact", os.path.join(scratch, "contact.pin")]
+            row = self.check_job(["record"], d, keep_lines=True, extra=extra)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        if pin is not None:  # the checker names the flag; the page names the label
+            row["reasons"] = [r[:-len(PIN_WORDS)] + f", not the key pinned for {label}" if r.startswith("contact: signed by ")
+                              and r.endswith(PIN_WORDS) else r for r in row.get("reasons", [])]
+        elif row["state"] == "countersigned":
+            row["state"] = "unpinned"
+        return dict(row, sides=live_sides(row, row.pop("lines", []), label))
 
     def jobs(self):
         self.need_notebook()
@@ -848,6 +922,21 @@ def label_problem(label):
     return None
 
 
+def read_pin(path):
+    """A pin file's two key ids, or None."""
+    raw = read_small(path)
+    try:
+        m = PIN_RE.fullmatch(raw.decode("ascii")) if raw is not None else None
+    except UnicodeDecodeError:  # not ascii, so not a pin
+        return None
+    return (m.group(1), m.group(2)) if m else None
+
+
+def pin_short(pin):
+    h = pin[0].split(":")[1]
+    return f"{h[:4]} {h[4:8]}"
+
+
 def read_small(path, limit=4096):
     """A small plain file's bytes, read without following a link; None otherwise."""
     try:
@@ -918,6 +1007,36 @@ def classify_job(rc, out, err):
     if rc == 1 and problems:
         return {"state": "refused", "reasons": problems, "summary": summary}
     return {"state": "unreadable", "reasons": ["the check gave no reason it could name"], "summary": summary}
+
+
+def live_sides(row, lines, label=None):
+    """Each side's two signature halves as the checker judged them: (state, the checker's words). A side
+    is "valid" only from the checker's own "signed, both halves" / "countersigned, both halves" line."""
+    problems = row.get("reasons", []) if row["state"] in ("refused", "ours-only") else []
+    m = next((CONTACT_OK.fullmatch(ln) for ln in lines if CONTACT_OK.fullmatch(ln)), None)
+    def side(who, ok_line):
+        # the checker prefixes a contact problem "contact: " and a log problem "log: "; an operator problem is
+        # prefixed "operator: " or, when sig-operator.json cannot be read, names that file
+        mine = [p for p in problems if p.startswith(who + ": ") or
+                (who == "operator" and not p.startswith(("contact: ", "log: ")))]
+        if who == "contact" and (row["state"] == "ours-only" or NOT_COUNTERSIGNED in mine):
+            return {"state": "waiting", "why": ["waiting for countersign"]}
+        if mine:
+            return {"state": "refused", "why": mine}
+        ok = next((ln[len(ok_line):] for ln in lines if ln.startswith(ok_line)), None)
+        if ok is not None and who == "contact" and label is None:
+            # no pin for this inbox: the signatures hold, but nothing says whose key countersigned
+            return {"state": "unpinned", "why": [
+                "the signatures match the record, but the site contact's key is not pinned, so this does not show "
+                f"that the site you expect countersigned (it was key {pin_short((m.group(1), ''))})"]}
+        if ok is not None:
+            return {"state": "valid", "why": ["Ed25519 and ML-DSA-44: both halves checked"] +
+                    ([f"countersigned by the key pinned for {label} ({pin_short((m.group(1), ''))})"] if who == "contact" else [])}
+        return {"state": "unknown", "why": ["not checked"]}
+    if row["state"] == "unreadable":
+        return {"operator": {"state": "unknown", "why": ["not checked"]}, "contact": {"state": "unknown", "why": ["not checked"]}}
+    return {"operator": side("operator", "OPERATOR: signed, both halves: "),
+            "contact": side("contact", "CONTACT: countersigned, both halves: ")}
 
 
 def parse_verify(rc, out):
@@ -997,13 +1116,13 @@ def make_handler(console):
                 with open(os.path.join(page_dir, "page.html"), "rb") as f:
                     body = f.read().replace(b"__TOKEN__", console.token.encode())
                 return self.send(200, body, "text/html; charset=utf-8")
-            if url.path in ("/office", "/keysheet"):
+            if url.path in ("/office", "/keysheet", "/live"):
                 if not self.token_ok(given):  # the job pages answer as the bare page does without the token
                     return self.send(200, NOTICE, "text/html; charset=utf-8")
                 if console.receive is not None:
                     return self.send_json(404, {"error": "receive-only"})
-                if url.path == "/office":
-                    with open(os.path.join(page_dir, "office.html"), "rb") as f:
+                if url.path in ("/office", "/live"):
+                    with open(os.path.join(page_dir, url.path[1:] + ".html"), "rb") as f:
                         return self.send(200, f.read().replace(b"__TOKEN__", console.token.encode()), "text/html; charset=utf-8")
                 try:
                     holder = (q.get("name") or [None])[0]
@@ -1029,7 +1148,7 @@ def make_handler(console):
             if len(length) != 1 or not re.fullmatch(r"[0-9]{1,12}", length[0]) or self.headers.get("Transfer-Encoding"):
                 return self.send_json(400, {"error": "body"})
             n = int(length[0])
-            if n < 0 or n > MAX_BODY:
+            if n < 0 or n > (LIVE_MAX_BODY if self.path == "/api/live/check" else MAX_BODY):
                 return self.send_json(413, {"error": "size"})
             raw = self.rfile.read(n) if n else b"{}"
             try:
@@ -1053,8 +1172,10 @@ def make_handler(console):
                 "/api/record/check": lambda: console.check_record(body.get("path")),
                 "/api/handover/check": lambda: console.check_handover(body.get("path")),
                 "/api/jobs": lambda: console.jobs(),
+                "/api/live/pins": lambda: console.live_pin_list(),
                 "/api/jobs/file": lambda: console.file_jobs(),
                 "/api/labels/set": lambda: console.set_label(body.get("key"), body.get("label")),
+                "/api/live/check": lambda: console.live_check(body.get("files"), body.get("label")),
             }
             if self.path in ("/api/machine/add", "/api/job/send"):
                 return self.send_json(409, {"error": "not-connected"})
@@ -1094,7 +1215,11 @@ def main():
                     help="only check FOLDER, a hand-over or job-record folder you were given; makes and writes nothing")
     for opt, what in (("--pin-operator", "the operator's pin"), ("--pin-contact", "the contact's pin"), ("--chain", "the chain file")):
         ap.add_argument(opt, metavar="FILE", help=f"with --receive and a job record: {what}, kept outside the folder")
+    ap.add_argument("--live-pin", metavar="LABEL=FILE", action="append", default=[],
+                    help="with --notebook: the site contact's pin for LABEL, for the live check; one per label, read once at start")
     a = ap.parse_args()
+    if a.live_pin and a.notebook is None:
+        sys.exit("--live-pin goes with --notebook")
     given = [x for opt, v in (("--pin-operator", a.pin_operator), ("--pin-contact", a.pin_contact), ("--chain", a.chain))
              if v is not None for x in (opt, os.path.abspath(v))]
     if given and a.receive is None:
@@ -1111,7 +1236,7 @@ def main():
                                   or not NAME.fullmatch(os.path.basename(os.path.realpath(a.receive)))):
         sys.exit("--receive: give a folder (not a link, and a name with no control character)")
     try:
-        console = Console(a.work, a.records or os.path.join(a.work, "records"), a.tet_cli, a.receive, a.notebook, given)
+        console = Console(a.work, a.records or os.path.join(a.work, "records"), a.tet_cli, a.receive, a.notebook, given, a.live_pin)
     except StartRefused as e:
         sys.exit(str(e))
     try:

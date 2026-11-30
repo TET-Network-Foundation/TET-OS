@@ -68,6 +68,32 @@ the label instead of `site-<hex>`, and the row keeps the signed key and the labe
 unique (folded for case), may not be `filed` or start with `site-`, and hold no `/`, `\` or `:`. At most 200 records are checked per list, oldest first; the answer names the bound and
 the total.
 
+## The live check (v0)
+
+Start with `--notebook` as for job records and open `/live?t=...` (the printed address, with `/live` in place
+of `/`). **Choose the inbox folder** opens the browser's folder picker (Chromium-based browsers have the one it
+needs); nothing leaves the computer, and there is no account. Every two seconds the page reads each record
+folder in the inbox (at most 50, and at most 16 files and 6 MiB each; it says so when it stops short) and,
+whenever a folder's bytes differ from the ones last checked, sends them to `POST /api/live/check`. The console
+writes them to a new scratch folder, runs `jobrecord.py check` on that alone against the notebook's pin and
+chain, and removes it. A row shows each side's two signature halves as the checker judged them: VALID (only on a row the checker called countersigned; on any other row a side whose halves
+hold says "signature holds"), the checker's exact reason, or "waiting for countersign" where only the operator signed. The operator is pinned by the notebook. The site's contact is pinned per site: start with
+`--live-pin LABEL=FILE` (one per label, the site's two key ids as `device.pin` holds them, kept outside any record
+folder) and choose the site on the page, which lists each pin by its short form. A row says VALID only when the
+countersign was made with the key pinned for the chosen site; another key, even with valid signatures, is refused
+with "signed by <key>, not the key pinned for <label>". With no site chosen, or no pin given, no row says VALID: it
+says the signatures match but the site's key is not pinned. Pins are read once, at start; if a pin file changes
+afterwards, every check for that label is refused with "the pin file for <label> changed after the console
+started" until the console is started again. Choosing another site checks every folder again. An answer is shown only
+for the bytes it was asked about. Records are checked as they arrive.
+
+What it does not do: it does not reach into a robot. It reads the record folders that the watcher
+(`../operator-kit-v0/watch.py`) makes from log files the operator's own software writes. Fleet software
+writing the record itself is planned (step 3), not built.
+
+Tests: `test_live.py` (the route, real records), `live_browser_check.mjs` (end to end: the watcher's output
+dropped into the page's inbox; needs a Playwright already on the computer). Controls: `controls_live.sh`.
+
 ## The receiver's page
 
     TET_CLI=path/to/tet-cli python3 prep/demos/console-v0/console.py --receive path/to/the-folder

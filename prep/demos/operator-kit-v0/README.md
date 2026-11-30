@@ -96,6 +96,51 @@ Run `check` with no pins and it refuses and says which are missing.
 A robot folder takes one job: `make` writes the job's records into it, and refuses a folder that
 already holds records. For a second job, `init` a new robot folder.
 
+## The watcher
+
+    python3 prep/demos/operator-kit-v0/watch.py <logs folder> --notebook <operator notebook> --outbox <folder>
+
+It watches one folder for `*.log` files that the operator's own software writes, and makes for each finished
+log the job record `jobrecord.py make` makes (signed by the notebook's key, both halves; no new format), in
+`<outbox>/<the log's SHA-256 in hex>-<name>/`. A log is finished when its last line is a whole
+`<ms> job <id> end` line and it has not changed since the previous pass. A log that is a link or has more than one name
+(a hard link) is not signed. The folder is opened once at start (not through a link) and read only through
+that handle: if it is moved, removed or replaced later, each pass says so and reads nothing. A file system error
+ends the pass with one line, not the watcher. The watcher trusts only what it wrote: it keeps a list of the
+records it made (SHA-256 and log name, and the outbox they are for), signed with the notebook's key, in
+`<outbox>.watcher-list.json` beside the outbox. A log whose SHA-256 is on that list is never signed again, also
+after a restart. An outbox entry that is not on the list is named on a line as not made by this watcher and is
+never counted as signed; a log whose SHA-256 names such an entry waits until it is moved out. A list that changed
+since the watcher wrote it, or whose signature does not check at start, is named on a line, and the watcher signs
+nothing more until a person looks and restarts it. The list's freshness is not checked yet. A stop after a record is moved into the outbox and before the list is
+written leaves that record off the list: the first pass after the next start names it, and that log waits until it
+is moved out. The
+console's live check does not read the list; it trusts only the signatures and the pinned keys. The outbox is opened once at start too: moved
+or replaced later, a pass says so and signs nothing. Each record is made in a private folder the watcher creates for
+it in the outbox, `.part-<random>` (mode 0700, opened once and held by its handle; the record folder inside it is
+made and opened the same way). A folder swapped in between the make and the open that is not empty or not mode 0700 is let go untouched; an empty mode-0700 folder of the same user swapped in there cannot be told apart from the private one, so it is used and removed after the move. The two
+signing tools take paths, so they work in a temporary folder of their own; only the files a record holds are read
+back from it and written into the private folder through its handle. They are then read back through the handle,
+and the record is moved only when it holds exactly those files and bytes and its signature checks. The move is one
+step from the private folder's handle to the outbox's handle that fails when the record's name exists: macOS
+`renameatx_np` with `RENAME_EXCL`, or Linux `renameat2` with `RENAME_NOREPLACE`, called through `ctypes`, because
+Python's `os` has no such call. The watcher does not start without one. An entry put under the record's name
+first is not replaced: it is named on a line, the record is cleared from its private folder, and the log waits
+until the entry is moved out. After the move the private folder is removed by its name, once its inode is checked
+against the handle. No call removes a folder by its handle, so an empty folder swapped in between those two steps
+could be removed; nothing else could. Every outbox entry not on the list, a `.part-` name included, is foreign: put
+there before start, during a pass, or left by a stop during signing, it is named on a line and never renamed,
+signed, counted or removed. A log whose record name, or whose working name of earlier versions
+(`.part-<SHA-256>-<name>`), such an entry holds waits until a person moves it out. A private folder left by a stop
+is named the same way and never reused; the log is signed again in a new one. An entry named by the SHA-256 that
+is not a whole record is named on a line, and so is an entry whose name differs from a listed record's only in the
+character after the SHA-256. Not defended: another program running as the same user, which can swap in its own empty
+private folder before it is opened, can enter the private folder, and can read the notebook's key anyway. A signing tool
+(tet-cli, 120 s) or page builder (node, 60 s) that gives no answer in time is stopped with a line, and the log is
+tried again on the next pass. At most `--max-per-pass` files (default 50) are
+opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints
+one line per record. It does not reach into a robot. Tests: `test_watch.py`.
+
 ## Where each key lives, and who can read it
 
 | Key | Where it lives after `make` | Who can read it |

@@ -438,6 +438,23 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/console-v0/test_console_v1.py
 
+      # The live check (prep/demos/console-v0/test_live.py): each record folder the page sends is checked by
+      # itself; a byte changed after arrival is refused; one signature half swapped, once per half, once per
+      # side, names its own reason. The watcher (prep/demos/operator-kit-v0/test_watch.py): a log is signed
+      # once, never while it is being written, and the scan is bounded and says so.
+      # Controls: prep/demos/console-v0/controls_live.sh.
+      - if: needs.gate.outputs.code == 'true'
+        name: live check — each arriving record checked by itself, one half broken at a time
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/console-v0/test_live.py
+
+      - if: needs.gate.outputs.code == 'true'
+        name: watcher — a finished log signed once, a half-written log never, the scan bounded
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/operator-kit-v0/test_watch.py
+
       # The whole point of GET /chain: an agent cannot DERIVE the genesis hash, because tet-core
       # computes it from treasury configuration. This starts a real node, lets the SDK discover the
       # binding with TET_CHAIN_ID and TET_GENESIS_HASH UNSET — the signing step refuses to run if
