@@ -4,8 +4,10 @@ in a throwaway copy, run the tests and print every refusal whose deletion leaves
 
     TET_CLI=/path/to/tet-cli python3 prep/demos/operator-kit-v0/sweep_refusals.py [--jobs N]
 
-A refusal is a `return` (not of None), a `raise`, or an `.append`/`.extend`/`.insert`/`print` call holding a
-reason: an f-string, or a string with a space in it. Its guard is the nearest `if`, `elif` or typed `except`
+A refusal is a `raise` of an exception, a `return` (not of None) of a reason, or an `.append`/`.extend`/
+`.insert`/`print` call holding one. A reason is an f-string or a string with a space in it; a `return` also
+refuses when it hands on a reason held in a variable: a non-empty list literal (`[why]`) or a pair
+`(problems, None)`. Its guard is the nearest `if`, `elif` or typed `except`
 around it in its function, or the conditional expression `a if c else b` with the reason on one side only.
 Turning it off: the `if` test made False (True when the refusal is in its else), the `except` made to catch
 nothing, the conditional expression replaced by its other side; a refusal with no guard in its function (always
@@ -20,8 +22,8 @@ taken, as in an onerror callback) is replaced by `pass`. Several refusals under 
 Exit 0 only with 0 survivors; 1 with any; 2 if the sweep could not run. A test that errors (raises) with a
 refusal off counts as refusing it, as one that fails does; a named control (controls.py) asks more, a failure of
 the test's own assertion. Known limits: a refusal reached only by a subprocess that drops the environment counts
-as unreached, so it is reported, never hidden; a refusal whose reason is held in a variable before the statement
-that returns it is not found.
+as unreached, so it is reported, never hidden; a reason held in a variable and returned bare (`return why`) is
+not found, nor one added through a call other than the four named.
 """
 
 import ast
@@ -90,12 +92,22 @@ def reason_in(node):
                                                  and " " in n.value) for n in ast.walk(node))
 
 
+def held_reason(v):
+    """A reason passed on in a variable: a non-empty list literal ([why]), or a (problems, None) pair whose
+    problems are not a constant or an empty list."""
+    if any(isinstance(n, ast.List) and n.elts for n in ast.walk(v)):
+        return True
+    return (isinstance(v, ast.Tuple) and len(v.elts) == 2 and isinstance(v.elts[1], ast.Constant)
+            and v.elts[1].value is None and not isinstance(v.elts[0], ast.Constant)
+            and not (isinstance(v.elts[0], ast.List) and not v.elts[0].elts))
+
+
 def is_refusal(s):
     if isinstance(s, ast.Return):
         return s.value is not None and not (isinstance(s.value, ast.Constant) and s.value.value is None) \
-            and reason_in(s.value)
+            and (reason_in(s.value) or held_reason(s.value))
     if isinstance(s, ast.Raise):
-        return s.exc is not None and reason_in(s.exc)
+        return s.exc is not None  # every raise of an exception refuses; a bare re-raise passes one on
     if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call):
         f = s.value.func
         name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None

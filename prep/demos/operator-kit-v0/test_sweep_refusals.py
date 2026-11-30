@@ -28,6 +28,11 @@ KIT = textwrap.dedent('''\
         return None
     def kind(n):
         return "ok" if n % 2 == 0 else f"odd {n}, refused"
+    def held(n):
+        why = f"held {n}, refused"
+        if n < 0:
+            return [why], None
+        return [], n
     if __name__ == "__main__":
         print(size_problem(int(sys.argv[1])))
     ''')
@@ -35,6 +40,8 @@ TESTED = textwrap.dedent('''\
     import os, subprocess, sys, unittest
     import kit
     class T(unittest.TestCase):
+        def test_held(self):
+            self.assertEqual(kit.held(-1), (["held -1, refused"], None))
         def test_kind(self):
             self.assertEqual(kit.kind(3), "odd 3, refused")
         def test_size_in_a_process(self):  # reached only inside kit.py started as a process
@@ -87,13 +94,13 @@ class Sweep(unittest.TestCase):
             "    def test_size_from_the_fixture(self):\n        self.assertEqual(self.size, 'size 11: over the cap of 10')\n"
             "    def _unused(self):"), 1)
         rc, out = sweep(fixture + NAME_TEST)
-        self.assertIn("kit.py:3 (if; refusal line 4): refused by a test (FAIL; 3 test(s) reach it)", out)
+        self.assertIn("kit.py:3 (if; refusal line 4): refused by a test (FAIL; 4 test(s) reach it)", out)
         self.assertEqual(rc, 0, out)
 
     def test_every_refusal_tested_sweeps_clean_and_exits_0(self):
         rc, out = sweep(TESTED + NAME_TEST)
         self.assertEqual(rc, 0, out)
-        self.assertIn("3 refusal guards found", out)
+        self.assertIn("4 refusal guards found", out)  # the held reason counts
         self.assertIn("0 survivors", out)
 
 
