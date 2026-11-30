@@ -141,6 +141,48 @@ tried again on the next pass. At most `--max-per-pass` files (default 50) are
 opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints
 one line per record. It does not reach into a robot. Tests: `test_watch.py`.
 
+## Your own log, not our sample
+
+`own_log.py` signs ONE finished-job log file your own software wrote, byte for byte as it is. Nothing
+is added to the file, and nothing is taken from it to name the job: the job's, the robot's and the
+site's names are what you type (three flags, or three questions when you run it in a terminal).
+
+    python3 own_log.py sign  <your log file> <new package folder> --robot-dir <robot folder> \
+        --job "<job name>" --robot "<robot name>" --site "<site name>"
+    python3 own_log.py check <package folder> --robot-pin <copy of the robot's pin, kept outside it>
+
+Which shapes it reads, as tried on the samples in this repository (`test_own_log.py`):
+
+| Your file | What the record says |
+|---|---|
+| text, one line per event (UTF-8) | read as text: the number of lines |
+| CSV (every row the same number of fields, two or more) | read as CSV: rows and fields |
+| JSON lines (every line one JSON object) | read as JSON lines: the number of lines |
+| PX4 ULog (`.ulg`) | read as PX4 ULog: the number of whole messages |
+| MCAP (`.mcap`), or any other file | bytes signed as given; contents not read by TET |
+| a folder, such as a ROS 2 bag | not signed: give the one recording file inside it (its `.mcap` or `.db3` file) |
+
+"Read" means only that the whole file reads as that shape and the count above; nothing in it is
+judged. A file the kit cannot read is still signed. No CSV, JSON lines or ROS 2 bag sample is in the
+repository: the tests write the CSV and JSON lines samples from the PX4 sample's message list, and the
+folder test holds the MCAP sample only. The MCAP sample (`fixtures/ros2-circle-1s.mcap`) was written by
+the repository's MCAP generator (`robot-sim/mcap/gen.py` on branch `demo/mcap-signer-v4`, `--seconds 1`);
+the MCAP reader on that branch is not part of the kit, so MCAP is signed as bytes.
+
+Limits, printed with every result: a file of at most 16777216 bytes (16 MiB), in at most 64 chunks of
+262144 bytes. A larger file gets one sentence saying so: sign the log of one shorter job, or tell us
+the size you need. The check reads at most 65 records (64 chunks and the file record).
+
+What a VALID shows: that the key behind the robot pin you hold signed exactly these bytes, chunk by
+chunk, and the three names written with them. What it does not show, printed on the same screen: that
+the log is complete or true, that the three names are right, when it was signed (no chain anchor;
+planned), anything inside a file whose contents were not read, which machine held the key, or that the
+site agreed (no countersign in this package). A refused check prints "Shows: nothing", and the names
+as what the package claims, not as checked. A file record whose fields are not of the types this
+version writes (whole numbers for sizes, text for the rest) is refused in one line.
+
+`own_controls.py` breaks each of these checks in turn, in a scratch copy, and requires its tests to fail.
+
 ## Where each key lives, and who can read it
 
 | Key | Where it lives after `make` | Who can read it |
@@ -246,10 +288,17 @@ A log of a job that never happened, signed the same way, checks `VALID`. That is
 check judges bytes and keys, never the world.
 
 `controls.py` breaks each of the kit's own checks in turn, in a scratch copy, and requires the tests
-for it to fail: 96 controls, each run by `controls.py` in two parts (`--part 1/2`, `--part 2/2`); the result on the commit is in its message. Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
+for it to fail: 140 controls (the count in CONTROLS, controls.py), each run by `controls.py` in two parts (`--part 1/2`, `--part 2/2`); the result on the commit is in its message. Taken out, the catch of a crash leaves a traceback; its tests run `kit.py` in its own process and assert on the report line, so that control must fail by their assertion, not by an error; so must the control that prints a reason without escaping it. Which key half fails inside `tet-cli agent verify` is tet-cli's own check;
 it is not switched off here. Two controls make the kit drop one half's refusal (Ed25519, then ML-DSA-44),
 and one makes it drop the logs' record check, so each breaks one thing; the one-half-at-a-time tests are
 the swapped-half tests above, and the half check itself is tet-cli's.
+
+`sweep_refusals.py` finds the refusals from the code instead of from a list: every `return`, `raise` or
+added line in `kit.py` that gives a reason, with the `if` or `except` that guards it. It turns each one off
+in a throwaway copy and runs the tests that reach it (it traces the suite once to know which), and prints
+every refusal whose tests stay green with it off, or that no test reaches. It exits 0 only when there are
+none. Its own tests (`test_sweep_refusals.py`) plant a refusal no test reaches and one whose test passes
+without it, and require exit 1.
 
 ## The chain step: PLANNED (設計中), not built
 

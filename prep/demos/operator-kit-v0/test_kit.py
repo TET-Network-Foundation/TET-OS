@@ -342,6 +342,47 @@ class Kit(unittest.TestCase):
         self.assertIn(f"handover: {p}: record 18 follows {prev[:16]}, not the 0000000000000000 the record names",
                       problems)
 
+    def test_a_correctly_signed_handover_naming_a_robot_permit_its_log_does_not_cite_is_refused_for_the_permit(self):
+        """Both sides correctly sign a record naming a permit held by the robot, and both logs hold that record at
+        the place it names, but the robot's log entry cites no permit: signatures, chain, place and hand-over all
+        pass, so only the robot-side permit rule can refuse it."""
+        pkg, pid = os.path.join(self.t, "robot-permit-not-cited"), "ab" * 16
+        real_make, real_sign, real_append, robot = tp.make, tp.sign, tp.append, []
+
+        def make(r, customer, agreed, summary, permit=None):
+            robot[:] = [r]
+            return real_make(r, customer, agreed, summary, (r, pid))
+
+        def sign(d, record, scratch, peer_pin, agreed, summary, permit):
+            return real_sign(d, record, scratch, peer_pin, agreed, summary,
+                             ("me" if os.path.samefile(d, robot[0]) else "them", pid))
+
+        def append(d, record, sigs, peer_pin):
+            if not os.path.samefile(d, robot[0]):
+                return real_append(d, record, sigs, peer_pin)
+            run = tp.subprocess.run  # the robot's notebook writes the record without its --permit
+
+            def no_permit(argv, **k):
+                return run([x for x in argv if x not in ("--permit", pid)], **k)
+            tp.subprocess.run = no_permit
+            try:
+                return real_append(d, record, sigs, peer_pin)
+            finally:
+                tp.subprocess.run = run
+
+        tp.make, tp.sign, tp.append = make, sign, append
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["make", pkg] + make_args(pkg)), 0)
+        finally:
+            tp.make, tp.sign, tp.append = real_make, real_sign, real_append
+        with open(os.path.join(pkg, "handover", "record.bin"), "rb") as f:
+            rec = tp.decode(f.read())
+        p = tp.party_of(rec, kit.nb.PIN_RE.fullmatch(kit.nb.read_file(PINS[pkg][0], 4096).decode()).groups())
+        self.assertEqual((rec["permit.party"], rec["permit.id"]), (p, pid))
+        self.assertNotIn("permit", json.loads(kit.read(pkg, "robot-log", "records", rec[p + ".seq"] + ".json")))
+        self.assertEqual(check(pkg), ([f"handover: {p}: record {rec[p + '.seq']} does not cite permit {pid}"], None))
+
     def test_changed_document_does_not_open_the_agreed_hash(self):
         self.rewrite(lambda b: b.replace(b"job=J-0412", b"job=J-0413"), "handover", "document.txt")
         self.assertEqual(check(self.pkg),
@@ -455,6 +496,21 @@ class Kit(unittest.TestCase):
     @staticmethod
     def line_no(pkg, line):
         return kit.read(pkg, "job.log").split(b"\n").index(line) + 1
+
+    @staticmethod
+    def no_job(log):
+        """The honest log with its start and end lines reworded so that no line mentions a job; every other
+        line, every time and the order stay as they are."""
+        log = log.replace(START, b"0 tank inspection, site T-3, route R2", 1)
+        return log.replace(b"\n" + END + b"\n", b"\n16700 inspection over\n", 1)
+
+    def test_a_signed_log_that_names_no_job_is_refused_for_naming_none(self):
+        """A log that names no job at all, signed by a signer that does not apply make's rules, both sides
+        handing it over (every signature real, the document naming this log): every check before the job rules
+        passes, so only the refusal of a log naming no job can answer."""
+        pkg = self.make_with_log("no-job", self.no_job)
+        self.assertFalse(any(kit.mentions_a_job(x) for x in kit.read(pkg, "job.log").split(b"\n")))
+        self.assertEqual(check(pkg), ([NOT_ONE_JOB + "no line names a job start"], None))
 
     def test_near_miss_job_lines_around_another_job_are_refused(self):
         """The log's own start and end lines are near misses (a space before the colon, a space after
@@ -837,6 +893,15 @@ class Kit(unittest.TestCase):
         finally:
             os.chmod(d, 0o700)
 
+    def test_a_package_folder_the_check_cannot_list_is_refused_naming_the_package_folder(self):
+        """The package folder itself cannot be listed: the refusal names it as the package folder, not as '.'."""
+        os.chmod(self.pkg, 0)
+        try:
+            self.assertEqual(check(self.pkg), (["package: the package folder cannot be listed, so the check cannot "
+                                                "tell what it holds; refused"], None))
+        finally:
+            os.chmod(self.pkg, 0o700)
+
     def test_a_pin_with_a_second_name_is_refused(self):
         """A pin file with another name (a hard link) is refused, wherever that name is: inside a folder of the
         package the check cannot list, it would not be seen. The second name here lies outside the package."""
@@ -948,6 +1013,125 @@ class Kit(unittest.TestCase):
         robot = new_robot(self.t, "same-key")[0]
         self.assert_make_refused("the customer's key file holds the robot's key; each side signs with its own key",
                                  key=os.path.join(robot, "device.key"), robot=robot)
+
+    def key_file(self, name, data):
+        """A file of its own, mode 0600, holding `data`."""
+        p = self.key_copy(name, 0o600)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def test_a_customer_key_file_that_does_not_exist_is_refused(self):
+        p = os.path.join(self.t, "no-such-dir", "customer.key")
+        self.assert_make_refused(f"key file {p}: not found", key=p)
+
+    def test_a_customer_key_file_that_is_a_folder_is_refused_before_it_is_opened(self):
+        d = os.path.join(self.t, "key-is-a-folder")
+        os.makedirs(d, mode=0o700)
+        opened = self.assert_make_refused(f"key file {d}: not a regular file", key=d)
+        self.assertNotIn(d, opened)
+
+    def test_a_customer_key_file_owned_by_another_user_is_refused_before_it_is_opened(self):
+        """Fault injection: the kit's own user id is made one more than the file's owner (the real case needs
+        root to arrange); every rule before the owner's passes, so only it can refuse."""
+        p = self.key_copy("other-owner", 0o600)
+        real = kit.os.getuid
+        kit.os.getuid = lambda: real() + 1
+        try:
+            opened = self.assert_make_refused(f"key file {p}: owned by another user", key=p)
+        finally:
+            kit.os.getuid = real
+        self.assertNotIn(p, opened)
+
+    def test_a_customer_key_file_that_cannot_be_opened_after_its_look_is_refused(self):
+        """Fault injection: the open after the look fails, as when the file is swapped for a link between them."""
+        p = self.key_copy("open-fails", 0o600)
+        real = os.open
+
+        def fail_for_key(path, *a, **k):
+            if path == p:
+                raise OSError(40, "too many levels of symbolic links")
+            return real(path, *a, **k)
+        os.open = fail_for_key
+        try:
+            self.assert_make_refused(f"key file {p}: changed while being opened; not read", key=p)
+        finally:
+            os.open = real
+
+    def test_a_customer_key_file_swapped_between_its_look_and_its_open_is_refused(self):
+        """Fault injection: the open file is another file than the one looked at (another inode)."""
+        p, other = self.key_copy("swapped", 0o600), self.key_copy("swapped-other", 0o600)
+        real = kit.os.fstat
+        kit.os.fstat = lambda fd: os.stat(other)
+        try:
+            self.assert_make_refused(f"key file {p}: changed while being opened; not read", key=p)
+        finally:
+            kit.os.fstat = real
+
+    def test_a_customer_key_file_over_its_cap_is_refused(self):
+        p = self.key_file("too-large", b"a " * 512 + b"b")
+        self.assertEqual(os.path.getsize(p), kit.KEY_FILE_MAX + 1)
+        self.assert_make_refused(f"key file {p}: larger than {kit.KEY_FILE_MAX} bytes; not a key file", key=p)
+
+    def test_a_customer_key_file_that_is_not_a_phrase_is_refused(self):
+        for name, data in (("eleven-words", b"a b c d e f g h i j k\n"), ("not-ascii", "\u00e9 b c d e f g h i j k l\n".encode())):
+            with self.subTest(name=name):
+                p = self.key_file(name, data)
+                self.assert_make_refused(f"key file {p}: not a 12- or 24-word phrase", key=p)
+
+    def make_refusal(self, pkg, robot):
+        err = self.opened_during(lambda: kit.make(pkg, robot, CUSTOMER["key"]))[0]
+        self.assertFalse(os.path.lexists(pkg))
+        return err
+
+    def test_a_robot_folder_that_is_not_a_folder_is_refused(self):
+        robot = os.path.join(self.t, "no-robot-here")
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        self.assertEqual(self.make_refusal(pkg, robot),
+                         f"robot folder {robot}: not a folder; make one with notebook.py init --dir {robot}")
+
+    def test_a_robot_folder_with_no_device_pin_is_refused(self):
+        robot = new_robot(self.t, "no-pin")[0]
+        os.remove(os.path.join(robot, "device.pin"))
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        self.assertEqual(self.make_refusal(pkg, robot), f"robot folder {robot}: no device.pin with both key ids; "
+                                                        f"make the folder with notebook.py init")
+        self.assertEqual(kit.nb.read_head(robot)[0], 0)
+
+    def test_a_robot_folder_whose_device_pin_names_another_key_is_refused(self):
+        robot, other = new_robot(self.t, "pin-a")[0], new_robot(self.t, "pin-b")[0]
+        shutil.copy(os.path.join(other, "device.pin"), os.path.join(robot, "device.pin"))
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        self.assertEqual(self.make_refusal(pkg, robot),
+                         f"robot folder {robot}: device.pin does not name the key in device.key")
+        self.assertEqual(kit.nb.read_head(robot)[0], 0)
+
+    def test_make_into_a_folder_that_exists_is_refused_and_main_says_so_on_stderr(self):
+        pkg = os.path.join(self.t, "already-here")
+        os.makedirs(pkg)
+        robot = new_robot(self.t, "already-here")[0]
+        self.assertEqual(self.opened_during(lambda: kit.make(pkg, robot, CUSTOMER["key"]))[0],
+                         f"{pkg} exists; make writes a new folder")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = kit.main(["make", pkg, "--robot-dir", robot, "--customer-key", CUSTOMER["key"]])
+        self.assertEqual((rc, out.getvalue(), err.getvalue()), (1, "", f"make: {pkg} exists; make writes a new folder\n"))
+        self.assertEqual(os.listdir(pkg), [])
+
+    def test_make_with_no_robot_folder_given_is_refused_on_stderr(self):
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = kit.main(["make", pkg, "--customer-key", CUSTOMER["key"]])
+        self.assertEqual((rc, out.getvalue(), err.getvalue()),
+                         (1, "", "make: no --robot-dir given; make signs with the keys in their files\n"))
+        self.assertFalse(os.path.lexists(pkg))
+
+    def test_a_notebook_step_that_fails_is_refused_naming_the_step(self):
+        with self.assertRaises(kit.Fail) as e:
+            kit.notebook(["no-such-step"])
+        self.assertTrue(str(e.exception).startswith("notebook.py no-such-step failed: "), str(e.exception))
+        self.assertGreater(len(str(e.exception)), len("notebook.py no-such-step failed: "))
 
     @staticmethod
     def leaks(data, phrases):
@@ -1901,6 +2085,189 @@ class Kit(unittest.TestCase):
                 self.setUp()
                 self.rewrite(change, *where)
                 self.assertEqual(check(self.pkg), (why, None))
+
+    # ── each remaining refusal, reached on its own: the input passes every check before it ──
+
+    def test_a_pin_file_that_is_not_a_pin_is_refused(self):
+        """The robot's pin given is a file kept outside the package, with one name, holding text that is not
+        the two pin lines: the pin checks before it pass, so only the pin's own form can refuse it."""
+        robot, customer = PINS["template"]
+        bad = os.path.join(self.t, "outside-pins", "not-a-pin.pin")
+        with open(bad, "w") as f:
+            f.write("tet-ed25519:" + "0" * 64 + "\n")
+        self.assertEqual(kit.check(self.pkg, bad, customer), ([
+            f"pins: --robot-pin {bad} is not a pin file: two lines, tet-ed25519:<64 hex> and tet-mldsa44:<64 hex>"],
+            None))
+
+    def test_a_missing_job_log_is_refused_as_missing(self):
+        os.remove(self.path("job.log"))
+        self.assertEqual(check(self.pkg), (["package: job.log is missing or not a plain file"], None))
+
+    def test_a_job_log_the_check_cannot_open_is_refused_naming_it(self):
+        os.chmod(self.path("job.log"), 0)
+        try:
+            self.assertEqual(check(self.pkg), (["package: job.log: Permission denied"], None))
+        finally:
+            os.chmod(self.path("job.log"), 0o600)
+
+    def test_an_entry_the_check_can_list_but_not_look_at_is_refused(self):
+        """A folder that can be listed (read) but not entered (no search bit): its file's name is seen and its
+        kind cannot be told, so it is refused, never skipped."""
+        d = self.path("x")
+        os.makedirs(d)
+        with open(os.path.join(d, "f"), "w") as f:
+            f.write("x")
+        os.chmod(d, 0o444)
+        try:
+            self.assertEqual(check(self.pkg), (["package: x/f cannot be read, so the check cannot tell what it is; "
+                                                "refused"], None))
+        finally:
+            os.chmod(d, 0o700)
+
+    def test_a_log_side_that_is_a_file_is_refused_as_not_a_folder(self):
+        for side in ("robot-log", "customer-log"):
+            with self.subTest(side=side):
+                self.setUp()
+                shutil.rmtree(self.path(side))
+                with open(self.path(side), "w") as f:
+                    f.write("{}\n")
+                self.assertEqual(check(self.pkg), ([f"{side}: is not a folder"], None))
+
+    def test_two_logs_bound_to_different_chains_are_refused(self):
+        """The customer's chain.json names another genesis hash, in the exact form init writes: each side's
+        binding passes on its own, so only their comparison can refuse it."""
+        with open(self.path("customer-log", "chain.json")) as f:
+            c = json.load(f)
+        c["genesis_hash"] = "0x" + "ab" * 32
+        self.write_chain(("customer-log",), json.dumps(c) + "\n")
+        self.assertEqual(check(self.pkg), (["package: the two logs are signed for different chains"], None))
+
+    def test_a_chain_json_that_changes_while_it_is_read_is_refused(self):
+        """Fault injection: the robot's chain.json is rewritten, in the exact form init writes, between the
+        check's own reads and the notebook's read of it. Every check of the file passes, so only the
+        comparison of the two reads can refuse it."""
+        real = kit.nb.chain_env
+
+        def changed(d):
+            with open(os.path.join(d, "chain.json")) as f:
+                c = json.load(f)
+            c["chain_id"] = "another-chain"
+            with open(os.path.join(d, "chain.json"), "w") as f:
+                f.write(json.dumps(c) + "\n")
+            return real(d)
+
+        kit.nb.chain_env = changed
+        try:
+            self.assertEqual(check(self.pkg), (["robot-log: chain.json changed while being read; refused"], None))
+        finally:
+            kit.nb.chain_env = real
+
+    def test_a_permits_entry_that_is_not_a_folder_is_refused(self):
+        for side in ("robot-log", "customer-log"):
+            with self.subTest(side=side):
+                self.setUp()
+                os.rmdir(self.path(side, "permits"))
+                with open(self.path(side, "permits"), "w") as f:
+                    f.write("")
+                self.assertEqual(check(self.pkg), ([f"{side}/permits: cannot be listed; refused"], None))
+
+    def test_a_reading_that_is_not_an_object_is_refused(self):
+        self.assert_record_refused("reading-text", "robot-log", lambda r: r.update(reading="two-party"),
+                                   "its reading is not an object")
+
+    def test_a_reading_missing_a_field_is_refused(self):
+        self.assert_record_refused("reading-no-unit", "robot-log", lambda r: r["reading"].pop("unit"),
+                                   "its reading has no 'unit' field")
+
+    def test_a_reading_whose_value_is_not_text_is_refused(self):
+        self.assert_record_refused("reading-number", "robot-log", lambda r: r["reading"].update(value=5),
+                                   "its reading's unit or value is not text")
+
+    def test_a_two_sided_package_whose_robot_log_holds_no_hand_over_is_refused(self):
+        """The hand-over record and its chain.txt line taken off the robot's log; the customer side kept. The
+        robot's log still verifies, so only the rule that it ends with a hand-over can refuse it."""
+        rec_dir = self.path("robot-log", "records")
+        last = self.records(self.pkg, "robot-log")
+        os.remove(os.path.join(rec_dir, f"{last}.json"))
+        os.remove(os.path.join(rec_dir, f"{last}.json.sig.json"))
+        self.rewrite(lambda b: b"".join(b.splitlines(keepends=True)[:-1]), "robot-log", "chain.txt")
+        self.assert_log_verifies(self.pkg, "robot-log")
+        self.assertEqual(check(self.pkg), (["robot log: holds no hand-over record; it must end with one"], None))
+
+    @staticmethod
+    def after_chunk(k, extra):
+        """A notebook wrapper for make: after the k-th chunk record (1-based), `extra(real, argv, stdin)` too."""
+        count = itertools.count(1)
+
+        def wrapped(real, argv, stdin):
+            out = real(argv, stdin)
+            if argv[0] == "record" and json.loads(stdin)["unit"] == kit.UNIT and next(count) == k:
+                extra(real, argv, stdin)
+            return out
+        return wrapped
+
+    def test_a_signed_chunk_record_that_is_not_a_chunk_line_is_refused(self):
+        """make signs, after chunk 5, a record of the chunk unit whose value is not a chunk line. The log
+        verifies and holds only chunk records before the hand-over, so only the chunk line's form refuses it."""
+        def bad(real, argv, stdin):
+            real(argv, json.dumps({"value": "joblog-chunk 6 of job J-0413", "unit": kit.UNIT}))
+
+        pkg, _ = self.made_patched("not-a-chunk-line", notebook=self.after_chunk(6, bad))
+        self.assert_log_verifies(pkg, "robot-log")
+        self.assertEqual(check(pkg), (["chunk record 7: not a chunk line"], None))
+
+    def test_a_chunk_signed_twice_is_refused_as_the_next_one_missing(self):
+        """make signs chunk 2 twice (records 3 and 4): every record is a chunk line, so only the chunks'
+        numbering can refuse it."""
+        pkg, _ = self.made_patched("chunk-twice", notebook=self.after_chunk(3, lambda real, argv, stdin:
+                                                                              real(argv, stdin)))
+        self.assert_log_verifies(pkg, "robot-log")
+        self.assertEqual(check(pkg), (["chunk 3: missing (record 4 is chunk 2)"], None))
+
+    def test_a_chunk_that_starts_after_the_byte_the_one_before_ends_is_refused(self):
+        """Chunk 1 signed one byte later and one byte shorter, its hash over exactly those bytes: the chunks
+        still end where job.log ends, so only the start of chunk 1 refuses it."""
+        def gap(real, log):
+            c = real(log)
+            o, n, a, b = c[1]
+            return c[:1] + [(o + 1, n - 1, a, b)] + c[2:]
+
+        pkg, _ = self.made_patched("gap", chunks=gap)
+        start = kit.chunks(kit.job_log())[1][0]
+        self.assertEqual(check(pkg), ([f"chunk 1: starts at byte {start + 1}, not {start}"], None))
+
+    def test_a_robot_log_holding_the_hand_over_and_no_chunk_is_refused(self):
+        pkg, _ = self.made_patched("no-chunks", chunks=lambda real, log: [])
+        self.assertEqual(self.records(pkg, "robot-log"), 1)
+        self.assert_log_verifies(pkg, "robot-log")
+        self.assertEqual(check(pkg), (["chunks: the robot's log holds no signed chunk"], None))
+
+    def test_make_refuses_an_empty_job_log(self):
+        self.assert_make_refuses_log(lambda log: b"", "job.log: empty")
+
+    def test_make_refuses_a_log_that_names_no_job(self):
+        self.assert_make_refuses_log(self.no_job, (
+            "job.log: no line says which job this is (a start line such as '0 job J-0412 start: tank "
+            "inspection'), so nobody checking the log could tell which job it records"))
+
+    def test_make_with_its_log_rules_off_still_refuses_a_line_with_no_time_and_never_with_a_traceback(self):
+        """make's own log rules (make_log_problem) turned off: its chunker still refuses a line with no time,
+        naming the line, as a refusal, never a crash."""
+        real = kit.job_log
+        kit.job_log = lambda: real().replace(START + b"\n", START + b"\nx no time\n", 1)
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        robot = new_robot(self.t, os.path.basename(pkg))[0]
+        try:
+            with make_signs_any_log():
+                kit.make(pkg, robot, CUSTOMER["key"])
+            raised = None
+        except Exception as e:  # noqa: BLE001 - a crash must fail this test, not error it
+            raised = e
+        finally:
+            kit.job_log = real
+        self.assertEqual((type(raised), str(raised)), (kit.Fail, "job.log: line 2 does not start with its time in ms"))
+        self.assertFalse(os.path.lexists(pkg))
+        self.assertEqual(kit.nb.read_head(robot)[0], 0)
 
 
 CUSTOMER_PIN_FOR_ALONE = ("pins: --customer-pin given, but this package is signed by the operator only (it holds no "

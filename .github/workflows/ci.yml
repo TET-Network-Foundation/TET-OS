@@ -324,6 +324,16 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/two-party-v0/hunt/test_hunt.py
 
+      # The operator kit signs a firm's own finished-job log (prep/demos/operator-kit-v0/own_log.py): the bytes as
+      # given, in chunks, with the job, robot and site names the person types. One sample of each shape the repo
+      # holds (text, CSV, JSON lines, PX4 ULog, MCAP, a cut ULog) must check, and a copy with one byte changed
+      # must be refused for that chunk; a folder and a file over the printed bound each get one sentence.
+      - if: needs.gate.outputs.code == 'true'
+        name: operator kit own log — a changed byte in a firm's log is refused for its chunk
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/operator-kit-v0/test_own_log.py
+
       # The demo folders: a file of a listed video type, a flight log outside a
       # fixtures/ folder or over 300 KiB, and any file over 1 MiB (except a vendored file whose sha256 its
       # SHA256SUMS lists) are refused. Videos are kept outside git.
