@@ -4,11 +4,13 @@
     TET_CLI=path/to/tet-cli python3 test_watch.py
 """
 
+import contextlib
 import os
 import shutil
 import signal
 import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 
@@ -55,6 +57,33 @@ class Watch(unittest.TestCase):
 
     def records(self):
         return sorted(os.listdir(self.outbox))
+
+    def snap(self, n):
+        """What a person would see of outbox entry n: its inode and the files in it."""
+        p = os.path.join(self.outbox, n)
+        return os.lstat(p).st_ino, sorted(os.listdir(p))
+
+    @staticmethod
+    def working_line(n):
+        return (f"not signed: {n!r}: has the name of a record being made, but this watcher did not start it in this "
+                f"pass; it is not counted as signed, moved or removed (a stop while signing leaves one): move it out "
+                f"of the outbox")
+
+    @staticmethod
+    def held_line(log, n):
+        return (f"not signed: {log}: the outbox holds {n!r}, which this watcher did not make; it is not counted as "
+                f"signed: move it out of the outbox and this log is signed")
+
+    def plant_during_make(self, *entries):
+        """The real make, with entries made in the outbox just before its first call (as by another program)."""
+        real = watch.jr.make
+        def make(*a, **k):
+            watch.jr.make = real
+            for n in entries:
+                os.makedirs(os.path.join(self.outbox, n))
+            return real(*a, **k)
+        watch.jr.make = make
+        self.addCleanup(setattr, watch.jr, "make", real)
 
     def test_a_finished_log_is_signed_once_and_checks_as_the_operators(self):
         write(os.path.join(self.logs, "a.log"), LOG)
@@ -281,17 +310,20 @@ class Watch(unittest.TestCase):
             p.wait()
         os.remove(flag)
         half = part[0]
-        w = self.watcher()  # the next start
-        (aside,) = [n for n in os.listdir(self.outbox) if n.startswith("stopped-")]
-        self.assertEqual(self.lines[1:], [f"outbox: {half!r} was left half made when the watcher was stopped while signing; "
-                                          f"moved to {aside!r}; that log is signed again"])
-        self.assertEqual(sum(w.one_pass() for _ in range(5)), 1)
+        before = self.snap(half)
+        w = self.watcher()  # the next start: that process's work in progress is not this one's
+        self.assertEqual(self.lines[1:], [], "nothing is moved or said at start")
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertEqual(sorted(set(self.lines[1:])), sorted([self.working_line(half), self.held_line("a.log", half)]))
+        self.assertEqual(self.snap(half), before, "named, never moved, removed or added to")
+        shutil.move(os.path.join(self.outbox, half), os.path.join(self.t, f"looked-at-{id(self)}"))  # a person
+        self.assertEqual(w.one_pass(), 1)
         self.assertEqual(sum(self.watcher().one_pass() for _ in range(3)), 0, "and not again after another restart")
-        done = [n for n in self.records() if n != aside]
+        done = self.records()
         self.assertEqual(done, [half[len(watch.PART):]])
         rc, text = jr.check(os.path.join(self.outbox, done[0]))
         self.assertIn("OPERATOR: signed, both halves", text)
-        self.assertEqual([ln for ln in self.lines if ln.startswith(("signed: ", "not signed: "))],
+        self.assertEqual([ln for ln in self.lines if ln.startswith("signed: ")],
                          [f"signed: a.log sha256 {jr.hashlib.sha256(LOG).hexdigest()} -> {os.path.join(self.outbox, done[0])}"],
                          "signed once, and no second signing was tried")
 
@@ -449,13 +481,66 @@ class Watch(unittest.TestCase):
         self.assertEqual(got, sorted([f"not signed: {n!r}: {rule}" for n in os.listdir(self.logs) if n != "l.log"]
                                      + ["not signed: 'l.log': is a link; only a plain file is signed"]), "once each")
 
-    def test_a_half_made_folder_that_cannot_be_moved_aside_is_named_and_the_watcher_starts(self):
+    def test_a_half_made_folder_with_a_name_too_long_to_move_is_named_and_the_watcher_starts(self):
         os.makedirs(self.outbox)
         long = watch.PART + "z" * 240
         os.makedirs(os.path.join(self.outbox, long))
-        self.watcher()
-        self.assertEqual(self.lines[1], f"outbox: {long!r} is a half made record that could not be moved aside "
-                                        f"(File name too long); move it out by hand")
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 0)
+        self.assertEqual(self.lines[1:], [self.working_line(long)], "named once, at the first pass")
+        self.assertEqual(self.records(), [long])
+
+    def test_a_working_name_entry_planted_before_start_is_named_and_never_touched(self):
+        # the exact working name the watcher would make a.log's record under, with a file in it
+        write(os.path.join(self.logs, "a.log"), LOG)
+        os.makedirs(self.outbox)
+        planted = f"{watch.PART}{jr.hashlib.sha256(LOG).hexdigest()}-a.log"
+        os.makedirs(os.path.join(self.outbox, planted))
+        write(os.path.join(self.outbox, planted, "record.bin"), b"planted")
+        before = self.snap(planted)
+        w = self.watcher()
+        self.assertEqual(self.lines[1:], [], "nothing is moved or said at start")
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
+        self.assertEqual(sorted(set(self.lines[1:])), sorted([self.working_line(planted), self.held_line("a.log", planted)]))
+        self.assertEqual(self.snap(planted), before)
+        self.assertEqual(self.records(), [planted])
+        shutil.move(os.path.join(self.outbox, planted), os.path.join(self.t, f"moved-out-{id(self)}"))
+        self.assertEqual(w.one_pass(), 1, "moved out: the log is signed")
+        self.assertEqual(sum(self.watcher().one_pass() for _ in range(3)), 0, "and once only, after a restart")
+
+    def test_working_name_entries_planted_during_a_pass_are_named_and_never_touched(self):
+        # while a.log is being signed, another program makes b.log's working name and one for no log at all
+        log_b = LOG.replace(b"J-1", b"J-2")
+        write(os.path.join(self.logs, "a.log"), LOG)
+        write(os.path.join(self.logs, "b.log"), log_b)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        b_work = f"{watch.PART}{jr.hashlib.sha256(log_b).hexdigest()}-b.log"
+        other = f"{watch.PART}{'0' * 64}-other.log"
+        self.plant_during_make(b_work, other)
+        self.assertEqual(w.one_pass(), 1, "a.log is signed; b.log is not")
+        self.assertEqual([ln for ln in self.lines if ln.startswith("not signed: ")], [self.held_line("b.log", b_work)])
+        before = {n: self.snap(n) for n in (b_work, other)}
+        del self.lines[:]
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 0)
+        self.assertEqual(sorted(set(self.lines)),
+                         sorted([self.working_line(b_work), self.working_line(other), self.held_line("b.log", b_work)]))
+        self.assertEqual({n: self.snap(n) for n in before}, before)
+        self.assertEqual(len([n for n in self.records() if not n.startswith(watch.PART)]), 1)
+
+    def test_an_entry_planted_under_the_records_name_during_signing_is_not_replaced(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        final = f"{jr.hashlib.sha256(LOG).hexdigest()}-a.log"
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        self.plant_during_make(final)  # an empty folder: a rename over it would remove it without a word
+        self.assertEqual(w.one_pass(), 0)
+        self.assertEqual([ln for ln in self.lines if ln.startswith(("signed: ", "not signed: "))],
+                         [f"not signed: a.log: the outbox holds {final!r}, which this watcher did not make; it is not "
+                          f"counted as signed: move it out of the outbox and this log is signed "
+                          f"({watch.PART + final!r}, made in this pass, is left beside it)"])
+        self.assertEqual(os.listdir(os.path.join(self.outbox, final)), [], "the planted folder is still there, empty")
+        self.assertEqual(sorted(self.records()), sorted([final, watch.PART + final]))
 
     def test_an_outbox_name_that_is_not_text_is_printed_escaped_and_does_not_stop_the_watcher(self):
         # a file system that keeps any bytes (Linux ext4) can hold an outbox name that is not UTF-8; print() of it raw
@@ -468,23 +553,35 @@ class Watch(unittest.TestCase):
             self.skipTest("this file system refuses names that are not UTF-8")
         printed = []
         w = watch.Watcher(self.logs, self.A, self.outbox, out=lambda s: (s.encode("utf-8"), printed.append(s)))
-        w.close()
+        try:
+            w.one_pass()
+        finally:
+            w.close()
         self.assertEqual(len(printed), 2)
         self.assertIn(repr(os.fsdecode(bad)), printed[1])
 
     def test_an_outbox_name_that_is_not_text_is_printed_escaped_where_the_disk_refuses_such_names(self):
         # Stand-in for the test above where it skips (APFS): only the outbox listing is replaced, by the name a Linux
-        # listing returns for those bytes; the rename then fails on this disk and that line must print it escaped.
+        # listing returns for those bytes; the line that names it must print it escaped.
         # The real variant is the test above, run by CI on Linux.
-        os.makedirs(self.outbox)
         bad = os.fsdecode(os.fsencode(watch.PART) + b"\xff")
-        real = os.listdir
         printed = []
-        with unittest.mock.patch.object(watch.os, "listdir", lambda p: [bad] if isinstance(p, int) else real(p)):
-            w = watch.Watcher(self.logs, self.A, self.outbox, out=printed.append)
-        w.close()
-        self.assertEqual(printed[1], f"outbox: {bad!r} is a half made record that could not be moved aside "
-                                     f"(No such file or directory); move it out by hand")
+        w = watch.Watcher(self.logs, self.A, self.outbox, out=printed.append)
+        real = os.scandir
+        fake = lambda p: contextlib.nullcontext([types.SimpleNamespace(name=bad)])
+        try:
+            with unittest.mock.patch.object(watch.os, "scandir", lambda p: fake(p) if p == w.obox else real(p)):
+                w.one_pass()
+        finally:
+            w.close()
+        self.assertEqual(printed[1:], [self.working_line(bad)])
+
+    def test_the_bounds_the_readme_names_are_the_ones_used(self):
+        with open(os.path.join(HERE, "README.md")) as f:
+            readme = f.read()
+        self.assertEqual((jr.nb.CLI_TIMEOUT, jr.BUILD_TIMEOUT, watch.DEFAULT_MAX), (120, 60, 50))
+        self.assertIn("(tet-cli, 120 s) or page builder (node, 60 s)", readme)
+        self.assertIn("At most `--max-per-pass` files (default 50)", readme)
 
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):

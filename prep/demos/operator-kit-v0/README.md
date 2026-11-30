@@ -111,11 +111,15 @@ after a restart. An outbox entry that is not on the list is named on a line as n
 never counted as signed; a log whose SHA-256 names such an entry waits until it is moved out. A list that changed
 since the watcher wrote it, or whose signature does not check at start, is named on a line, and the watcher signs
 nothing more until a person looks and restarts it. The list's freshness is not checked yet. A stop after a record is renamed and before the list is
-written leaves that record off the list: the next start names it, and that log waits until it is moved out. The
+written leaves that record off the list: the first pass after the next start names it, and that log waits until it
+is moved out. The
 console's live check does not read the list; it trusts only the signatures and the pinned keys. The outbox is opened once at start too: moved
-or replaced later, a pass says so and signs nothing. A record is made in `.part-<name>` and renamed when whole;
-a stop during signing leaves that folder, and the next start names it, moves it to `stopped-…`, and signs the
-log again, once. An entry named by the SHA-256 that is not a whole record is named on a line. A signing tool
+or replaced later, a pass says so and signs nothing. A record is made in `.part-<name>` and renamed when whole.
+The only work in progress the watcher counts as its own is the one record it is making in the current pass, which
+it knows from memory, not from a name. Every other entry not on the list, a `.part-` name included, is foreign:
+put there before start, during a pass, or left by a stop during signing, it is named on a line and never
+renamed, signed, counted or removed, and a log whose record name or `.part-` name it holds waits until a person
+moves it out. An entry named by the SHA-256 that is not a whole record is named on a line. A signing tool
 (tet-cli, 120 s) or page builder (node, 60 s) that gives no answer in time is stopped with a line, and the log is
 tried again on the next pass. At most `--max-per-pass` files (default 50) are
 opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints

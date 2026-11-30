@@ -20,10 +20,12 @@ restarts. The list (<outbox>.watcher-list.json, beside the outbox) names each re
 signed with the notebook's key; an outbox entry not on it is named on a line and never counted as signed, and a
 list changed since the watcher wrote it (or that does not check at start) stops all signing until a person looks. The outbox is opened once at start, like
 the folder: moved or replaced later, a pass says so and signs nothing; removed, the pass stops with a line.
-A record is made in <outbox>/.part-<name> and renamed to its name through the handle only when whole, so a
-stop during signing leaves a .part- folder; the next start names it on a line, moves it to stopped-<name>,
-and that log is signed again, once. An entry <SHA-256>-<x> that is not a whole record is named on a line and
-the log is not signed until it is moved away.
+A record is made in <outbox>/.part-<name> and renamed to its name through the handle only when whole. Only
+the one record being made inside the current pass is the watcher's work in progress, known from memory, never
+from a name: every other outbox entry not on the list, a .part- name included (a stop during signing leaves
+one), is foreign. A foreign entry is named on a line and never renamed, signed, counted or removed; a log
+whose record name or working name it holds is not signed until a person moves it out. An entry
+<SHA-256>-<x> that is not a whole record is named on a line the same way.
 
 Bounded: at most --max-per-pass files (default 50) are opened in one pass, in name order, going on from
 where the last pass stopped. The bound is printed at start, and a pass that did not reach every file
@@ -129,16 +131,6 @@ class Watcher:
         out(f"watching {folder}: at most {self.max} files per pass (effective bound {self.max}); "
             f"a folder of more than {MAX_LISTED} entries is not scanned; records go to {outbox}")
         self.open_list(out)
-        for n in sorted(os.listdir(self.obox)):  # left by a stop during signing (SIGTERM, power): named, kept aside
-            if n.startswith(PART):
-                aside = f"stopped-{time.time_ns()}-{n[len(PART):]}"
-                try:
-                    os.rename(n, aside, src_dir_fd=self.obox, dst_dir_fd=self.obox)
-                except OSError as e:
-                    out(f"outbox: {n!r} is a half made record that could not be moved aside ({e.strerror}); move it out by hand")
-                    continue
-                out(f"outbox: {n!r} was left half made when the watcher was stopped while signing; moved to {aside!r}; "
-                    f"that log is signed again")
 
     def read_list(self):
         """The list file's bytes as they are now, or None when there is none; never through a link."""
@@ -236,9 +228,9 @@ class Watcher:
         its SHA-256 that is not one (that is named on a line). Only a record on the watcher's own list counts."""
         if any(d == digest for d, _ in self.listed):
             return True
-        for n in os.listdir(self.obox):
-            if n.startswith(digest + "-"):
-                if not self.whole(n):
+        for n in os.listdir(self.obox):  # a working name here is not this pass's: this process makes one at a time
+            if n.startswith((digest + "-", PART + digest + "-")):
+                if not n.startswith(PART) and not self.whole(n):
                     self.out(f"not signed: {name}: the outbox holds {n!r}, which is not a whole record; "
                              f"move it out of the outbox and this log is signed")
                 else:
@@ -285,7 +277,11 @@ class Watcher:
                     self.out(f"pass: {self.outbox} holds more than {MAX_LISTED} entries; nothing signed")
                     return 0
                 n = e.name
-                if not n.startswith(("stopped-", PART)) and (n[:64], n[65:]) not in self.listed:
+                if n.startswith(PART):  # named before this pass makes anything: none is this process's own work
+                    self.tell_once(n, "has the name of a record being made, but this watcher did not start it in this "
+                                      "pass; it is not counted as signed, moved or removed (a stop while signing leaves "
+                                      "one): move it out of the outbox")
+                elif (n[:64], n[65:]) not in self.listed:
                     self.tell_once(n, "is in the outbox but was not made by this watcher; it is not counted as signed")
         names = []
         with os.scandir(self.dir) as it:
@@ -371,6 +367,15 @@ class Watcher:
                 return 0
         finally:
             shutil.rmtree(scratch)
+        try:  # an entry planted under the record's name during make is not replaced; shortcut: lstat then rename
+            # leaves a short window (macOS has no rename-no-replace in Python); upgrade before leaving the sketch
+            os.lstat(final, dir_fd=self.obox)
+            self.out(f"not signed: {name}: the outbox holds {final!r}, which this watcher did not make; it is not "
+                     f"counted as signed: move it out of the outbox and this log is signed ({PART + final!r}, made in "
+                     f"this pass, is left beside it)")
+            return 0
+        except FileNotFoundError:
+            pass
         try:  # through the handle: an outbox moved or replaced during make is not where the record lands
             os.rename(PART + final, final, src_dir_fd=self.obox, dst_dir_fd=self.obox)
         except OSError as e:
