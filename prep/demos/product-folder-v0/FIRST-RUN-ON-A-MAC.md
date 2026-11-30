@@ -1,0 +1,52 @@
+# The first run on a Mac
+
+tet-cli (the file `tet-cli-macos-arm64` in `prep/demos/product-folder-v0`) is not signed or notarised by
+Apple. When the folder came through a web browser or email, macOS marks it as downloaded. The first time
+`start` runs tet-cli, macOS stops it. Allow it **only after step 3 of `INSTALL.md` printed `OK`**.
+
+## What you see
+
+Terminal prints:
+
+    NOT DONE: the key could not be made (error: tet-cli keys generate failed (exit -9)); nothing to undo: run start again, and if it says the same, send us this line.
+
+and macOS should open a window (we have not seen it ourselves; see the end of this page):
+
+> **"tet-cli-macos-arm64" Not Opened**
+> Apple could not verify "tet-cli-macos-arm64" is free of malware that may harm your Mac or compromise your privacy.
+
+with the buttons **Done** and **Move to Trash**. Click **Done**. Do not click Move to Trash.
+
+## The Settings way (macOS 15 and later; works on older ones too)
+
+1. Open the Apple menu, **System Settings**, then **Privacy & Security** in the sidebar.
+2. Scroll down to **Security**. There is a line: *"tet-cli-macos-arm64" was blocked to protect your Mac.*
+3. Click **Open Anyway** beside it, and confirm with your password or Touch ID.
+4. In Terminal, type the same `start` command again. macOS asks once more: click **Open Anyway**.
+
+macOS keeps the line from step 2 for about an hour after it blocked the file. If it is gone, run `start`
+again and go straight to Settings.
+
+## The Finder way (macOS 14 and earlier only)
+
+1. In Finder, open the folder `prep/demos/product-folder-v0` inside `tet-record-v0`.
+2. Hold **Control** and click `tet-cli-macos-arm64`, then choose **Open**.
+3. The window now has an **Open** button: click it. A Terminal window opens and closes; that is all it does.
+4. Type the `start` command again.
+
+On macOS 15 and later, Control-click and Open shows the same window as above, with no Open button. Use
+the Settings way.
+
+## After that
+
+macOS remembers the choice for this file. A new copy of the folder asks again.
+
+## What we have and have not seen
+
+Seen on 2026-11-30, on macOS 26.3.1 (Apple silicon), on a copy of this tet-cli given the download mark by hand
+(`xattr -w com.apple.quarantine`; a file built on the same Mac has no mark, so macOS never stops it there):
+`spctl --assess` said `rejected`, running it ended at once with exit 137 (killed), and `start` printed the
+`NOT DONE` line above. Once the mark was gone, the same `start` made the key.
+
+Not seen: the window itself and the clicks in Settings. The window's wording and the steps are Apple's as
+described for macOS 15; nobody has watched them happen with this file, and other versions word them differently.

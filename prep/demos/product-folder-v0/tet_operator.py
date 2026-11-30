@@ -119,6 +119,10 @@ def start(home):
         r = subprocess.run([sys.executable, tp.NOTEBOOK, "--tet-cli", path, "init", "--dir", d],
                            capture_output=True, text=True, env={**os.environ, **CHAIN})
         if r.returncode != 0:
+            try:
+                os.rmdir(d)  # made by init before tet-cli failed (macOS stops it on a first run); only when empty
+            except OSError:
+                pass
             raise Stop(f"the key could not be made ({r.stderr.strip()[-200:]}); nothing to undo: run start again, "
                        f"and if it says the same, send us this line.")
         print(f"made your key in {d}. It stays on this computer; nobody else needs it.")

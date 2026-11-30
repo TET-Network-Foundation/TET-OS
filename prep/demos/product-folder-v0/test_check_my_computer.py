@@ -53,6 +53,7 @@ STUBS = {
     "cargo": "#!/bin/sh\necho 'cargo 1.94.1'\n",
     "rustc": "#!/bin/sh\necho 'rustc 1.94.1'\n",
     "node": "#!/bin/sh\necho v24.13.0\n",
+    "uname": "#!/bin/sh\necho arm64\n",  # this test's machine, whatever runs it
     # df -k .: a header, then the disk with 100 GB available (the fourth field).
     "df": "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
           f"echo '/dev/disk3s5 482344960 400000000 {100 * GB_KB} 80% /System/Volumes/Data'\n",
@@ -112,13 +113,24 @@ class CheckMyComputer(unittest.TestCase):
             f"not needed: the Rust toolchain, {NEED_GB} GB of free disk and the internet (tet-cli is already built)",
             NODE, BROWSER, NONE_MISSING], 0)
 
-    def test_tet_cli_in_target_release_is_found_and_the_export_line_named(self):
+    def test_ready_made_tet_cli_beside_the_tool_is_found_before_a_built_one(self):
+        self.stubs()
+        self.built_cli(os.path.join(self.repo, "target", "release", "tet-cli"))
+        self.built_cli(os.path.join(self.repo, "prep", "demos", "product-folder-v0", "tet-cli-macos-arm64"))
+        rc, out, _ = self.run_script()
+        real = os.path.realpath(self.repo)
+        self.assertIn(out[4], [f"there: tet-cli, ready-made, at {d}/prep/demos/product-folder-v0/tet-cli-macos-arm64 "
+                               f"(check it once with check-download.sh, INSTALL.md item 3)" for d in (self.repo, real)])
+        self.assertEqual(out[-1], NONE_MISSING)
+        self.assertEqual(rc, 0)
+
+    def test_tet_cli_in_target_release_is_found_and_nothing_to_export_named(self):
         self.stubs()
         self.built_cli(os.path.join(self.repo, "target", "release", "tet-cli"))
         rc, out, _ = self.run_script()
         real = os.path.realpath(self.repo)  # $PWD of the script is the physical path on a Mac's /var -> /private/var
-        self.assertIn(out[4], [f"there: tet-cli, built, at {d}/target/release/tet-cli (type the export line of "
-                               f"INSTALL.md item 3 in every new terminal)" for d in (self.repo, real)])
+        self.assertIn(out[4], [f"there: tet-cli, built, at {d}/target/release/tet-cli (tet_operator.py finds it; "
+                               f"nothing to export)" for d in (self.repo, real)])
         self.assertEqual(out[5], f"not needed: the Rust toolchain, {NEED_GB} GB of free disk and the internet "
                                  "(tet-cli is already built)")
         self.assertEqual(out[-1], NONE_MISSING)

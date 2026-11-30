@@ -46,15 +46,20 @@ else
   lack "Python 3: python3 --version does not print Python 3; install Apple's Command Line Tools (xcode-select --install)"
 fi
 
-# tet-cli: once it is built, the Rust toolchain, the disk space and the internet for the build are no
+# tet-cli, in tet_operator.py's order (TET_CLI, the ready-made one, the built one): once it is there,
+# the Rust toolchain, the disk space and the internet for the build are no
 # longer needed.
 cli=""
+ready="prep/demos/product-folder-v0/tet-cli-macos-$(uname -m 2>/dev/null)"  # the name tet_operator.py looks for
 if [ -n "$TET_CLI" ] && [ -f "$TET_CLI" ] && [ -x "$TET_CLI" ]; then
   cli="$TET_CLI"
   there "tet-cli, built, at $TET_CLI"
+elif [ -f "$ready" ] && [ -x "$ready" ]; then
+  cli="$PWD/$ready"
+  there "tet-cli, ready-made, at $cli (check it once with check-download.sh, INSTALL.md item 3)"
 elif [ -f target/release/tet-cli ] && [ -x target/release/tet-cli ]; then
   cli="$PWD/target/release/tet-cli"
-  there "tet-cli, built, at $cli (type the export line of INSTALL.md item 3 in every new terminal)"
+  there "tet-cli, built, at $cli (tet_operator.py finds it; nothing to export)"
 else
   lack "tet-cli, not built yet: build it as INSTALL.md item 3 says, once the Rust toolchain and the free disk space below say there, with the internet on"
 fi

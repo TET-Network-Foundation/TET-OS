@@ -184,6 +184,15 @@ class Operator(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("NOT DONE: the key could not be made", r.stdout)
 
+    def test_start_after_a_key_that_could_not_be_made_makes_the_key(self):
+        # macOS stops an unsigned tet-cli the first time; once allowed, the same start must go on
+        env = {**os.environ, "TET_CLI": "/usr/bin/false", "HOME": SAFE_HOME}
+        r = subprocess.run([sys.executable, TOOL, "start", "--home", self.home], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, env=env, timeout=60)
+        self.assertIn("NOT DONE: the key could not be made", r.stdout)
+        r = self.started()
+        self.assertIn(f"made your key in {self.key}", r.stdout)
+
     def test_start_with_a_path_is_refused(self):
         r = run("start", self.tmp, "--home", self.home)
         self.assertEqual(r.returncode, 2)

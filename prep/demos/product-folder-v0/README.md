@@ -27,9 +27,16 @@ that says what to do (see the table below); in `make`, a computer without node g
   package (`own_log.py sign`). `check <folder> --contact-pin <file>` runs `jobrecord.py check` against the
   operator's own pin and chain and the contact's pin (refused without it). A `device.key` saved by the browser page
   (a key file, one name, the user's own) is set to mode 600 through its one open, and the tool says so.
-  `test_tet_operator.py` runs it on a real PX4 log with the real tet-cli; `INSTALL.md` does not use it yet.
-- `START-HERE.md`: what the folder is and is not, for a reader who is not an engineer, and where to go next.
-- `INSTALL.md`: the steps for the operator and the contact, with what the screen shows after each.
+  `test_tet_operator.py` runs it on a real PX4 log with the real tet-cli.
+- `make_firm_folder.sh <out folder>`: the one zip a firm is given, `tet-record-v0-macos-<arch>.zip`: the files
+  `tet_operator.py`, the countersign page and the docs need, in this repository's layout, with the ready-made
+  tet-cli and its `SHA256SUMS` (both made by hand beside `tet_operator.py`, not committed; the binary is checked
+  against the sums before it goes in) and `check-download.sh` beside them. No tests, no `.git`. It prints the zip's
+  size and SHA-256. START-HERE, INSTALL and FIRST-RUN-ON-A-MAC go to the top of the zip.
+- `FIRST-RUN-ON-A-MAC.md`: what macOS shows when it stops the unsigned tet-cli, and how to allow it.
+- `START-HERE.md`: what the zip is and is not, for a reader who is not an engineer, and where to go next.
+- `INSTALL.md`: start / record / check and the contact's page, with what the screen shows after each, paths as
+  in the zip.
 - `run_e2e.py`: the whole run on the kit's sample log, with the real tools at every step, then the same
   run with one thing wrong at a time. Exit 0 only if every step did what it says.
 - `check-my-computer.sh`: looks for each thing `INSTALL.md` says a computer needs and prints `there:` or
