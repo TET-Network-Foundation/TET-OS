@@ -67,7 +67,7 @@ CONTROLS = [
      '"checked:" if verdict == "VALID" else "what the package claims (not checked, not agreed):"', '"checked:"',
      ["OwnLog.test_a_refused_check_prints_names_as_claims_not_as_checked"]),
     ("verify's reasons not carried into the problems",
-     '    problems += [f"record {s}: {w}" for s, ws in sorted(by_seq.items()) for w in ws]\n', "",
+     '    problems += [f"record {s}: {w}".replace(copy, os.path.join(pkg, "robot-log")) for s, ws in sorted(by_seq.items()) for w in ws]\n', "",
      ["OwnLog.test_another_robots_pin_is_refused_by_verify"]),
     ("the file record's claimed fields printed unescaped",
      '    v = {k: kit.shown(str(head[k])) for k in', '    v = {k: str(head[k]) for k in',

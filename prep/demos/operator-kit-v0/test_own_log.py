@@ -18,6 +18,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -280,9 +281,12 @@ class OwnLog(unittest.TestCase):
 
     def test_a_signed_file_record_nested_too_deep_is_one_line_not_a_traceback(self):
         pkg, pin = self.signed_with("canonical", lambda obj: "[" * 200000)
-        rc, out = run(["check", pkg, "--robot-pin", pin])
-        self.assertEqual(rc, 1)
-        self.assertEqual(out.splitlines()[:2], ["INVALID", "  record 2: not the file record this version writes"])
+        # its own process, as a firm runs it: a traceback there is output to assert on, not an error of this test
+        r = subprocess.run([sys.executable, os.path.join(HERE, "own_log.py"), "check", pkg, "--robot-pin", pin],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual((r.returncode, r.stdout.splitlines()[:2]),
+                         (1, ["INVALID", "  record 2: not the file record this version writes"]))
 
 
     def test_a_signed_shape_holding_a_control_character_prints_escaped(self):
