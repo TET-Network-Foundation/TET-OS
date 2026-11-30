@@ -219,8 +219,10 @@ def make_log_problem(log):
     """Why make will not sign `log`, or None: every rule the check applies to job.log's form, so make never signs
     a log the check would refuse for its form. Its size and line caps, its text (log_text_problem), a newline
     at its end, a time of 1 to 15 digits at the start of every line (then a space or the line's end), times
-    that never run backwards, and no more chunks than the robot log's record cap leaves room for. The job
-    rules (which job the log names) are the check's alone: make names the job its document and summary give."""
+    that never run backwards, no more chunks than the robot log's record cap leaves room for, and at least one
+    line that names a job (a log naming none cannot be tied to any job, so the check always refuses it). The
+    other job rules (which job the log names) are the check's alone: make names the job its document and summary
+    give."""
     if len(log) > MAX_LOG:
         return f"job.log: {len(log)} bytes, over the cap of {MAX_LOG} bytes the check reads"
     if not log:
@@ -244,6 +246,9 @@ def make_log_problem(log):
     if n + 1 > MAX_ROBOT_RECORDS:
         return (f"job.log: {n} chunks; with the hand-over that is {n + 1} records, over the robot log's cap of "
                 f"{MAX_ROBOT_RECORDS} records the check verifies")
+    if not any(mentions_a_job(line) for line in log.split(b"\n")):
+        return ("job.log: no line says which job this is (a start line such as '0 job J-0412 start: tank "
+                "inspection'), so nobody checking the log could tell which job it records")
     return None
 
 

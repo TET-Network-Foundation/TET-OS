@@ -497,6 +497,21 @@ class Kit(unittest.TestCase):
     def line_no(pkg, line):
         return kit.read(pkg, "job.log").split(b"\n").index(line) + 1
 
+    @staticmethod
+    def no_job(log):
+        """The honest log with its start and end lines reworded so that no line mentions a job; every other
+        line, every time and the order stay as they are."""
+        log = log.replace(START, b"0 tank inspection, site T-3, route R2", 1)
+        return log.replace(b"\n" + END + b"\n", b"\n16700 inspection over\n", 1)
+
+    def test_a_signed_log_that_names_no_job_is_refused_for_naming_none(self):
+        """A log that names no job at all, signed by a signer that does not apply make's rules, both sides
+        handing it over (every signature real, the document naming this log): every check before the job rules
+        passes, so only the refusal of a log naming no job can answer."""
+        pkg = self.make_with_log("no-job", self.no_job)
+        self.assertFalse(any(kit.mentions_a_job(x) for x in kit.read(pkg, "job.log").split(b"\n")))
+        self.assertEqual(check(pkg), ([NOT_ONE_JOB + "no line names a job start"], None))
+
     def test_near_miss_job_lines_around_another_job_are_refused(self):
         """The log's own start and end lines are near misses (a space before the colon, a space after
         'end'); exact lines for J-0413 sit inside; both sides hand over J-0413. The first line that
@@ -2101,6 +2116,11 @@ class Kit(unittest.TestCase):
 
     def test_make_refuses_an_empty_job_log(self):
         self.assert_make_refuses_log(lambda log: b"", "job.log: empty")
+
+    def test_make_refuses_a_log_that_names_no_job(self):
+        self.assert_make_refuses_log(self.no_job, (
+            "job.log: no line says which job this is (a start line such as '0 job J-0412 start: tank "
+            "inspection'), so nobody checking the log could tell which job it records"))
 
     def test_make_with_its_log_rules_off_still_refuses_a_line_with_no_time_and_never_with_a_traceback(self):
         """make's own log rules (make_log_problem) turned off: its chunker still refuses a line with no time,
