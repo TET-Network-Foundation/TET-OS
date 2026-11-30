@@ -110,16 +110,30 @@ records it made (SHA-256 and log name, and the outbox they are for), signed with
 after a restart. An outbox entry that is not on the list is named on a line as not made by this watcher and is
 never counted as signed; a log whose SHA-256 names such an entry waits until it is moved out. A list that changed
 since the watcher wrote it, or whose signature does not check at start, is named on a line, and the watcher signs
-nothing more until a person looks and restarts it. The list's freshness is not checked yet. A stop after a record is renamed and before the list is
+nothing more until a person looks and restarts it. The list's freshness is not checked yet. A stop after a record is moved into the outbox and before the list is
 written leaves that record off the list: the first pass after the next start names it, and that log waits until it
 is moved out. The
 console's live check does not read the list; it trusts only the signatures and the pinned keys. The outbox is opened once at start too: moved
-or replaced later, a pass says so and signs nothing. A record is made in `.part-<name>` and renamed when whole.
-The only work in progress the watcher counts as its own is the one record it is making in the current pass, which
-it knows from memory, not from a name. Every other entry not on the list, a `.part-` name included, is foreign:
-put there before start, during a pass, or left by a stop during signing, it is named on a line and never
-renamed, signed, counted or removed, and a log whose record name or `.part-` name it holds waits until a person
-moves it out. An entry named by the SHA-256 that is not a whole record is named on a line. A signing tool
+or replaced later, a pass says so and signs nothing. Each record is made in a private folder the watcher creates for
+it in the outbox, `.part-<random>` (mode 0700, opened once and held by its handle; the record folder inside it is
+made and opened the same way). A folder that is not the empty private one just made is let go at once. The two
+signing tools take paths, so they work in a temporary folder of their own; only the files a record holds are read
+back from it and written into the private folder through its handle. They are then read back through the handle,
+and the record is moved only when it holds exactly those files and bytes and its signature checks. The move is one
+step from the private folder's handle to the outbox's handle that fails when the record's name exists: macOS
+`renameatx_np` with `RENAME_EXCL`, or Linux `renameat2` with `RENAME_NOREPLACE`, called through `ctypes`, because
+Python's `os` has no such call. The watcher does not start without one. An entry put under the record's name
+first is not replaced: it is named on a line, the record is cleared from its private folder, and the log waits
+until the entry is moved out. After the move the private folder is removed by its name, once its inode is checked
+against the handle. No call removes a folder by its handle, so an empty folder swapped in between those two steps
+could be removed; nothing else could. Every outbox entry not on the list, a `.part-` name included, is foreign: put
+there before start, during a pass, or left by a stop during signing, it is named on a line and never renamed,
+signed, counted or removed. A log whose record name, or whose working name of earlier versions
+(`.part-<SHA-256>-<name>`), such an entry holds waits until a person moves it out. A private folder left by a stop
+is named the same way and never reused; the log is signed again in a new one. An entry named by the SHA-256 that
+is not a whole record is named on a line, and so is an entry whose name differs from a listed record's only in the
+character after the SHA-256. Not defended: another program running as the same user, which can enter the private
+folder and can read the notebook's key anyway. A signing tool
 (tet-cli, 120 s) or page builder (node, 60 s) that gives no answer in time is stopped with a line, and the log is
 tried again on the next pass. At most `--max-per-pass` files (default 50) are
 opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints

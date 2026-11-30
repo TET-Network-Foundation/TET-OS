@@ -301,8 +301,8 @@ class Watch(unittest.TestCase):
         try:
             for _ in range(300):
                 part = [n for n in os.listdir(self.outbox) if n.startswith(watch.PART)] if os.path.isdir(self.outbox) else []
-                if part and os.path.exists(os.path.join(self.outbox, part[0], "record.bin")):
-                    break
+                if part and os.path.isdir(os.path.join(self.outbox, part[0], "r")):
+                    break  # signing has started: tet-cli now sleeps 30 s before it would sign
                 watch.time.sleep(0.1)
             self.assertTrue(part, "signing had started")
         finally:
@@ -313,14 +313,17 @@ class Watch(unittest.TestCase):
         before = self.snap(half)
         w = self.watcher()  # the next start: that process's work in progress is not this one's
         self.assertEqual(self.lines[1:], [], "nothing is moved or said at start")
-        self.assertEqual(sum(w.one_pass() for _ in range(3)), 0)
-        self.assertEqual(sorted(set(self.lines[1:])), sorted([self.working_line(half), self.held_line("a.log", half)]))
+        # the stopped one's private folder is never reused: a new one makes the record, the old one is only named
+        self.assertEqual(sum(w.one_pass() for _ in range(3)), 1)
+        self.assertEqual(sorted(set(ln for ln in self.lines[1:] if not ln.startswith("signed: "))), [self.working_line(half)])
         self.assertEqual(self.snap(half), before, "named, never moved, removed or added to")
-        shutil.move(os.path.join(self.outbox, half), os.path.join(self.t, f"looked-at-{id(self)}"))  # a person
-        self.assertEqual(w.one_pass(), 1)
+        self.assertEqual(os.listdir(os.path.join(self.outbox, half, "r")), [], "and nothing was put in it")
+        k = len(self.lines)
         self.assertEqual(sum(self.watcher().one_pass() for _ in range(3)), 0, "and not again after another restart")
-        done = self.records()
-        self.assertEqual(done, [half[len(watch.PART):]])
+        self.assertEqual(sorted(set(ln for ln in self.lines[k:] if not ln.startswith("watching "))), [self.working_line(half)],
+                         "nor is a second signing tried")
+        done = [n for n in self.records() if n != half]
+        self.assertEqual(done, [f"{jr.hashlib.sha256(LOG).hexdigest()}-a.log"])
         rc, text = jr.check(os.path.join(self.outbox, done[0]))
         self.assertIn("OPERATOR: signed, both halves", text)
         self.assertEqual([ln for ln in self.lines if ln.startswith("signed: ")],
@@ -536,11 +539,184 @@ class Watch(unittest.TestCase):
         self.plant_during_make(final)  # an empty folder: a rename over it would remove it without a word
         self.assertEqual(w.one_pass(), 0)
         self.assertEqual([ln for ln in self.lines if ln.startswith(("signed: ", "not signed: "))],
-                         [f"not signed: a.log: the outbox holds {final!r}, which this watcher did not make; it is not "
-                          f"counted as signed: move it out of the outbox and this log is signed "
-                          f"({watch.PART + final!r}, made in this pass, is left beside it)"])
+                         [self.held_line("a.log", final)])
         self.assertEqual(os.listdir(os.path.join(self.outbox, final)), [], "the planted folder is still there, empty")
-        self.assertEqual(sorted(self.records()), sorted([final, watch.PART + final]))
+        self.assertEqual(self.records(), [final], "and the record made for it is cleared from its private folder")
+
+    # Swaps of the private folder a record is made in. Each one is done through a hook at the named moment, as
+    # another program running beside the watcher would; the record must land whole, and the swapped-in entry
+    # must be left exactly as it was: never written into, renamed, removed or followed.
+
+    def private(self):
+        (n,) = [n for n in os.listdir(self.outbox) if n.startswith(watch.PART)]
+        return n
+
+    def hook(self, owner, attr, before=None, after=None):
+        real = getattr(owner, attr)
+        def f(*a, **k):
+            setattr(owner, attr, real)
+            if before:
+                before(*a)
+            r = real(*a, **k)
+            if after:
+                after(*a)
+            return r
+        setattr(owner, attr, f)
+        self.addCleanup(setattr, owner, attr, real)
+
+    def swap_for_link(self):
+        """The private folder moved out of the outbox and a link to a folder outside put under its name."""
+        n, away, outside = self.private(), os.path.join(self.t, f"away-{id(self)}"), os.path.join(self.t, f"outside-{id(self)}")
+        os.rename(os.path.join(self.outbox, n), away)
+        os.makedirs(outside)
+        os.symlink(outside, os.path.join(self.outbox, n))
+        return n, away, outside
+
+    def assert_record_whole(self, final):
+        self.assertEqual(sorted(os.listdir(os.path.join(self.outbox, final))), sorted(jr.OWN_FILES | {"a.log"}))
+        rc, text = jr.check(os.path.join(self.outbox, final))
+        self.assertIn("OPERATOR: signed, both halves", text)
+        self.assertIn((jr.hashlib.sha256(LOG).hexdigest(), "a.log"), self.w.listed)
+
+    def test_the_private_folder_swapped_for_a_link_before_signing_gets_nothing_written_through_the_link(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        final = f"{jr.hashlib.sha256(LOG).hexdigest()}-a.log"
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        got = []
+        self.hook(watch.jr, "make", before=lambda *a: got.append(self.swap_for_link()))
+        self.assertEqual(w.one_pass(), 1, "made through the handle, so the swap does not stop it")
+        (n, away, outside), = got
+        self.assert_record_whole(final)
+        self.assertEqual(os.listdir(outside), [], "nothing was written through the link")
+        self.assertTrue(os.path.islink(os.path.join(self.outbox, n)), "the link is left, not removed")
+        self.assertEqual(os.listdir(away), [], "the moved-away private folder is empty")
+        self.assertIn(f"outbox: the private folder {n!r} this watcher made could not be cleared (its name in the outbox "
+                      f"is now another entry's); it is left and named on the next pass", self.lines)
+
+    def test_the_private_folder_swapped_during_signing_and_a_file_planted_where_the_tools_write_stay_out(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        final = f"{jr.hashlib.sha256(LOG).hexdigest()}-a.log"
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        got = []
+        def planted(d, log, rec, record, env, ed, ml, out):
+            write(os.path.join(out, "PLANTED-EXTRA"), b"not the watcher's")
+        self.hook(watch.jr, "write_folder", before=lambda *a: got.append(self.swap_for_link()), after=planted)
+        self.assertEqual(w.one_pass(), 1)
+        (n, away, outside), = got
+        self.assert_record_whole(final)  # exactly the files make writes: the planted one is not among them
+        self.assertEqual(os.listdir(outside), [], "nothing was written through the link")
+        self.assertTrue(os.path.islink(os.path.join(self.outbox, n)))
+
+    def test_a_failure_after_the_private_folder_was_swapped_removes_nothing_of_a_persons(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        names = []
+        def swap_and_fail(*a):
+            n = self.private()
+            names.append(n)
+            os.rename(os.path.join(self.outbox, n), os.path.join(self.t, f"away-{id(self)}"))
+            os.makedirs(os.path.join(self.outbox, n))
+            write(os.path.join(self.outbox, n, "PERSONS-FILE"), b"x")
+            raise jr.Refused("simulated failure after the swap")
+        self.hook(watch.jr, "write_folder", before=swap_and_fail)
+        self.assertEqual(w.one_pass(), 0)
+        (n,) = names
+        self.assertIn("not signed: a.log: simulated failure after the swap", self.lines)
+        self.assertEqual(os.listdir(os.path.join(self.outbox, n)), ["PERSONS-FILE"], "the person's folder is untouched")
+        self.assertEqual(self.records(), [n])
+
+    def test_the_record_swapped_inside_its_private_folder_before_the_move_is_not_moved(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        names = []
+        def swap_record():
+            n = self.private()
+            names.append(n)
+            os.rename(os.path.join(self.outbox, n, "r"), os.path.join(self.t, f"made-{id(self)}"))
+            os.makedirs(os.path.join(self.outbox, n, "r"))
+            write(os.path.join(self.outbox, n, "r", "PERSONS-FILE"), b"x")
+        real_lstat = watch.os.lstat
+        def lstat(p, *a, dir_fd=None):  # the swap lands between the record's last write and the check before the move
+            if p == "r" and dir_fd is not None and not names:
+                swap_record()
+            return real_lstat(p, *a, dir_fd=dir_fd)
+        with unittest.mock.patch.object(watch.os, "lstat", lstat):
+            self.assertEqual(w.one_pass(), 0)
+        (n,) = names
+        self.assertIn("not signed: a.log: the record could not be moved into the outbox (the record was replaced inside "
+                      "its private folder); tried again next pass", self.lines)
+        self.assertEqual(os.listdir(os.path.join(self.outbox, n, "r")), ["PERSONS-FILE"], "the swapped-in folder is untouched")
+        self.assertEqual(self.records(), [n], "nothing was moved into the outbox")
+
+    def test_a_folder_swapped_in_between_making_and_opening_the_private_folder_is_let_go_untouched(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        names = []
+        real_mkdir = watch.os.mkdir
+        def mkdir(p, mode=0o777, *, dir_fd=None):
+            real_mkdir(p, mode, dir_fd=dir_fd)
+            if p.startswith(watch.PART) and not names:  # another program's empty folder under the same name
+                names.append(p)
+                os.rename(os.path.join(self.outbox, p), os.path.join(self.t, f"made-{id(self)}"))
+                real_mkdir(os.path.join(self.outbox, p), 0o755)
+        with unittest.mock.patch.object(watch.os, "mkdir", mkdir):
+            self.assertEqual(w.one_pass(), 0)
+        (n,) = names
+        self.assertIn("not signed: a.log: the private folder to make its record in was replaced between being made and "
+                      "being opened; tried again next pass", self.lines)
+        self.assertEqual(self.records(), [n], "the swapped-in folder is still there, and nothing else is")
+        self.assertEqual(os.listdir(os.path.join(self.outbox, n)), [])
+
+    def test_a_record_changed_in_its_private_folder_after_it_was_written_is_not_moved(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        real_listdir, done = watch.os.listdir, []
+        def listdir(p="."):  # the read-back lists the folder first: the change lands just before it
+            if isinstance(p, int) and not done and "sig-operator.json" in real_listdir(p):
+                done.append(p)
+                fd = os.open("record.bin", os.O_WRONLY | os.O_TRUNC, dir_fd=p)
+                os.write(fd, b"changed")
+                os.close(fd)
+            return real_listdir(p)
+        with unittest.mock.patch.object(watch.os, "listdir", listdir):
+            self.assertEqual(w.one_pass(), 0)
+        self.assertTrue(done)
+        self.assertIn("not signed: a.log: the record read back from its private folder holds other files or bytes than "
+                      "the ones written", self.lines)
+        self.assertEqual(self.records(), [], "nothing moved, and the private folder is cleared")
+        self.assertEqual(w.one_pass(), 1, "the next pass makes it again")
+
+    def test_an_entry_planted_under_the_records_name_just_before_the_move_is_not_replaced(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        final = f"{jr.hashlib.sha256(LOG).hexdigest()}-a.log"
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        self.hook(watch, "move_no_replace", before=lambda *a: os.makedirs(os.path.join(self.outbox, final)))
+        self.assertEqual(w.one_pass(), 0)
+        self.assertEqual([ln for ln in self.lines if ln.startswith(("signed: ", "not signed: "))], [self.held_line("a.log", final)])
+        self.assertEqual(os.listdir(os.path.join(self.outbox, final)), [], "the planted folder is still there, empty")
+        self.assertEqual(self.records(), [final])
+        os.rmdir(os.path.join(self.outbox, final))  # a person looks and moves it out
+        self.assertEqual(w.one_pass(), 1)
+        self.assert_record_whole(final)
+
+    def test_an_entry_that_differs_from_a_listed_record_only_in_its_separator_is_named(self):
+        write(os.path.join(self.logs, "a.log"), LOG)
+        d = jr.hashlib.sha256(LOG).hexdigest()
+        w = self.watcher()
+        self.assertEqual(sum(w.one_pass() for _ in range(2)), 1)
+        for n in (f"{d}_a.log", f"{d}Xa.log"):
+            os.makedirs(os.path.join(self.outbox, n))
+        del self.lines[:]
+        self.assertEqual(w.one_pass(), 0)
+        self.assertEqual(sorted(self.lines), sorted(f"not signed: {n!r}: is in the outbox but was not made by this watcher; "
+                                                    f"it is not counted as signed" for n in (f"{d}_a.log", f"{d}Xa.log")))
 
     def test_an_outbox_name_that_is_not_text_is_printed_escaped_and_does_not_stop_the_watcher(self):
         # a file system that keeps any bytes (Linux ext4) can hold an outbox name that is not UTF-8; print() of it raw

@@ -20,12 +20,13 @@ restarts. The list (<outbox>.watcher-list.json, beside the outbox) names each re
 signed with the notebook's key; an outbox entry not on it is named on a line and never counted as signed, and a
 list changed since the watcher wrote it (or that does not check at start) stops all signing until a person looks. The outbox is opened once at start, like
 the folder: moved or replaced later, a pass says so and signs nothing; removed, the pass stops with a line.
-A record is made in <outbox>/.part-<name> and renamed to its name through the handle only when whole. Only
-the one record being made inside the current pass is the watcher's work in progress, known from memory, never
-from a name: every other outbox entry not on the list, a .part- name included (a stop during signing leaves
-one), is foreign. A foreign entry is named on a line and never renamed, signed, counted or removed; a log
-whose record name or working name it holds is not signed until a person moves it out. An entry
-<SHA-256>-<x> that is not a whole record is named on a line the same way.
+Each record is made in a private folder created for it in the outbox,
+.part-<random> (mode 0700, opened once, held by its handle), written and read back through the handle, and moved
+into the outbox only when it holds exactly what was signed, in one step that fails if the record's name exists.
+Every other outbox entry not on the list, a .part- name included (a stop during signing leaves one), is foreign:
+named on a line and never renamed, signed, counted or removed; a log whose record name, or working name of earlier
+versions (.part-<SHA-256>-<name>), it holds is not signed until a person moves it out. An entry <SHA-256>-<x> that
+is not a whole record is named on a line the same way.
 
 Bounded: at most --max-per-pass files (default 50) are opened in one pass, in name order, going on from
 where the last pass stopped. The bound is printed at start, and a pass that did not reach every file
@@ -34,17 +35,20 @@ One line per record made; a refusal is one line too.
 """
 
 import argparse
+import ctypes
 import fcntl
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "two-party-v0", "countersign"))
@@ -61,6 +65,56 @@ MAX_RECORDS = MAX_LISTED  # records on the list; at the bound signing stops with
 CHANGED = "was changed since this watcher wrote it"
 MAX_LIST_FILE = 4 << 20  # MAX_RECORDS entries of about 170 bytes, base64 in an envelope
 HEX64 = re.compile(r"[0-9a-f]{64}")
+HANDLE = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _no_replace():
+    """The system's rename that fails when the new name exists, between two folder handles; None when there is none.
+    Python's os has no such call: macOS has renameatx_np(RENAME_EXCL), Linux renameat2(RENAME_NOREPLACE)."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return None
+    for fn, flag in (("renameatx_np", 0x4), ("renameat2", 0x1)):
+        f = getattr(libc, fn, None)
+        if f is not None:
+            f.argtypes, f.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint], ctypes.c_int
+            return lambda sfd, src, dfd, dst: f(sfd, os.fsencode(src), dfd, os.fsencode(dst), flag)
+    return None
+
+
+RENAME_NO_REPLACE = _no_replace()
+
+
+def move_no_replace(src_fd, src, dst_fd, dst):
+    """Move src in the folder held by src_fd to dst in the folder held by dst_fd, in one step; FileExistsError if
+    dst exists, and nothing is replaced."""
+    if RENAME_NO_REPLACE(src_fd, src, dst_fd, dst) != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+
+
+def read_plain(name, dir_fd, cap):
+    """The bytes of plain file `name` in the folder held by dir_fd, never through a link; OSError otherwise."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError(0, f"{name} is not a plain file")
+        b = f.read(cap + 1)
+    if len(b) > cap:
+        raise OSError(0, f"{name} is over {cap >> 20} MiB")
+    return b
+
+
+def open_own(name, dir_fd):
+    """A handle on the empty private folder this process just made as `name`, or OSError: a folder swapped in
+    between the two calls is let go at once, so it is never written into or cleared."""
+    fd = os.open(name, HANDLE, dir_fd=dir_fd)
+    st = os.fstat(fd)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700 or os.listdir(fd):
+        os.close(fd)
+        raise OSError(0, "was replaced between being made and being opened")
+    return fd
 
 
 def list_payload(outbox, listed):
@@ -102,6 +156,9 @@ class Watcher:
     def __init__(self, folder, notebook, outbox, max_per_pass=DEFAULT_MAX, out=print):
         if max_per_pass < 1:
             raise SystemExit("--max-per-pass must be at least 1")
+        if RENAME_NO_REPLACE is None:
+            raise SystemExit("this system has no rename that refuses an existing name (renameatx_np or renameat2); "
+                             "the watcher does not run without one")
         self.folder, self.notebook, self.outbox = folder, notebook, outbox
         self.max, self.out = max_per_pass, out
         self.seen = {}    # name -> (size, mtime_ns, ino) on the previous pass: rule (2)
@@ -239,6 +296,31 @@ class Watcher:
                 return True
         return False
 
+    def drop(self, s):
+        """Clear the private folder of this record through its handles; what cannot be cleared is left, with a line,
+        and named as foreign by the next pass."""
+        try:
+            if s.rec is not None:
+                for f in os.listdir(s.rec):
+                    os.unlink(f, dir_fd=s.rec)
+                os.rmdir("r", dir_fd=s.fd)
+            if s.fd is not None:
+                now, held = os.lstat(s.name, dir_fd=self.obox), os.fstat(s.fd)
+                if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
+                    raise OSError(0, "its name in the outbox is now another entry's")
+                # shortcut: checked, then removed by its name (no call removes a folder by handle); an empty folder
+                # swapped in between the two could be removed, nothing else. Fine for a sketch.
+                os.rmdir(s.name, dir_fd=self.obox)
+        except FileNotFoundError:
+            self.out(f"outbox: the private folder {s.name!r} this watcher made was moved away; it is left where it is")
+        except OSError as e:
+            self.out(f"outbox: the private folder {s.name!r} this watcher made could not be cleared ({e.strerror or e}); "
+                     f"it is left and named on the next pass")
+        finally:
+            for fd in (s.rec, s.fd):
+                if fd is not None:
+                    os.close(fd)
+
     def one_pass(self):
         """One scan. Returns the number of records made. A file system error ends the pass with a line, never
         the watcher: the next pass tries again."""
@@ -271,6 +353,7 @@ class Watcher:
             self.dirty = not self.write_list()
         if self.halt is not None:
             return 0
+        mine = {f"{d}-{x}" for d, x in self.listed}
         with os.scandir(self.obox) as it:
             for i, e in enumerate(it):
                 if i >= MAX_LISTED:
@@ -281,7 +364,7 @@ class Watcher:
                     self.tell_once(n, "has the name of a record being made, but this watcher did not start it in this "
                                       "pass; it is not counted as signed, moved or removed (a stop while signing leaves "
                                       "one): move it out of the outbox")
-                elif (n[:64], n[65:]) not in self.listed:
+                elif n not in mine:
                     self.tell_once(n, "is in the outbox but was not made by this watcher; it is not counted as signed")
         names = []
         with os.scandir(self.dir) as it:
@@ -347,15 +430,52 @@ class Watcher:
         digest = hashlib.sha256(b).hexdigest()
         if self.signed(digest, name):  # once only
             return 0
-        scratch = tempfile.mkdtemp(prefix="watch-")
+        s = types.SimpleNamespace(name=PART + secrets.token_hex(16), fd=None, rec=None)
         try:
-            copy = os.path.join(scratch, name)
+            return self.make_and_move(name, b, digest, s)
+        finally:
+            self.drop(s)
+
+    def make_and_move(self, name, b, digest, s):
+        """Make the record in a private folder held by handle, check it there, then move it into the outbox in one
+        step that refuses an existing name. 1 when it is in the outbox and listed, 0 and a line otherwise."""
+        final = f"{digest}-{name}"
+        dest = os.path.join(self.outbox, final)
+        try:  # in the outbox, so the move stays on one disk; known from here on by its handle, never its name
+            os.mkdir(s.name, 0o700, dir_fd=self.obox)
+            s.fd = open_own(s.name, self.obox)
+            os.mkdir("r", 0o700, dir_fd=s.fd)
+            s.rec = open_own("r", s.fd)
+        except OSError as e:
+            self.out(f"not signed: {name}: the private folder to make its record in {e.strerror or e}; tried again next pass")
+            return 0
+        # the two tools take paths: they work in a temporary folder of their own, and only what is read back from
+        # it, written into the private folder through its handle and checked there, is ever in the record
+        t = tempfile.mkdtemp(prefix="watch-")
+        try:
+            copy = os.path.join(t, name)
             with open(copy, "wb") as f:
                 f.write(b)
-            final = f"{digest}-{name}"
-            dest = os.path.join(self.outbox, final)
             try:
-                jr.make(self.notebook, copy, f"job log {name}", os.path.join(self.outbox, PART + final))
+                record = jr.make(self.notebook, copy, f"job log {name}", os.path.join(t, "r"))
+                src = os.open(os.path.join(t, "r"), HANDLE)
+                try:
+                    wrote = {f: read_plain(f, src, jr.MAX_LOG) for f in sorted(jr.OWN_FILES) + [name]}
+                finally:
+                    os.close(src)
+                if wrote["record.bin"] != record or wrote[name] != b:
+                    raise jr.Refused("the signing tools gave back other bytes than the ones signed")
+                for f, data in wrote.items():
+                    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=s.rec)
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(data)
+                # what was signed, read back through the handle: exactly these files, these bytes, a valid signature
+                got = {f: read_plain(f, s.rec, jr.MAX_LOG) for f in os.listdir(s.rec)}
+                why = ("holds other files or bytes than the ones written" if got != wrote else
+                       jr.envelope_problem(record, got["sig-operator.json"], jr.JOB_TYPE, jr.tp.pin_of(self.notebook),
+                                           jr.tp.notebook_chain(self.notebook), "operator"))
+                if why:
+                    raise jr.Refused(f"the record read back from its private folder {why}")
             except subprocess.TimeoutExpired:  # tet-cli gave no answer in time: this log waits for a later pass
                 self.out(f"not signed: {name}: the signing tool took too long and was stopped; tried again next pass")
                 return 0
@@ -366,21 +486,26 @@ class Watcher:
                 self.out(f"not signed: {name}: {e}")
                 return 0
         finally:
-            shutil.rmtree(scratch)
-        try:  # an entry planted under the record's name during make is not replaced; shortcut: lstat then rename
-            # leaves a short window (macOS has no rename-no-replace in Python); upgrade before leaving the sketch
-            os.lstat(final, dir_fd=self.obox)
+            shutil.rmtree(t)
+        held = os.fstat(s.rec)
+        try:
+            os.fchmod(s.rec, 0o755)  # private while made; readable like any hand-over folder once whole
+            now = os.lstat("r", dir_fd=s.fd)
+            if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
+                raise OSError(0, "the record was replaced inside its private folder")
+            move_no_replace(s.fd, "r", self.obox, final)  # through both handles; a moved or replaced outbox is not followed
+        except FileExistsError:
             self.out(f"not signed: {name}: the outbox holds {final!r}, which this watcher did not make; it is not "
-                     f"counted as signed: move it out of the outbox and this log is signed ({PART + final!r}, made in "
-                     f"this pass, is left beside it)")
+                     f"counted as signed: move it out of the outbox and this log is signed")
             return 0
-        except FileNotFoundError:
-            pass
-        try:  # through the handle: an outbox moved or replaced during make is not where the record lands
-            os.rename(PART + final, final, src_dir_fd=self.obox, dst_dir_fd=self.obox)
         except OSError as e:
-            self.out(f"not signed: {name}: the outbox changed while it was being signed ({e.strerror}); "
-                     f"{PART + final} may be left in the folder now at {self.outbox}")
+            self.out(f"not signed: {name}: the record could not be moved into the outbox ({e.strerror or e}); tried again next pass")
+            return 0
+        os.close(s.rec)
+        s.rec = None  # in the outbox now: no longer the scratch's to clear
+        now = os.lstat(final, dir_fd=self.obox)
+        if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino):
+            self.out(f"not signed: {name}: {final!r} in the outbox is not the record just made; it is not counted as signed")
             return 0
         self.listed.add((digest, name))
         self.out(f"signed: {name} sha256 {digest} -> {dest}")
