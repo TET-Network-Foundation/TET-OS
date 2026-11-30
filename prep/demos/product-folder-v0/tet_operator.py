@@ -203,8 +203,10 @@ def ready_key(home):
     own_key_mode(key)
     lower("key", kit.check_key_file, key, **ctx)
     if not os.path.lexists(os.path.join(d, "chain.json")):  # a folder holding only what the page saved
-        with open(os.path.join(d, "chain.json"), "x") as f:
+        part = os.path.join(d, "chain.json.part")  # written whole, then named: a stop half-way leaves no empty chain.json
+        with open(part, "w") as f:
             json.dump({"chain_id": CHAIN["TET_CHAIN_ID"], "genesis_hash": CHAIN["TET_GENESIS_HASH"]}, f)
+        os.rename(part, os.path.join(d, "chain.json"))
         print(f"{d} had no chain.json; wrote the product folder's chain there.")
     lower("key", tp.notebook_chain, d, **ctx)
     try:  # the reader check uses, so start and check agree on a linked or odd device.pin

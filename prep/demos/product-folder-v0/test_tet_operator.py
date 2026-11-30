@@ -609,6 +609,13 @@ class Stopped(unittest.TestCase):
         r = self.started()
         self.assertIn(f"made your key in {self.key}", r.stdout)
 
+    def test_ctrl_c_while_chain_json_is_written_leaves_no_empty_chain_json(self):
+        self.started()
+        os.remove(os.path.join(self.key, "chain.json"))  # a key folder holding only what the page saved
+        self.stop_inside(op.json, "dump", before=lambda obj, f: f.write("{"))  # stopped half-way through the write
+        self.main(["record", LOG, *NAMES, "--out", os.path.join(self.tmp, "send"), "--home", self.home])
+        self.assertFalse(os.path.lexists(os.path.join(self.key, "chain.json")))
+
     def test_ctrl_c_while_the_own_log_package_is_written_leaves_the_record_and_no_package(self):
         self.started()
         robot = os.path.join(self.tmp, "robot")

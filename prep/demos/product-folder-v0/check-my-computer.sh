@@ -20,7 +20,7 @@ echo "Checking this computer for the product folder. Nothing is changed or insta
 if [ -f tools/machine-notebook/notebook.py ]; then
   there "the right folder, the one that holds prep and tools (this window is in it)"
 else
-  lack "the right folder, the one that holds prep and tools: this window is in $PWD; do INSTALL.md item 1 first, then run this again"
+  lack "the right folder, the one that holds prep and tools: this window is in $PWD; do INSTALL.md item 1, then run this again"
 fi
 
 # Apple's Command Line Tools: Apple's python3 is one of them, and a build of tet-cli links and compiles with them. `xcode-select -p` only prints where they are; it never opens the install dialog.

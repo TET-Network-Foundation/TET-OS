@@ -147,7 +147,7 @@ class CheckMyComputer(unittest.TestCase):
         rc, out, err = self.run_script(cwd=elsewhere)
         self.assertEqual(len(out), len(BASE))
         self.assertRegex(out[1], r"^missing: the right folder, the one that holds prep and tools: this window is in (/private)?"
-                         + elsewhere.replace("/private", "") + "; do INSTALL.md item 1 first, then run this again$")
+                         + elsewhere.replace("/private", "") + "; do INSTALL.md item 1, then run this again$")
         self.assertEqual(out[:1] + out[2:], [HEAD] + BASE[2:-1] + [missing(2)])
         self.assertEqual(rc, 1)
 
