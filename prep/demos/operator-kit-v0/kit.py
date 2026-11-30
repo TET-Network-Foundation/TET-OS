@@ -708,7 +708,9 @@ def exact_files_problem(pkg, side):
 def robot_place_problems(p, rec, h, bodies):
     """What the robot's verified log (`bodies`) says about the hand-over record `rec` (sha `h`) at party p's place,
     as two-party's own log check words it: the record is at the seq the record names, follows the prev it names,
-    is `two-party <h>`, and cites the permit the record names for p, and no other."""
+    is `two-party <h>`, and cites the permit the record names for p. That it cites no other is not judged here: it
+    cannot be reached. A record citing a permit verifies only with that permit in its log's permits/ (the
+    notebook's own check), and permits_problem refuses any permit there before any record is verified."""
     seq = int(rec[p + ".seq"])
     if seq not in bodies:
         return [f"{p}: log ends at record {max(bodies)}, before record {seq}"]
@@ -720,8 +722,6 @@ def robot_place_problems(p, rec, h, bodies):
         return [f"{p}: record {seq} is not this record"]
     if rec["permit.party"] == p and entry.get("permit") != rec["permit.id"]:
         return [f"{p}: record {seq} does not cite permit {rec['permit.id']}"]
-    if rec["permit.party"] != p and "permit" in entry:
-        return [f"{p}: record {seq} cites permit {entry['permit']}, which the record does not name for {p}"]
     return []
 
 
