@@ -38,9 +38,9 @@ Firefox have not been tried.
 ## How long the first run takes, measured here
 
 - The steps of `INSTALL.md` from item 1 to step 5, typed by a script on one Mac with `tet-cli` already
-  built, both sides on the same computer: 12 seconds. This leaves out the build, carrying the files by
+  built, both sides on the same computer: 12 and 16 seconds (two runs). This leaves out the build, carrying the files by
   email or USB, and the browser (the contact countersigned with the terminal way INSTALL gives).
-- The whole run of `run_e2e.py`, with the page in headless Chromium: 20 seconds.
+- The whole run of `run_e2e.py`, with the page in headless Chromium: 20 and 28 seconds (two runs).
 - Building `tet-cli` from nothing: **not measured.** Every run here used a copy already built. Until
   it is measured, the cover note says it takes time and needs the toolchain, and gives no figure.
 
