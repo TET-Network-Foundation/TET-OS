@@ -3,12 +3,12 @@
 
     python3 tet_operator.py start
     python3 tet_operator.py record <log file> [--job J] [--robot R] [--site S] [--out <folder>] [--own-log <robot folder>]
-    python3 tet_operator.py check <record folder> [--contact-pin <file>]
+    python3 tet_operator.py check <record folder> --contact-pin <file>
 
 start   finds tet-cli, makes the operator's key folder if there is none, and prints the pin to give the site.
 record  makes the record the site countersigns from one finished-job log (jobrecord.py make), and says
         which folder to send. --own-log also writes the chunked own-log package (own_log.py sign) beside it.
-check   checks the countersigned record against the operator's own pin and chain (jobrecord.py check).
+check   checks the countersigned record against the operator's own pin and chain and the contact's pin (jobrecord.py check).
 
 Nothing is exported: tet-cli is the ready-made one beside this file when present, else the one built in
 this repository (TET_CLI, when set, comes first), and the chain is the product folder's. Everything is kept
@@ -61,15 +61,26 @@ def key_folder(home):
 
 def own_key_mode(key):
     """A device.key saved by the browser page has the mode the browser gives downloads: set it to 600, and
-    say so. Only a regular file of this user's, never through a link; any other refusal stays check_key_file's."""
+    say so. Only a file that is already a key (a 12- or 24-word phrase), regular, this user's, with one name,
+    changed through the one open, never through a link; any other refusal stays check_key_file's."""
     try:
-        st = os.lstat(key)
-    except FileNotFoundError:
-        return
-    if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o7177:
-        os.chmod(key, 0o600)
-        print(f"{key} could be read by others (mode {stat.S_IMODE(st.st_mode):04o}, as a browser saves a download); "
-              f"it is now 600, readable by you only.")
+        fd = os.open(key, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return  # missing or a link: check_key_file names it
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or not st.st_mode & 0o7177:
+            return
+        try:
+            is_key = kit.PHRASE.fullmatch(os.read(fd, kit.KEY_FILE_MAX + 1).decode("ascii").strip()) is not None
+        except UnicodeDecodeError:
+            is_key = False
+        if is_key:
+            os.fchmod(fd, 0o600)
+            print(f"{key} had mode {stat.S_IMODE(st.st_mode):04o} (a browser saves a download that way); "
+                  f"it is now 600, readable by you only.")
+    finally:
+        os.close(fd)
 
 
 def ready_key(home):
@@ -111,7 +122,7 @@ def start(home):
     with open(os.path.join(d, "device.pin")) as f:
         pin = f.read()
     print(f"Give the site's contact your pin, the two lines below (or the file {d}/device.pin):")
-    print(pin, end="")
+    print(pin.rstrip("\n"))
     print("They compare it with the pin the record shows before they countersign.")
     print(f"Everything is in {home}: deleting that folder removes it all, your key too.")
 
@@ -140,10 +151,10 @@ def record(home, log, names, out, own_log_dir, ask):
 def check(home, folder, contact_pin):
     find_tet_cli()
     d = ready_key(home)
+    if not contact_pin:  # without it any key's countersign would pass as the contact's
+        raise Stop("give --contact-pin <the device.pin the contact gave you>: without it nobody can tell whose countersign this is.")
     rc, text = jobrecord.check(folder, os.path.join(d, "device.pin"), contact_pin, os.path.join(d, "chain.json"))
     sys.stdout.write(text)
-    if not contact_pin:
-        print("Add --contact-pin <the device.pin the contact gave you> to check the countersign against it.")
     return rc
 
 

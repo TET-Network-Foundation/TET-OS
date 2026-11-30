@@ -106,7 +106,7 @@ class Operator(unittest.TestCase):
         r = run("start", "--home", self.home)
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(stat.S_IMODE(os.stat(k).st_mode), 0o600)
-        self.assertIn("(mode 0644, as a browser saves a download); it is now 600, readable by you only.", r.stdout)
+        self.assertIn("had mode 0644 (a browser saves a download that way); it is now 600, readable by you only.", r.stdout)
         self.assertIn("had no chain.json; wrote the product folder's chain there.", r.stdout)
 
     def test_a_linked_key_is_refused_and_its_target_left_alone(self):
@@ -119,7 +119,56 @@ class Operator(unittest.TestCase):
         r = run("start", "--home", self.home)
         self.assertEqual(r.returncode, 2)
         self.assertIn("is a symbolic link; give the file itself", r.stdout)
+        self.assertIn("Nothing was sent anywhere. Fix that one thing and run the same command again.", r.stdout)
         self.assertEqual(stat.S_IMODE(os.stat(real).st_mode), 0o644)
+
+    def test_a_file_that_is_no_key_keeps_its_mode(self):
+        self.started()
+        k = os.path.join(self.key, "device.key")
+        os.remove(k)
+        with open(k, "w") as f:  # one name only, so only the content check can leave it alone
+            f.write("echo not a key\n")
+        os.chmod(k, 0o755)
+        r = run("start", "--home", self.home)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(stat.S_IMODE(os.stat(k).st_mode), 0o755)
+
+    def test_a_key_with_a_second_name_keeps_its_mode(self):
+        self.started()
+        k = os.path.join(self.key, "device.key")
+        os.chmod(k, 0o644)
+        os.link(k, os.path.join(self.tmp, "second-name"))
+        r = run("start", "--home", self.home)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(stat.S_IMODE(os.stat(k).st_mode), 0o644)
+
+    def test_check_without_the_contacts_pin_is_refused(self):
+        self.started()
+        out = os.path.join(self.tmp, "send")
+        self.assertEqual(run("record", LOG, *NAMES, "--out", out, "--home", self.home).returncode, 0)
+        ckey, _ = self.contact_key()
+        subprocess.run(["node", CS_CLI, out, ckey], check=True, capture_output=True)
+        r = run("check", out, "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("give --contact-pin <the device.pin the contact gave you>", r.stdout)
+        self.assertNotIn("VERDICT", r.stdout)
+
+    def test_a_key_that_cannot_be_made_is_said(self):
+        env = {**os.environ, "TET_CLI": "/usr/bin/false", "HOME": SAFE_HOME}
+        r = subprocess.run([sys.executable, TOOL, "start", "--home", self.home], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, env=env, timeout=60)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("NOT DONE: the key could not be made", r.stdout)
+
+    def test_start_with_a_path_is_refused(self):
+        r = run("start", self.tmp, "--home", self.home)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("start takes nothing after it.", r.stdout)
+
+    def test_check_with_two_folders_is_refused(self):
+        r = run("check", self.tmp, self.tmp, "--home", self.home)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("check takes one folder: check <record folder>.", r.stdout)
 
     def test_a_pin_of_another_key_is_refused(self):
         self.started()
