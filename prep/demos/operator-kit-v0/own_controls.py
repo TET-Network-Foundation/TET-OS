@@ -69,6 +69,9 @@ CONTROLS = [
     ("verify's reasons not carried into the problems",
      '    problems += [f"record {s}: {w}" for s, ws in sorted(by_seq.items()) for w in ws]\n', "",
      ["OwnLog.test_another_robots_pin_is_refused_by_verify"]),
+    ("the file record's claimed fields printed unescaped",
+     '    v = {k: kit.shown(str(head[k])) for k in', '    v = {k: str(head[k]) for k in',
+     ["OwnLog.test_a_signed_shape_holding_a_control_character_prints_escaped"]),
 ]
 
 

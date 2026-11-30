@@ -287,8 +287,9 @@ def print_record(head, label):
     print(label)
     for k in ("job", "robot", "site"):
         print(f"  {k}: {kit.shown(head[k])}")
-    print(f"  file: {head['bytes']} bytes, sha256 {head['sha256']}, in {head['chunks']} signed chunk(s)")
-    print(f"  shape: {head['shape']} ({kit.shown(head['read'])})")
+    v = {k: kit.shown(str(head[k])) for k in ("bytes", "sha256", "chunks", "shape", "read")}  # a refused record is the signer's text
+    print(f"  file: {v['bytes']} bytes, sha256 {v['sha256']}, in {v['chunks']} signed chunk(s)")
+    print(f"  shape: {v['shape']} ({v['read']})")
 
 
 def print_limits():

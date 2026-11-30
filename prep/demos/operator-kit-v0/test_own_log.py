@@ -254,5 +254,18 @@ class OwnLog(unittest.TestCase):
         self.assertNotIn("checked:\n", out.replace("not checked, not agreed):\n", ""))
 
 
+    def test_a_signed_shape_holding_a_control_character_prints_escaped(self):
+        path = self.file("job.log", kit.job_log())
+        real = own_log.shape_of
+        own_log.shape_of = lambda buf: ("text\x1b[2J", "read\x1b[2J")
+        try:
+            pkg, pin, _ = self.sign(path)
+        finally:
+            own_log.shape_of = real
+        rc, out = run(["check", pkg, "--robot-pin", pin])
+        self.assertEqual(rc, 1)
+        self.assertNotIn("\x1b", out)
+        self.assertIn("  shape: text\\x1b[2J (read\\x1b[2J)", out)
+
 if __name__ == "__main__":
     unittest.main()
