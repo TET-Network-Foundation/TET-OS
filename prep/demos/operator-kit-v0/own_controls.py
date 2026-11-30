@@ -78,7 +78,7 @@ CONTROLS = [
 def run_tests(root, tests):
     r = subprocess.run([sys.executable, "-m", "unittest"] + [f"test_own_log.{x}" for x in tests],
                        cwd=os.path.join(root, "prep", "demos", "operator-kit-v0"), capture_output=True, text=True,
-                       env=tetcli_path.tool_env())
+                       env={**tetcli_path.tool_env(), "PYTHONDONTWRITEBYTECODE": "1"})
     return r.returncode, r.stderr
 
 
@@ -108,6 +108,9 @@ def main():
         path = os.path.join(root, "prep", "demos", "operator-kit-v0", "own_log.py")
         with open(path) as f:
             clean = f.read()
+        # two controls can change the file by the same number of bytes in the same second; a cached
+        # bytecode file would then run the previous control's code, so none is kept
+        shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"), ignore_errors=True)
         for name, old, new, tests in CONTROLS:
             if clean.count(old) != 1:
                 print(f"CONTROL BROKEN  {name}: the text to change is found {clean.count(old)} times, not once")
