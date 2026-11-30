@@ -10,6 +10,7 @@ import signal
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -453,6 +454,20 @@ class Watch(unittest.TestCase):
         w.close()
         self.assertEqual(len(printed), 2)
         self.assertIn(repr(os.fsdecode(bad)), printed[1])
+
+    def test_an_outbox_name_that_is_not_text_is_printed_escaped_where_the_disk_refuses_such_names(self):
+        # Stand-in for the test above where it skips (APFS): only the outbox listing is replaced, by the name a Linux
+        # listing returns for those bytes; the rename then fails on this disk and that line must print it escaped.
+        # The real variant is the test above, run by CI on Linux.
+        os.makedirs(self.outbox)
+        bad = os.fsdecode(os.fsencode(watch.PART) + b"\xff")
+        real = os.listdir
+        printed = []
+        with unittest.mock.patch.object(watch.os, "listdir", lambda p: [bad] if isinstance(p, int) else real(p)):
+            w = watch.Watcher(self.logs, self.A, self.outbox, out=printed.append)
+        w.close()
+        self.assertEqual(printed[1], f"outbox: {bad!r} is a half made record that could not be moved aside "
+                                     f"(No such file or directory); move it out by hand")
 
     def test_the_scan_is_bounded_says_so_and_reaches_every_log(self):
         for i in range(5):
