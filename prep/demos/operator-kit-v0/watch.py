@@ -107,8 +107,9 @@ def read_plain(name, dir_fd, cap):
 
 
 def open_own(name, dir_fd):
-    """A handle on the empty private folder this process just made as `name`, or OSError: a folder swapped in
-    between the two calls is let go at once, so it is never written into or cleared."""
+    """A handle on the folder at `name`, which this process just made, or OSError when it is not an empty mode-0700
+    folder of this user; such a folder swapped in between the two calls is let go untouched. An empty mode-0700 folder
+    of this user swapped in cannot be told apart and is used (README, "Not defended")."""
     fd = os.open(name, HANDLE, dir_fd=dir_fd)
     st = os.fstat(fd)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700 or os.listdir(fd):

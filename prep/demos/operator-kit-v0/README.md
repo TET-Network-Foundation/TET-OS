@@ -116,7 +116,7 @@ is moved out. The
 console's live check does not read the list; it trusts only the signatures and the pinned keys. The outbox is opened once at start too: moved
 or replaced later, a pass says so and signs nothing. Each record is made in a private folder the watcher creates for
 it in the outbox, `.part-<random>` (mode 0700, opened once and held by its handle; the record folder inside it is
-made and opened the same way). A folder that is not the empty private one just made is let go at once. The two
+made and opened the same way). A folder swapped in between the make and the open that is not empty or not mode 0700 is let go untouched; an empty mode-0700 folder of the same user swapped in there cannot be told apart from the private one, so it is used and removed after the move. The two
 signing tools take paths, so they work in a temporary folder of their own; only the files a record holds are read
 back from it and written into the private folder through its handle. They are then read back through the handle,
 and the record is moved only when it holds exactly those files and bytes and its signature checks. The move is one
@@ -132,8 +132,8 @@ signed, counted or removed. A log whose record name, or whose working name of ea
 (`.part-<SHA-256>-<name>`), such an entry holds waits until a person moves it out. A private folder left by a stop
 is named the same way and never reused; the log is signed again in a new one. An entry named by the SHA-256 that
 is not a whole record is named on a line, and so is an entry whose name differs from a listed record's only in the
-character after the SHA-256. Not defended: another program running as the same user, which can enter the private
-folder and can read the notebook's key anyway. A signing tool
+character after the SHA-256. Not defended: another program running as the same user, which can swap in its own empty
+private folder before it is opened, can enter the private folder, and can read the notebook's key anyway. A signing tool
 (tet-cli, 120 s) or page builder (node, 60 s) that gives no answer in time is stopped with a line, and the log is
 tried again on the next pass. At most `--max-per-pass` files (default 50) are
 opened in one pass; the bound is printed at start, and a pass that stops short says how many it left. It prints

@@ -673,6 +673,41 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.records(), [n], "the swapped-in folder is still there, and nothing else is")
         self.assertEqual(os.listdir(os.path.join(self.outbox, n)), [])
 
+    def swap_private_folder_before_open(self, mode, plant):
+        """One pass in which the first private folder is replaced, right after mkdir, by another program's folder."""
+        write(os.path.join(self.logs, "a.log"), LOG)
+        w = self.watcher()
+        self.assertEqual(w.one_pass(), 0)
+        names = []
+        real_mkdir = watch.os.mkdir
+        def mkdir(p, mode_=0o777, *, dir_fd=None):
+            real_mkdir(p, mode_, dir_fd=dir_fd)
+            if p.startswith(watch.PART) and not names:
+                names.append(p)
+                os.rename(os.path.join(self.outbox, p), os.path.join(self.t, f"made-{id(self)}"))
+                real_mkdir(os.path.join(self.outbox, p), mode)
+                os.chmod(os.path.join(self.outbox, p), mode)
+                if plant:
+                    write(os.path.join(self.outbox, p, "theirs"), b"theirs")
+        with unittest.mock.patch.object(watch.os, "mkdir", mkdir):
+            signed = w.one_pass()
+        (n,) = names
+        return signed, n
+
+    def test_a_non_empty_0700_folder_swapped_in_before_the_private_folder_is_opened_is_let_go_untouched(self):
+        signed, n = self.swap_private_folder_before_open(0o700, plant=True)
+        self.assertEqual(signed, 0)
+        self.assertIn("not signed: a.log: the private folder to make its record in was replaced between being made and "
+                      "being opened; tried again next pass", self.lines)
+        self.assertEqual(self.records(), [n], "the swapped-in folder is still there, and nothing else is")
+        self.assertEqual(os.listdir(os.path.join(self.outbox, n)), ["theirs"])
+
+    def test_known_limit_an_empty_0700_folder_of_the_same_user_swapped_in_before_open_is_used(self):
+        # Pins the README's "Not defended" line: no call makes and opens a folder in one step, so this swap is unseen.
+        signed, n = self.swap_private_folder_before_open(0o700, plant=False)
+        self.assertEqual(signed, 1, "the swapped-in folder cannot be told apart from the private one")
+        self.assertNotIn(n, os.listdir(self.outbox), "it is removed after the move, as the README says")
+
     def test_a_record_changed_in_its_private_folder_after_it_was_written_is_not_moved(self):
         write(os.path.join(self.logs, "a.log"), LOG)
         w = self.watcher()
