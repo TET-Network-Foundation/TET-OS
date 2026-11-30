@@ -1,4 +1,4 @@
-**DRAFT, not for hand-over. Gates: two-party record v0.4g (93d5493b) passed its gate; this folder uses it with two changes to `jobrecord.py check` made in this folder (below), which have not been gated. The console v1f (ecb7309c) passed its gate. The operator kit v0n (af733c08) has not been gated; v0p is being built.**
+**DRAFT, not for hand-over. Gates: two-party record v0.4g (93d5493b) passed its gate; this folder uses it with three changes to `jobrecord.py` made in this folder (below), which have not been gated. The console v1f (ecb7309c) passed its gate. The operator kit v0n (af733c08) did not pass its gate (no-go); v0p is being built.**
 
 # Product folder v0: the record beside the job
 
@@ -6,9 +6,10 @@ One folder a firm could be given. An operator signs the log of a finished job; t
 countersigns the record in a browser, offline; either side checks it later. Test keys, a made-up job, no
 chain. A firm starts with `START-HERE.md`.
 
-It joins three parts of this repository. It changes one of them, `jobrecord.py check` of the two-party record, in two
-places: a wrong `--pin-operator` and a folder that is not the record folder each end in one plain line
-that says what to do (see the table below). The kit and the console are as at the commits named:
+It joins three parts of this repository. It changes one of them, `jobrecord.py` of the two-party record, in three
+places: in `check`, a wrong `--pin-operator` and a folder that is not the record folder each end in one plain line
+that says what to do (see the table below); in `make`, a computer without node gets
+`make could not run: node was not found: making the record needs node 20 or later` instead of an error name. The kit and the console are as at the commits named:
 
 | Part | Where | What it does here |
 |---|---|---|
@@ -22,6 +23,9 @@ that says what to do (see the table below). The kit and the console are as at th
 - `INSTALL.md`: the steps for the operator and the contact, with what the screen shows after each.
 - `run_e2e.py`: the whole run on the kit's sample log, with the real tools at every step, then the same
   run with one thing wrong at a time. Exit 0 only if every step did what it says.
+- `check-my-computer.sh`: looks for each thing `INSTALL.md` says a computer needs and prints `there:` or
+  `missing:` for each, with how to get it. Changes nothing, installs nothing, does not go online.
+  `test_check_my_computer.py` runs it with each thing hidden in turn (stubs on a PATH of the test's own).
 - `countersign_in_page.mjs`: the contact's step in `countersign.html` itself, in a headless browser that
   refuses every network request. `run_e2e.py` uses it when `PLAYWRIGHT_DIR` names a Playwright already
   on the computer; otherwise it runs the page's own code in node (`countersign_cli.mjs`) and says so.
@@ -71,7 +75,8 @@ the message in the table above; the console will not start with one.
 
 ## What a firm would meet that does not work yet, or works only by hand (the most serious at the top)
 
-1. `tet-cli` has to be built from source with the Rust toolchain on both computers. No ready-made copy.
+1. `tet-cli` has to be built from source on both computers: Apple's Command Line Tools, the Rust toolchain,
+   the internet and 4 GB of disk (5 min 14 s here, parts already downloaded). No ready-made copy.
 2. The kit signs only its own made-up log. It cannot take a real machine's log.
 3. The folder, the pins and `countersigned.json` travel by hand (USB, email). Nothing sends them.
 4. Pins travel by hand, and the contact compares the operator's key ids on the page by eye. Nothing checks that a pin came from its owner.

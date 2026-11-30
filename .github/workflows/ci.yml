@@ -421,6 +421,13 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/two-party-v0/countersign/test_jobrecord.py
 
+      # The product folder's "check my computer" (prep/demos/product-folder-v0/check-my-computer.sh): with
+      # each thing it looks for hidden in turn (stubs on a PATH of the test's own), its whole output names
+      # what is missing and how to get it, and it writes nothing.
+      - if: needs.gate.outputs.code == 'true'
+        name: product folder — check my computer names each missing thing and changes nothing
+        run: python3 prep/demos/product-folder-v0/test_check_my_computer.py
+
       # The console v1's job records (prep/demos/console-v0): every row's state is jobrecord.py check's,
       # run against the notebook's own pin; filing moves only countersigned records and keeps every byte;
       # the key sheet holds the two pin lines and no key words. Controls: prep/demos/console-v0/controls_v1.sh.
@@ -1112,7 +1119,8 @@ jobs:
           shellcheck --version
           # Every script, and the run fails on ANY finding. All are clean as of this commit, so
           # there is no backlog to normalise and a new finding is always new.
-          shellcheck deploy/*.sh deploy/tests/*.sh tet-cli/scripts/*.sh scripts/backup-node-data.sh
+          shellcheck deploy/*.sh deploy/tests/*.sh tet-cli/scripts/*.sh scripts/backup-node-data.sh \
+            prep/demos/product-folder-v0/check-my-computer.sh
 
       # The seed monitor's guarantees, against stubbed docker/curl/df/date: a dead node is red,
       # success means the height advanced, a rejected ping is logged, a stale install reports itself.

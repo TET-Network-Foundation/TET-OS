@@ -451,6 +451,14 @@ class JobRecord(unittest.TestCase):
         self.assertIn("countersign.html was not written", r.stderr)
         self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
 
+    def test_make_without_node_names_node_and_leaves_no_folder(self):
+        no_node = tempfile.mkdtemp(dir=self.t)  # PATH is this empty folder: python and tet-cli are given by path
+        r, out = self.make_cli("job.log", env=dict(os.environ, PATH=no_node,
+                                                     TET_CLI=os.path.abspath(tp.cli())))
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "make could not run: node was not found: making the record needs node 20 or later\n")
+        self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
+
     def test_make_refuses_a_log_named_like_a_file_of_the_folder(self):
         for name in ("record.bin", "sig-operator.json", "Chain.json", "countersign.html", "countersigned-2.json"):
             with self.subTest(name=name):

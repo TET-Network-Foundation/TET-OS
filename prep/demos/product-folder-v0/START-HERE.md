@@ -21,9 +21,18 @@ A way for two people to sign the record of one finished job:
 - It does not sign a real machine's log. It signs only the made-up sample job that comes with it.
 - It does not put anything on a chain. Anchoring is planned; it is not built.
 - It does not come ready to run. One program, `tet-cli`, has to be built from this repository before anything else, on
-  both computers, which takes the Rust toolchain and some time.
+  both computers. The build needs Apple's Command Line Tools, the Rust toolchain, the internet and 4 GB of
+  free disk; it took about five minutes here. `INSTALL.md` lists each of them.
 
 ## Before you begin
+
+**The site's contact** countersigns in a web browser, and that step needs nothing else. Today the contact
+also makes a key once and checks the record afterwards, and those need the same as the operator's computer,
+`tet-cli` included. A site side with only a browser is not built yet.
+
+**To see what a computer has:** in Terminal, in the repository folder (`INSTALL.md` item 1), type
+`bash prep/demos/product-folder-v0/check-my-computer.sh`. It prints one line for each thing needed,
+`there:` or `missing:` and how to get it, and changes nothing.
 
 Each person needs a Mac with the app **Terminal**, this repository as one folder on it, and someone who
 can type the commands in `INSTALL.md` exactly as they are written. The steps have been run on a Mac only;
@@ -44,6 +53,7 @@ anywhere in your home folder, and keep it whole; the first step of `INSTALL.md` 
 
 ## If the console names no folder
 
-The console's page (step 5 of `INSTALL.md`) does not yet name the folder it wanted. If it says "This is
-not a hand-over folder.", or stops at once with `--receive: give a folder`, give it the folder that holds
-`record.bin`, as in step 5.
+The console's page (step 5 of `INSTALL.md`) does not yet name the folder it wanted. If the page says "This
+is not a hand-over folder.", or the console stops at once with a line starting `--receive: give a folder`,
+the folder you typed after `--receive` is the wrong one or is not there. Type it again with the folder that
+holds `record.bin`, as in step 5.

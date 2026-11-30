@@ -128,8 +128,10 @@ def main(argv):
     # 0. INSTALL item 1's own line, run where a reader would be: the folder of this page, and the repository.
     line = next((ln.strip() for ln in open(os.path.join(HERE, "INSTALL.md")) if ln.strip().startswith("test -f ")), "")
     sh = shutil.which("zsh") or "/bin/sh"  # a Mac's Terminal runs zsh
-    wrong = ROOT if CONTROL == "folder" else HERE
-    r = subprocess.run([sh, "-c", line], capture_output=True, text=True, cwd=wrong, timeout=30)
+    wrong = os.path.realpath(ROOT if CONTROL == "folder" else HERE)
+    # Without an inherited PWD the shell names the folder by its real path, whatever link led here.
+    no_pwd = {k: v for k, v in os.environ.items() if k != "PWD"}
+    r = subprocess.run([sh, "-c", line], capture_output=True, text=True, cwd=wrong, timeout=30, env=no_pwd)
     want = f"wrong folder: be in the repository, the folder that holds prep and tools (this window is in {wrong})"
     say(line != "" and r.stdout.strip() == want, "wrong: INSTALL's folder check, run in this page's folder, names the "
         "folder to be in", f"{r.stdout.strip()[:300]!r}")

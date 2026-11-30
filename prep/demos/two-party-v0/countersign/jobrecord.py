@@ -128,7 +128,10 @@ def make(d, log, summary, out):
 
 def write_folder(d, log, rec, record, env, ed, ml, out):
     page = os.path.join(out, "countersign.html")
-    r = subprocess.run(["node", os.path.join(HERE, "build_page.mjs"), page], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["node", os.path.join(HERE, "build_page.mjs"), page], capture_output=True, text=True)
+    except FileNotFoundError:
+        raise tp.ToolFault("node was not found: making the record needs node 20 or later") from None
     if r.returncode != 0 or not os.path.isfile(page) or os.path.getsize(page) == 0:
         raise Refused(f"countersign.html was not written: {r.stderr.strip()[-200:]}")
     with open(os.path.join(out, "record.bin"), "wb") as f:

@@ -1,7 +1,7 @@
 # Handing the product folder to a firm (draft)
 
 **Not yet to be sent.** The folder is still a draft: test keys, a made-up job, and two things in it have
-not passed a gate: the operator kit (v0n), and the two changes this folder makes to `jobrecord.py check`
+not passed a gate: the operator kit (v0n), and the three changes this folder makes to `jobrecord.py`
 (`prep/demos/product-folder-v0/README.md`, line 1). This page says what a hand-over would be once it is ready.
 
 ## What to send
@@ -26,16 +26,25 @@ The firm reads three files, in this order:
 
 ## What the firm needs on its computers
 
-Two computers, one for the operator and one for the site's contact. On each:
+Two computers, one for the operator and one for the site's contact.
+
+**The site's side** (most firms we write to are on it): the contact countersigns in a web browser, and
+that step needs nothing else. The countersign page has run only in headless Chromium under a test,
+never by a person; Safari and Firefox have not been tried. But today the contact also makes a key once
+and checks the record afterwards, and those need everything the operator's side needs except node,
+`tet-cli` included. A site side with only a browser is not built yet.
+
+**The operator's side**, and today the contact's for its key and checks:
 
 - a Mac with the app Terminal (the steps have been run on a Mac only; Linux and Windows not tried);
-- Python 3 (nothing installed with `pip`);
-- the Rust toolchain from rustup.rs, to build `tet-cli` once. This needs someone who can install a
-  programming toolchain.
+- Python 3 (nothing installed with `pip`); on a Mac it comes with Apple's Command Line Tools;
+- one build of `tet-cli` from source, which needs Apple's Command Line Tools (a C compiler and linker),
+  the Rust toolchain from rustup.rs (1.4 GB), the internet during the build, and 4 GB of free disk.
+  This needs someone who can install a programming toolchain;
+- node 20 or later (the operator only).
 
-The operator's computer also needs node 20 or later. The contact's needs a web browser; the
-countersign page has run only in headless Chromium under a test, never by a person, and Safari and
-Firefox have not been tried.
+`INSTALL.md` gives, for each, how to see whether it is there and how to get it, and
+`prep/demos/product-folder-v0/check-my-computer.sh` looks for all of them at once and changes nothing.
 
 ## How long the first run takes, measured here
 
@@ -43,8 +52,10 @@ Firefox have not been tried.
   built, both sides on the same computer: 12 and 16 seconds (two runs). This leaves out the build, carrying the files by
   email or USB, and the browser (the contact countersigned with the terminal way INSTALL gives).
 - The whole run of `run_e2e.py`, with the page in headless Chromium: 28 seconds (the run whose log is kept).
-- Building `tet-cli` from nothing: **not measured.** Every run here used a copy already built. Until
-  it is measured, the cover note says it takes time and needs the toolchain, and gives no figure.
+- Building `tet-cli` into an empty `target` folder: 5 minutes 14 seconds, one run, on an 8-core Apple
+  silicon Mac with rustc 1.94.1, its parts already downloaded, while other work ran on the same Mac. It
+  left 1.5 GB. Not measured: installing the Command Line Tools and the Rust toolchain, and the downloads
+  (62 MB of parts, plus the toolchain).
 
 Measured on macOS 26.3.1, Python 3.14.4, node v24.13.0.
 
@@ -59,4 +70,5 @@ Measured on macOS 26.3.1, Python 3.14.4, node v24.13.0.
 - That it signs a real machine's log. It signs only the kit's made-up sample job.
 - That a person who is not an engineer has done the steps. The walks so far were typed by the people
   who wrote the folder.
-- That the build of `tet-cli` works on the firm's computer, or how long it takes.
+- That the build of `tet-cli` works on the firm's computer, or how long it takes there. It has been
+  built only on Macs that already had the Command Line Tools (this one has Xcode).

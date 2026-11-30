@@ -19,6 +19,23 @@ the whole command, all its lines, then press Return. A command that prints nothi
 says otherwise. If a command prints something this page does not show, stop and ask whoever gave you the
 folder.
 
+**The site's side first.** The contact countersigns in a **web browser** (item 6), and that step needs
+nothing else: no network, no program to install. But today the contact also makes a key once, and checks
+the record afterwards (steps 4 and 5), and those take the same things as the operator's computer:
+items 1 to 4 below, `tet-cli` included. A site side with only a browser is not built yet.
+
+**The operator's side** needs items 1 to 5. Today that includes **one build of `tet-cli` from source**
+(item 3), which needs Apple's Command Line Tools, the Rust toolchain, the internet and disk space. No
+ready-made copy comes with this folder.
+
+**To see what your computer has**, do item 1, then type this line. It looks for each thing below and
+prints one line for each, `there:` or `missing:` and how to get it. It changes nothing, installs nothing
+and does not go online:
+
+    bash prep/demos/product-folder-v0/check-my-computer.sh
+
+The last line is `Nothing is missing.` when nothing is.
+
 Both computers:
 
 1. **This repository**, as one folder. Open Terminal, type `cd` and a space, drag the repository folder onto
@@ -30,16 +47,34 @@ Both computers:
    holds `prep` and `tools`, not the one holding this page. Every command below is typed in that window.
    If you open a new window or tab, do this again there, and type the two `export` lines of items 3 and 4
    again too.
-2. **Python 3.** Type `python3 --version`. It must print `Python 3.` and a number. Nothing is installed
-   with `pip`.
-3. **`tet-cli`**, the program that makes and checks signatures. No ready-made copy comes with this folder.
-   It is built from this repository with the Rust toolchain (from rustup.rs), once, in the repository folder:
+2. **Python 3.** It comes with Apple's Command Line Tools (item 3a). Type `python3 --version`. It must
+   print `Python 3.` and a number. If instead a window opens asking to install the command line developer
+   tools, those are item 3a: click **Install** there. Nothing is installed with `pip`.
+3. **`tet-cli`**, the program that makes and checks signatures. It is built from this repository, once,
+   in the repository folder. The build needs four things first:
+
+   a. **Apple's Command Line Tools**: a C compiler and linker (a part of `tet-cli` is written in C).
+      To see: `xcode-select -p` prints a folder when they are there, and an error when not. To get them:
+      type `xcode-select --install` and click **Install** in the window that opens (a full Xcode from the
+      App Store also has them). Their size and install time were not measured here: this Mac had Xcode.
+   b. **The Rust toolchain.** To see: `cargo --version` prints `cargo 1.` and a number. To get it: open
+      https://rustup.rs in a browser, copy the one line it shows, paste it into Terminal, press Return,
+      accept the default, then open a new terminal (and do item 1 again there). It takes 1.4 GB on disk
+      (measured here, the stable toolchain).
+   c. **The internet**, during the build only: it downloads the Rust toolchain (b) and about 600 parts of
+      `tet-cli` (62 MB as downloaded, 0.3 GB unpacked, measured here). Everything after the build works with no network.
+   d. **Free disk space: 4 GB.** The build left a `target` folder of 1.5 GB here; with the toolchain and
+      the downloaded parts that is 3.2 GB, so 4 GB, rounded up. To see: `df -h .` shows it under `Avail`.
+
+   Then build:
 
        RISC0_SKIP_BUILD=1 cargo build -p tet-cli --release
 
-   This step needs someone who can install a programming toolchain; if that is not you, ask for help
-   with this one step. A build from nothing downloads its parts and takes longer than a later one. It ends with
-   a line starting `Finished`. Then, in every terminal you open:
+   It prints `Compiling` lines for a long time; that is normal. It ends with a line starting `Finished`.
+   **Measured here: 5 minutes 14 seconds** from nothing, on a Mac with an Apple M-series chip and 8 cores, its
+   parts already downloaded, while other work ran on the same Mac; a slower computer or connection takes
+   longer. A later build is quicker. This step needs someone who can install a programming toolchain; if
+   that is not you, ask for help with this one step. Then, in every terminal you open:
 
        export TET_CLI="$PWD/target/release/tet-cli"
 
@@ -53,8 +88,9 @@ Both computers:
 
 The operator's computer also needs:
 
-5. **node 20 or later.** Type `node --version`. It must print `v20` or a higher number. The operator's tool
-   uses it to build the page the contact opens.
+5. **node 20 or later.** Type `node --version`. It must print `v20` or a higher number. To get it: the
+   installer marked LTS on https://nodejs.org (open the downloaded file and click through it), then open a
+   new terminal. The operator's tool uses it to build the page the contact opens.
 
 The contact's computer also needs:
 
@@ -73,7 +109,7 @@ The screen shows one line, `tet-ed25519:` and 64 letters and digits: your key's 
 Give the contact two files from that folder, `~/record/operator-key/device.pin` (your two public key
 ids) and `~/record/operator-key/chain.json`, by a way you both trust (on a USB stick, in person, by email followed by reading the two lines aloud to each other on the phone, or
 printed on paper and typed in). Neither holds a
-secret. **Never give anyone `device.key`**: whoever has it can sign as you.
+secret. `cat ~/record/operator-key/device.pin` shows the pin's two lines, the ones to read aloud. **Never give anyone `device.key`**: whoever has it can sign as you.
 
 ## The contact: once
 
@@ -122,7 +158,8 @@ alone here; the contact countersigns later, in step 3:
 
 The job log is now the file `~/record/pkg-J-0412/job.log`. The folder `~/record/pkg-J-0412` stays with
 you. The job id and SHA-256 that `make` prints are for checking that folder with `kit.py check`; the
-contact does not need them, because the record in step 2 names the log's SHA-256 itself.
+contact does not need them, because the record in step 2 names the log's SHA-256 itself. You do not need
+to run `kit.py check` for the steps on this page.
 
 ### 2. The operator makes the record for the site
 
@@ -139,25 +176,28 @@ the old one out of the way, then run `make` again:
 
     mv ~/record/out/J-0412 ~/record/old-J-0412
 
-If the contact already has the old folder, tell them not to use it; they countersign the new one.
+If the contact already has the old folder, tell them not to use it; they countersign the new one. The
+contact moves the old one out of the way before unzipping the new one:
+`mv ~/record/from-operator/J-0412 ~/record/old-from-operator-J-0412`.
 
-Send the whole folder `~/record/out/J-0412` to the contact. As a zip file by email:
+Send the whole folder `~/record/out/J-0412` to the contact. To send it as a zip file by email, make the
+zip file, then attach `~/record/J-0412.zip` to the email (`~` is your home folder; on a Mac,
+`/Users/<your name>`):
 
     cd ~/record/out && zip -r ~/record/J-0412.zip J-0412 && cd -
 
 It prints `adding:` lines and then a folder name; that is normal.
 
-and attach `~/record/J-0412.zip` (`~` is your home folder; on a Mac, `/Users/<your name>`).
-
 ### 3. The contact countersigns, in the browser, offline
 
-Put the folder you received at `~/record/from-operator/J-0412`. If the zip file is in your Downloads folder
+First save the email's attachment to your Downloads folder. Put the folder you received at
+`~/record/from-operator/J-0412`. If the zip file is in your Downloads folder
 (Safari opens a downloaded zip by itself: then move the folder `~/Downloads/J-0412` there with
 `mkdir -p ~/record/from-operator && mv ~/Downloads/J-0412 ~/record/from-operator/` instead):
 
     mkdir -p ~/record/from-operator && unzip ~/Downloads/J-0412.zip -d ~/record/from-operator
 
-It prints `inflating:` lines; that is normal. (Before this, save the email's attachment to your Downloads folder.)
+It prints `inflating:` lines; that is normal.
 
 Countersign **once**, either in the
 browser (below) or in a terminal (after it), not both. Then:
