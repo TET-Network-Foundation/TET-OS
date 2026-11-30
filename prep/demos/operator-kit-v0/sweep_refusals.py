@@ -12,7 +12,8 @@ nothing, the conditional expression replaced by its other side; a refusal with n
 taken, as in an onerror callback) is replaced by `pass`. Several refusals under one guard are one case.
 
 1. The unbroken copy runs the whole suite once under a line trace (also inside every kit.py the tests start as a
-   process), which records the tests that reach each refusal. It must pass, or the sweep exits 2.
+   process), which records the tests that reach each refusal; a line run by a class's setUpClass counts for
+   every test of that class. It must pass, or the sweep exits 2.
 2. A refusal no test reaches is a survivor, without a run. Otherwise its guard is turned off and the tests that
    reach it run; if they all pass, it is a survivor.
 
@@ -68,6 +69,17 @@ class Tagged(unittest.TextTestResult):  # names the running test for the tracer;
         super().startTest(test)
 names = sys.argv[2:]
 suite = unittest.defaultTestLoader.loadTestsFromNames(names)
+def each(s):
+    for x in s:
+        yield from each(x) if isinstance(x, unittest.TestSuite) else [x]
+def tag_class_fixture(cls):  # a class fixture's lines count for every test of its class: "Class.*"
+    real = cls.__dict__.get("setUpClass")
+    def setUpClass(c):
+        os.environ["SWEEP_TEST"] = c.__name__ + ".*"
+        (real.__func__(c) if real else super(cls, c).setUpClass())
+    cls.setUpClass = classmethod(setUpClass)
+for c in {type(t) for t in each(suite)}:
+    tag_class_fixture(c)
 r = unittest.TextTestRunner(stream=sys.stderr, verbosity=0, resultclass=Tagged).run(suite)
 sys.exit(0 if r.wasSuccessful() else 1)
 '''
@@ -181,6 +193,9 @@ def sweep(root, d, module, jobs):
                                  "each(unittest.defaultTestLoader.loadTestsFromName(sys.argv[1]))))", module],
                                 cwd=clean, capture_output=True, text=True)
         names = listed.stdout.split()
+        of_class = {}
+        for n in names:
+            of_class.setdefault(n.split(".")[0] + ".*", set()).add(n)
         if listed.returncode != 0 or not names:
             print("the tests could not be listed:\n" + listed.stderr[-2000:])
             return 2
@@ -193,7 +208,7 @@ def sweep(root, d, module, jobs):
         for fn in os.listdir(hits_dir):
             for test, lines in json.load(open(os.path.join(hits_dir, fn))).items():
                 for f, ln in lines:
-                    reach.setdefault((f, ln), set()).add(test)
+                    reach.setdefault((f, ln), set()).update(of_class.get(test, {test}))
         print(f"{len(names)} tests pass in the unbroken copy, traced")
 
         work = []

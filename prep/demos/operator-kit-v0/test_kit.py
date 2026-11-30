@@ -893,6 +893,15 @@ class Kit(unittest.TestCase):
         finally:
             os.chmod(d, 0o700)
 
+    def test_a_package_folder_the_check_cannot_list_is_refused_naming_the_package_folder(self):
+        """The package folder itself cannot be listed: the refusal names it as the package folder, not as '.'."""
+        os.chmod(self.pkg, 0)
+        try:
+            self.assertEqual(check(self.pkg), (["package: the package folder cannot be listed, so the check cannot "
+                                                "tell what it holds; refused"], None))
+        finally:
+            os.chmod(self.pkg, 0o700)
+
     def test_a_pin_with_a_second_name_is_refused(self):
         """A pin file with another name (a hard link) is refused, wherever that name is: inside a folder of the
         package the check cannot list, it would not be seen. The second name here lies outside the package."""
@@ -1004,6 +1013,125 @@ class Kit(unittest.TestCase):
         robot = new_robot(self.t, "same-key")[0]
         self.assert_make_refused("the customer's key file holds the robot's key; each side signs with its own key",
                                  key=os.path.join(robot, "device.key"), robot=robot)
+
+    def key_file(self, name, data):
+        """A file of its own, mode 0600, holding `data`."""
+        p = self.key_copy(name, 0o600)
+        with open(p, "wb") as f:
+            f.write(data)
+        return p
+
+    def test_a_customer_key_file_that_does_not_exist_is_refused(self):
+        p = os.path.join(self.t, "no-such-dir", "customer.key")
+        self.assert_make_refused(f"key file {p}: not found", key=p)
+
+    def test_a_customer_key_file_that_is_a_folder_is_refused_before_it_is_opened(self):
+        d = os.path.join(self.t, "key-is-a-folder")
+        os.makedirs(d, mode=0o700)
+        opened = self.assert_make_refused(f"key file {d}: not a regular file", key=d)
+        self.assertNotIn(d, opened)
+
+    def test_a_customer_key_file_owned_by_another_user_is_refused_before_it_is_opened(self):
+        """Fault injection: the kit's own user id is made one more than the file's owner (the real case needs
+        root to arrange); every rule before the owner's passes, so only it can refuse."""
+        p = self.key_copy("other-owner", 0o600)
+        real = kit.os.getuid
+        kit.os.getuid = lambda: real() + 1
+        try:
+            opened = self.assert_make_refused(f"key file {p}: owned by another user", key=p)
+        finally:
+            kit.os.getuid = real
+        self.assertNotIn(p, opened)
+
+    def test_a_customer_key_file_that_cannot_be_opened_after_its_look_is_refused(self):
+        """Fault injection: the open after the look fails, as when the file is swapped for a link between them."""
+        p = self.key_copy("open-fails", 0o600)
+        real = os.open
+
+        def fail_for_key(path, *a, **k):
+            if path == p:
+                raise OSError(40, "too many levels of symbolic links")
+            return real(path, *a, **k)
+        os.open = fail_for_key
+        try:
+            self.assert_make_refused(f"key file {p}: changed while being opened; not read", key=p)
+        finally:
+            os.open = real
+
+    def test_a_customer_key_file_swapped_between_its_look_and_its_open_is_refused(self):
+        """Fault injection: the open file is another file than the one looked at (another inode)."""
+        p, other = self.key_copy("swapped", 0o600), self.key_copy("swapped-other", 0o600)
+        real = kit.os.fstat
+        kit.os.fstat = lambda fd: os.stat(other)
+        try:
+            self.assert_make_refused(f"key file {p}: changed while being opened; not read", key=p)
+        finally:
+            kit.os.fstat = real
+
+    def test_a_customer_key_file_over_its_cap_is_refused(self):
+        p = self.key_file("too-large", b"a " * 512 + b"b")
+        self.assertEqual(os.path.getsize(p), kit.KEY_FILE_MAX + 1)
+        self.assert_make_refused(f"key file {p}: larger than {kit.KEY_FILE_MAX} bytes; not a key file", key=p)
+
+    def test_a_customer_key_file_that_is_not_a_phrase_is_refused(self):
+        for name, data in (("eleven-words", b"a b c d e f g h i j k\n"), ("not-ascii", "\u00e9 b c d e f g h i j k l\n".encode())):
+            with self.subTest(name=name):
+                p = self.key_file(name, data)
+                self.assert_make_refused(f"key file {p}: not a 12- or 24-word phrase", key=p)
+
+    def make_refusal(self, pkg, robot):
+        err = self.opened_during(lambda: kit.make(pkg, robot, CUSTOMER["key"]))[0]
+        self.assertFalse(os.path.lexists(pkg))
+        return err
+
+    def test_a_robot_folder_that_is_not_a_folder_is_refused(self):
+        robot = os.path.join(self.t, "no-robot-here")
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        self.assertEqual(self.make_refusal(pkg, robot),
+                         f"robot folder {robot}: not a folder; make one with notebook.py init --dir {robot}")
+
+    def test_a_robot_folder_with_no_device_pin_is_refused(self):
+        robot = new_robot(self.t, "no-pin")[0]
+        os.remove(os.path.join(robot, "device.pin"))
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        self.assertEqual(self.make_refusal(pkg, robot), f"robot folder {robot}: no device.pin with both key ids; "
+                                                        f"make the folder with notebook.py init")
+        self.assertEqual(kit.nb.read_head(robot)[0], 0)
+
+    def test_a_robot_folder_whose_device_pin_names_another_key_is_refused(self):
+        robot, other = new_robot(self.t, "pin-a")[0], new_robot(self.t, "pin-b")[0]
+        shutil.copy(os.path.join(other, "device.pin"), os.path.join(robot, "device.pin"))
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        self.assertEqual(self.make_refusal(pkg, robot),
+                         f"robot folder {robot}: device.pin does not name the key in device.key")
+        self.assertEqual(kit.nb.read_head(robot)[0], 0)
+
+    def test_make_into_a_folder_that_exists_is_refused_and_main_says_so_on_stderr(self):
+        pkg = os.path.join(self.t, "already-here")
+        os.makedirs(pkg)
+        robot = new_robot(self.t, "already-here")[0]
+        self.assertEqual(self.opened_during(lambda: kit.make(pkg, robot, CUSTOMER["key"]))[0],
+                         f"{pkg} exists; make writes a new folder")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = kit.main(["make", pkg, "--robot-dir", robot, "--customer-key", CUSTOMER["key"]])
+        self.assertEqual((rc, out.getvalue(), err.getvalue()), (1, "", f"make: {pkg} exists; make writes a new folder\n"))
+        self.assertEqual(os.listdir(pkg), [])
+
+    def test_make_with_no_robot_folder_given_is_refused_on_stderr(self):
+        pkg = os.path.join(self.t, f"refused-{next(REFUSED)}")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = kit.main(["make", pkg, "--customer-key", CUSTOMER["key"]])
+        self.assertEqual((rc, out.getvalue(), err.getvalue()),
+                         (1, "", "make: no --robot-dir given; make signs with the keys in their files\n"))
+        self.assertFalse(os.path.lexists(pkg))
+
+    def test_a_notebook_step_that_fails_is_refused_naming_the_step(self):
+        with self.assertRaises(kit.Fail) as e:
+            kit.notebook(["no-such-step"])
+        self.assertTrue(str(e.exception).startswith("notebook.py no-such-step failed: "), str(e.exception))
+        self.assertGreater(len(str(e.exception)), len("notebook.py no-such-step failed: "))
 
     @staticmethod
     def leaks(data, phrases):

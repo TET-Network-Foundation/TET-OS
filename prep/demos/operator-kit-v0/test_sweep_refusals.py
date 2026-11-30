@@ -80,6 +80,16 @@ class Sweep(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("kit.py:9 (except; refusal line 10): SURVIVES: its 1 test(s) still pass with it off", out)
 
+    def test_a_refusal_reached_only_in_a_class_fixture_counts_for_that_class(self):
+        """The size refusal is reached only in setUpClass, and its test reads what the fixture kept."""
+        fixture = TESTED.replace("    def test_size_in_a_process(self):", (
+            "    @classmethod\n    def setUpClass(cls):\n        cls.size = kit.size_problem(11)\n"
+            "    def test_size_from_the_fixture(self):\n        self.assertEqual(self.size, 'size 11: over the cap of 10')\n"
+            "    def _unused(self):"), 1)
+        rc, out = sweep(fixture + NAME_TEST)
+        self.assertIn("kit.py:3 (if; refusal line 4): refused by a test (FAIL; 3 test(s) reach it)", out)
+        self.assertEqual(rc, 0, out)
+
     def test_every_refusal_tested_sweeps_clean_and_exits_0(self):
         rc, out = sweep(TESTED + NAME_TEST)
         self.assertEqual(rc, 0, out)
