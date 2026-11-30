@@ -18,9 +18,11 @@ in one folder, ~/record (--home to change it); deleting it removes all of it, th
 import json
 import os
 import platform
+import re
 import stat
 import subprocess
 import sys
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "operator-kit-v0"), os.path.join(HERE, "..", "two-party-v0", "countersign")]
@@ -35,7 +37,104 @@ READY_MADE = os.path.join(HERE, f"tet-cli-macos-{platform.machine()}")  # the na
 
 
 class Stop(Exception):
-    """One sentence a person can act on: what is wrong and what to do next."""
+    """One sentence a person can act on: what is wrong and what to do next. `raw`, when set, is the lower
+    tool's own text: it is kept in <home>/problem.txt and never printed."""
+
+    def __init__(self, sentence, raw=None):
+        super().__init__(sentence)
+        self.raw = raw
+
+
+PROBLEM = "problem.txt"
+AGAIN = "then run the same command again."
+SEND = "its own words are in {problem}: send us that file."
+# What the lower tools (jobrecord, notebook, kit, own_log, twoparty) say, in this tool's words, by the step that
+# called them: (step, pattern in their text, our sentence). The first match wins; FALLBACK covers the rest.
+SAID = [
+    ("key", r"wider than 0600|readable by others", "your key file {key} can be read by others: type chmod 600 {key}, " + AGAIN),
+    ("key", r"symbolic link|not a regular file|owned by another user|changed while",
+     "{key} is not a plain file of your own (a link, a folder, or another user's): put your own device.key there, " + AGAIN),
+    ("key", r"12- or 24-word|larger than", "{key} holds no key: put back the device.key you saved, or move {d} away and run start for a new key."),
+    ("key", r"chain\.json: ", "{d}/chain.json is not one this tool wrote: move it out of {d} (the tool writes a new one), " + AGAIN),
+    ("names", r"the (job|robot|site) name is not given",
+     'the {0} name is not given; add --{0} "<name>" (or run record in Terminal, and it asks for it).'),
+    ("names", r"the (job|robot|site) name must be",
+     "the {0} name must be 1 to " + str(own_log.MAX_NAME) + " printable characters with no space at either end: type it again."),
+    ("record", r"log\.name is not a plain file name",
+     "the log's file name {name} holds a character this tool does not take (it takes letters, digits, dot, dash and "
+     "underscore; no spaces): copy the log under a name like job-12.ulg and record the copy."),
+    ("record", r"is the name of a file the hand-over folder holds",
+     "the log's file name {name} is one the record folder uses itself: copy the log under another name, like job-12.ulg, and record the copy."),
+    ("record", r"MiB, the bound", "the log is over " + str(jobrecord.MAX_LOG >> 20) + " MiB, more than this version takes: "
+     "tell us its size and format."),
+    ("record", r"^record: summary", "the job, robot and site names go into the record in plain letters, digits and single spaces "
+     "(no accents, no other scripts): type them again that way."),
+    ("record", r"^node was not found|build_page\.mjs \(node\)", "record needs node 20 or later to write the page the site opens: install it (INSTALL.md says how), " + AGAIN),
+    ("own-log", r"exists; sign writes", "the record {out} is made and ready to send; the own-log package was not, because "
+     "{out}.own-log exists already: move that away and run record again with a new --out."),
+    ("pin", r"missing", "{cpin} was not found: give the device.pin file the contact sent you, with --contact-pin <file>."),
+    ("pin", r"is not a pin file", "{cpin} is not a pin file (two lines, tet-ed25519:... and tet-mldsa44:...): "
+     "ask the contact to send their device.pin again and give that file with --contact-pin."),
+    ("pin", r"hard link|^inside$", "{cpin} is inside the record folder, or may be: keep a plain copy of the contact's pin "
+     "outside it (in {home}, for example) and give that copy with --contact-pin."),
+    ("pin", r"holds more than", "{folder} holds more files than this version looks through: give the folder record made, "
+     "with only countersigned.json added."),
+    ("check", r"^NOT CHECKED: expected the record folder",
+     "NOT CHECKED: {folder} is not a record folder (the one record made, that holds record.bin): give that folder; record printed its name."),
+    ("check", r"^NOT CHECKED", "NOT CHECKED: {folder} could not be read as a record folder; " + SEND),
+    ("check", r"no countersigned\.json", "no countersigned.json in {folder} yet: put the file the contact sent back into that folder, "
+     "then run check again."),
+    ("check", r"countersigned files", "{folder} holds more than one countersigned file: keep only the one the contact sent back, "
+     "then run check again."),
+    ("check", r"over other bytes than record\.bin", "the countersigned file was made for another record, not this one: put it into the "
+     "folder it was made from, or ask the contact to countersign this one."),
+    ("check", r"is not a tet-demo/countersigned", "the countersigned file is not one the countersign page makes: ask the contact to "
+     "countersign again with countersign.html from this folder and send back countersigned.json."),
+    ("check", r"not --pin-contact", "the countersign was made with another key than the pin in {cpin}: ask the contact whether that pin "
+     "is theirs; until it matches, this record is not countersigned by them."),
+    ("check", r"made with the operator's key", "the countersign was made with your own key, not the contact's: the contact countersigns "
+     "with their own key; send them the folder again."),
+    ("check", r"^operator: (the record names another operator|the record names .* as its operator)",
+     "this record was made with another key than yours in {d}: check it with --home <the folder whose key made it>."),
+    ("check", r"^log: .* is not the one signed", "the log in {folder} is not the one the record was made from: put that one back, "
+     "then run check again."),
+    ("check", r"^log: .* could not be read", "the log the record names is missing from {folder} or cannot be read: put back the copy "
+     "record made, then run check again."),
+]
+FALLBACK = {
+    "key": "your key in {d} could not be used; " + SEND,
+    "names": "the job, robot or site name was not taken; " + SEND,
+    "record": "the record could not be made; nothing was sent anywhere; " + SEND,
+    "own-log": "the record {out} is made and ready to send; the own-log package was not; " + SEND,
+    "pin": "{cpin} could not be read as the contact's pin ({problem} says why): give the device.pin file the contact sent you.",
+    "check": "a problem this tool has no plain words for yet; " + SEND,
+    "any": "the tool stopped on something it has no plain words for yet; nothing was sent anywhere; " + SEND,
+}
+
+
+def said(step, raw, **ctx):
+    """Our sentence for a lower tool's `raw` text at `step`; `raw` itself never reaches the screen."""
+    for s, pattern, sentence in SAID:
+        m = re.search(pattern, raw) if s == step else None
+        if m:
+            return sentence.format(*m.groups(), **ctx)
+    return FALLBACK[step].format(**ctx)
+
+
+def lower(step, fn, *args, **ctx):
+    """fn(*args), with a refusal from below turned into our sentence (ctx fills it in)."""
+    try:
+        return fn(*args)
+    except (tp.Refused, nb.Fail, kit.Fail) as e:  # ToolFault included
+        raise Stop(said(step, str(e), **ctx), raw=str(e)) from None
+
+
+def keep(home, raw):
+    """The lower tool's own words, for us: <home>/problem.txt, readable by this user only."""
+    os.makedirs(home, mode=0o700, exist_ok=True)
+    path = os.path.join(home, PROBLEM)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
+        f.write(raw)
 
 
 def find_tet_cli():
@@ -48,7 +147,7 @@ def find_tet_cli():
         path, which = os.path.join(kit.tetcli_path.ROOT, "target", "release", "tet-cli"), "the one built in this repository"
     if not os.path.isfile(path):
         raise Stop(f"tet-cli was not found ({path}): put the ready-made tet-cli-macos-{platform.machine()} beside "
-                   f"tet_operator.py (tet-cli/prebuilt/README.md says how to check it), or build it (INSTALL.md).")
+                   f"tet_operator.py (INSTALL.md says how to check it), or build it (INSTALL.md).")
     if not os.access(path, os.X_OK):
         raise Stop(f"tet-cli at {path} is not allowed to run (unzipping drops that): type chmod +x {path} once, then again.")
     os.environ["TET_CLI"] = path
@@ -90,23 +189,27 @@ def own_key_mode(key):
 def ready_key(home):
     """The operator's key folder, checked: key file rules, a chain, and a device.pin that names its key."""
     d = key_folder(home)
-    if not os.path.isfile(os.path.join(d, "device.key")):
-        raise Stop(f"there is no operator key in {d}: run {ME} start first.")
-    own_key_mode(os.path.join(d, "device.key"))
-    kit.check_key_file(os.path.join(d, "device.key"))
+    key = os.path.join(d, "device.key")
+    ctx = {"key": key, "d": d, "problem": os.path.join(home, PROBLEM)}
+    if not os.path.isdir(d):
+        raise Stop(f"there is no operator key in {home}: if you moved that folder, add --home <where it is now>; "
+                   f"if you have no key yet, run {ME} start.")
+    if not os.path.lexists(key):  # not "run start": start would come back here
+        raise Stop(f"{d} holds no device.key: put your device.key back into it, or move {d} away and run {ME} start for a new key.")
+    own_key_mode(key)
+    lower("key", kit.check_key_file, key, **ctx)
     if not os.path.lexists(os.path.join(d, "chain.json")):  # a folder holding only what the page saved
         with open(os.path.join(d, "chain.json"), "x") as f:
             json.dump({"chain_id": CHAIN["TET_CHAIN_ID"], "genesis_hash": CHAIN["TET_GENESIS_HASH"]}, f)
         print(f"{d} had no chain.json; wrote the product folder's chain there.")
-    tp.notebook_chain(d)
-    try:
-        with open(os.path.join(d, "device.pin")) as f:
-            m = nb.PIN_RE.fullmatch(f.read())
-    except (OSError, UnicodeDecodeError):
-        m = None
-    if not m or nb.derive_pin(kit.tetcli_path.tet_cli(), d) != (m.group(1), m.group(2)):
+    lower("key", tp.notebook_chain, d, **ctx)
+    try:  # the reader check uses, so start and check agree on a linked or odd device.pin
+        pin = tp.read_input(os.path.join(d, "device.pin"), "device.pin", "pin")
+    except tp.Refused:
+        pin = None
+    if not pin or lower("key", nb.derive_pin, kit.tetcli_path.tet_cli(), d, **ctx) != tuple(pin):
         raise Stop(f"{d}/device.pin does not name the key in device.key: save the device.pin made with that key "
-                   f"beside it, or move the folder away and run start again for a new key.")
+                   f"beside it (the file itself, not a link), or move {d} away and run start again for a new key.")
     return d
 
 
@@ -123,8 +226,9 @@ def start(home):
                 os.rmdir(d)  # made by init before tet-cli failed (macOS stops it on a first run); only when empty
             except OSError:
                 pass
-            raise Stop(f"the key could not be made ({r.stderr.strip()[-200:]}); nothing to undo: run start again, "
-                       f"and if it says the same, send us this line.")
+            raise Stop(f"the key could not be made; nothing to undo. If macOS showed a window about tet-cli, "
+                       f"FIRST-RUN-ON-A-MAC.md says what to click; then run start again. If it says the same, "
+                       + SEND.format(problem=os.path.join(home, PROBLEM)), raw=r.stderr)
         print(f"made your key in {d}. It stays on this computer; nobody else needs it.")
     d = ready_key(home)
     with open(os.path.join(d, "device.pin")) as f:
@@ -133,6 +237,7 @@ def start(home):
     print(pin.rstrip("\n"))
     print("They compare it with the pin the record shows before they countersign.")
     print(f"Everything is in {home}: deleting that folder removes it all, your key too.")
+    print(f"Next, when a job is finished: {ME} record <its log file>")
 
 
 def record(home, log, names, out, own_log_dir, ask):
@@ -140,20 +245,28 @@ def record(home, log, names, out, own_log_dir, ask):
     d = ready_key(home)
     if not os.path.isfile(log):
         raise Stop(f"{log} is not a file: give the finished-job log file itself (dragging it into Terminal types its path).")
-    names = own_log.ask_names(names, ask)
+    if os.path.getsize(log) == 0:  # a record of nothing would still end "both keys signed"
+        raise Stop(f"{log} is empty (0 bytes), so a record of it would say nothing about the job: give the log of a finished "
+                   f"job, or wait until the robot's software has finished writing it.")
+    problem = os.path.join(home, PROBLEM)
+    names = lower("names", own_log.ask_names, names, ask, problem=problem)
     out = out or os.path.join(home, "to-send", os.path.basename(log) + ".record")
     if os.path.lexists(out):
         raise Stop(f"{out} exists already: give --out <new folder>, or move that one away.")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    jobrecord.make(d, log, f"job {names['job']}, robot {names['robot']}, site {names['site']}", out)
+    lower("record", jobrecord.make, d, log, f"job {names['job']}, robot {names['robot']}, site {names['site']}", out,
+          name=os.path.basename(log), problem=problem)
     print(f"made {out}")
     print(f"Send the whole folder {out} to the site's contact (zip it and email it, or a USB stick).")
-    print("They open countersign.html in it, countersign, and send back countersigned.json.")
-    print(f"Put countersigned.json into {out}, then run: {ME} check {out}")
+    print("They open countersign.html in it, countersign, and send back countersigned.json and their device.pin.")
+    print(f"Put countersigned.json into {out}, then run: {ME} check {out} --contact-pin <their device.pin>")
     if own_log_dir:
         pkg = out + ".own-log"
-        own_log.sign(log, pkg, own_log_dir, names)
+        lower("own-log", own_log.sign, log, pkg, own_log_dir, names, out=out, problem=problem)
         print(f"also made {pkg}, the log signed in chunks by the robot's key (not needed by the site).")
+
+
+HEAD = re.compile(r"(FROM|CHAIN|RECORD|OPERATOR|CONTACT|LOG|VERDICT): |Shows:$|What a pass would show:$|Does not show:$|  - ")
 
 
 def check(home, folder, contact_pin):
@@ -161,8 +274,21 @@ def check(home, folder, contact_pin):
     d = ready_key(home)
     if not contact_pin:  # without it any key's countersign would pass as the contact's
         raise Stop("give --contact-pin <the device.pin the contact gave you>: without it nobody can tell whose countersign this is.")
+    ctx = {"cpin": contact_pin, "folder": folder, "d": d, "home": home, "problem": os.path.join(home, PROBLEM)}
+    pin = lower("pin", tp.read_input, contact_pin, "the contact's pin", "pin", **ctx)
+    if tuple(pin) == tuple(tp.read_input(os.path.join(d, "device.pin"), "device.pin", "pin")):
+        raise Stop(f"{contact_pin} is your own pin, not the contact's: give the device.pin the contact sent you.")
+    if os.path.isdir(folder) and lower("pin", tp.given_inside, contact_pin, folder, "--contact-pin", **ctx):
+        raise Stop(said("pin", "inside", **ctx))
     rc, text = jobrecord.check(folder, os.path.join(d, "device.pin"), contact_pin, os.path.join(d, "chain.json"))
-    sys.stdout.write(text)
+    if rc != 0:
+        keep(home, text)
+    shown = []
+    for line in text.splitlines():  # the check's own lines pass; each problem line is said in our words
+        line = line if HEAD.match(line) else ("  " if line.startswith("  ") else "") + said("check", line.strip(), **ctx)
+        if line not in shown:
+            shown.append(line)
+    print("\n".join(shown))
     return rc
 
 
@@ -191,6 +317,7 @@ def main(argv=None, ask=None):
     argv = sys.argv[1:] if argv is None else argv
     if ask is None and sys.stdin.isatty():
         ask = input
+    home = HOME
     try:
         cmd, pos, o = parse(argv)
         home = o.get("--home", HOME)
@@ -203,10 +330,12 @@ def main(argv=None, ask=None):
             return 0
         return check(home, pos[0], o.get("--contact-pin"))
     except Stop as e:
-        print(f"NOT DONE: {e}")
-    except (tp.Refused, nb.Fail, kit.Fail) as e:  # the tools' own sentence, which names the file; ToolFault included
+        if e.raw is not None:
+            keep(home, e.raw)
         print(f"NOT DONE: {kit.shown(str(e))}")
-        print("Nothing was sent anywhere. Fix that one thing and run the same command again.")
+    except Exception:  # noqa: BLE001 - whatever else a lower tool raises: its words go to the file, never the screen
+        keep(home, traceback.format_exc())
+        print(f"NOT DONE: {said('any', '', problem=os.path.join(home, PROBLEM))}")
     return 2
 
 

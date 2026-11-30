@@ -11,6 +11,7 @@ import contextlib
 import io
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -56,6 +57,21 @@ class Operator(unittest.TestCase):
                        check=True, capture_output=True, env={**os.environ, **op.CHAIN})
         return os.path.join(d, "device.key"), os.path.join(d, "device.pin")
 
+    def third_pin(self):
+        d = os.path.join(self.tmp, "third")
+        subprocess.run([sys.executable, op.tp.NOTEBOOK, "--tet-cli", op.kit.tetcli_path.tet_cli(), "init", "--dir", d],
+                       check=True, capture_output=True, env={**os.environ, **op.CHAIN})
+        return os.path.join(d, "device.pin")
+
+    def recorded_and_countersigned(self, log=LOG, name="send"):
+        out = os.path.join(self.tmp, name)
+        r = run("record", log, *NAMES, "--out", out, "--home", self.home)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        ckey, cpin = self.contact_key() if not os.path.isdir(os.path.join(self.tmp, "contact")) else (
+            os.path.join(self.tmp, "contact", "device.key"), os.path.join(self.tmp, "contact", "device.pin"))
+        subprocess.run(["node", CS_CLI, out, ckey], check=True, capture_output=True)
+        return out, cpin
+
     def test_the_whole_walk_ends_valid_with_what_it_does_not_show(self):
         r = self.started()
         self.assertIn("tet-cli: the one TET_CLI names", r.stdout)
@@ -81,10 +97,11 @@ class Operator(unittest.TestCase):
         ckey, _ = self.contact_key()
         subprocess.run(["node", CS_CLI, out, ckey], check=True, capture_output=True)
         other = os.path.join(self.tmp, "other.pin")
-        shutil.copy(os.path.join(self.key, "device.pin"), other)  # a pin, but not the contact's
+        shutil.copy(self.third_pin(), other)  # a pin, but not the contact's (and not the operator's own)
         r = run("check", out, "--contact-pin", other, "--home", self.home)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("not --pin-contact", r.stdout)
+        self.assertIn(f"the countersign was made with another key than the pin in {other}: ask the contact", r.stdout)
+        self.assertNotIn("--pin-contact", r.stdout)
 
     def test_own_log_option_writes_a_package_own_log_checks_valid(self):
         self.started()
@@ -118,8 +135,7 @@ class Operator(unittest.TestCase):
         os.symlink(real, k)
         r = run("start", "--home", self.home)
         self.assertEqual(r.returncode, 2)
-        self.assertIn("is a symbolic link; give the file itself", r.stdout)
-        self.assertIn("Nothing was sent anywhere. Fix that one thing and run the same command again.", r.stdout)
+        self.assertIn("is not a plain file of your own (a link, a folder, or another user's): put your own device.key there", r.stdout)
         self.assertEqual(stat.S_IMODE(os.stat(real).st_mode), 0o644)
 
     def test_a_file_that_is_no_key_keeps_its_mode(self):
@@ -155,7 +171,7 @@ class Operator(unittest.TestCase):
         self.addCleanup(subprocess.run, ["chflags", "nouchg", k])
         r = run("start", "--home", self.home)
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertIn("is wider than 0600; chmod 600 it", r.stdout)
+        self.assertIn(f"your key file {k} can be read by others: type chmod 600 {k}", r.stdout)
 
     def test_a_key_with_a_second_name_keeps_its_mode(self):
         self.started()
@@ -214,13 +230,13 @@ class Operator(unittest.TestCase):
     def test_record_before_start_is_refused(self):
         r = run("record", LOG, *NAMES, "--home", self.home)
         self.assertEqual(r.returncode, 2)
-        self.assertIn("NOT DONE: there is no operator key in", r.stdout)
-        self.assertIn("tet_operator.py start first.", r.stdout)
+        self.assertIn(f"NOT DONE: there is no operator key in {self.home}: if you moved that folder, add --home <where it is now>", r.stdout)
+        self.assertIn("if you have no key yet, run python3 tet_operator.py start.", r.stdout)
 
     def test_check_before_start_is_refused(self):
         r = run("check", self.tmp, "--home", self.home)
         self.assertEqual(r.returncode, 2)
-        self.assertIn("tet_operator.py start first.", r.stdout)
+        self.assertIn("if you have no key yet, run python3 tet_operator.py start.", r.stdout)
 
     def test_record_into_a_folder_that_exists_is_refused(self):
         self.started()
@@ -260,6 +276,130 @@ class Operator(unittest.TestCase):
         r = run("record", LOG, LOG, "--home", self.home)
         self.assertEqual(r.returncode, 2)
         self.assertIn("record takes one log file", r.stdout)
+
+    def test_an_empty_log_is_refused_and_no_record_is_made(self):
+        self.started()
+        empty = os.path.join(self.tmp, "job-0.ulg")
+        open(empty, "w").close()
+        out = os.path.join(self.tmp, "send")
+        r = run("record", empty, *NAMES, "--out", out, "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn(f"NOT DONE: {empty} is empty (0 bytes), so a record of it would say nothing about the job: give the log "
+                      "of a finished job", r.stdout)
+        self.assertFalse(os.path.lexists(out), "a record of an empty log was made")
+
+    def test_a_log_name_with_a_space_says_which_names_are_taken(self):
+        self.started()
+        spaced = os.path.join(self.tmp, "job 12.ulg")
+        shutil.copy(LOG, spaced)
+        r = run("record", spaced, *NAMES, "--out", os.path.join(self.tmp, "send"), "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("the log's file name job 12.ulg holds a character this tool does not take (it takes letters, digits, "
+                      "dot, dash and underscore; no spaces): copy the log under a name like job-12.ulg", r.stdout)
+        self.assertNotIn("log.name", r.stdout)
+        with open(os.path.join(self.home, op.PROBLEM)) as f:
+            self.assertIn("log.name is not a plain file name", f.read())
+
+    def test_a_missing_contact_pin_file_is_said_in_this_tools_words(self):
+        self.started()
+        out, _ = self.recorded_and_countersigned()
+        gone = os.path.join(self.tmp, "gone.pin")
+        r = run("check", out, "--contact-pin", gone, "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn(f"NOT DONE: {gone} was not found: give the device.pin file the contact sent you, with --contact-pin <file>.",
+                      r.stdout)
+        self.assertNotIn("--pin-contact", r.stdout)
+
+    def test_a_contact_pin_that_is_no_pin_is_said_in_this_tools_words(self):
+        self.started()
+        out, _ = self.recorded_and_countersigned()
+        junk = os.path.join(self.tmp, "junk.pin")
+        with open(junk, "w") as f:
+            f.write("hello\n")
+        r = run("check", out, "--contact-pin", junk, "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn(f"NOT DONE: {junk} is not a pin file (two lines, tet-ed25519:... and tet-mldsa44:...): ask the contact "
+                      "to send their device.pin again", r.stdout)
+        self.assertNotIn("--pin-contact", r.stdout)
+
+    def test_the_operators_own_pin_given_as_the_contacts_is_refused(self):
+        self.started()
+        out, _ = self.recorded_and_countersigned()
+        mine = os.path.join(self.tmp, "mine.pin")
+        shutil.copy(os.path.join(self.key, "device.pin"), mine)
+        r = run("check", out, "--contact-pin", mine, "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn(f"NOT DONE: {mine} is your own pin, not the contact's: give the device.pin the contact sent you.", r.stdout)
+        self.assertNotIn("VERDICT", r.stdout)
+
+    def test_a_countersign_from_another_job_is_said_in_this_tools_words(self):
+        self.started()
+        out, cpin = self.recorded_and_countersigned()
+        other_log = os.path.join(self.tmp, "job-2.ulg")
+        with open(LOG, "rb") as a, open(other_log, "wb") as b:
+            b.write(a.read() + b"x")
+        other, _ = self.recorded_and_countersigned(other_log, "send2")
+        shutil.copy(os.path.join(other, "countersigned.json"), os.path.join(out, "countersigned.json"))
+        r = run("check", out, "--contact-pin", cpin, "--home", self.home)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("  the countersigned file was made for another record, not this one: put it into the folder it was made "
+                      "from, or ask the contact to countersign this one.", r.stdout)
+        self.assertIn("VERDICT: problems found", r.stdout)
+        self.assertNotIn("record.bin", r.stdout)
+
+    def test_a_key_folder_without_its_key_does_not_send_start_back_to_start(self):
+        self.started()
+        os.remove(os.path.join(self.key, "device.key"))
+        r = run("start", "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn(f"NOT DONE: {self.key} holds no device.key: put your device.key back into it, or move {self.key} away "
+                      "and run python3 tet_operator.py start for a new key.", r.stdout)
+
+    def test_a_linked_device_pin_is_refused_by_start_as_check_would(self):
+        self.started()
+        pin = os.path.join(self.key, "device.pin")
+        real = os.path.join(self.tmp, "real.pin")
+        shutil.move(pin, real)
+        os.symlink(real, pin)
+        r = run("start", "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("device.pin does not name the key in device.key: save the device.pin made with that key beside it "
+                      "(the file itself, not a link)", r.stdout)
+
+    def test_an_own_log_that_fails_after_the_record_says_the_record_is_ready(self):
+        self.started()
+        robot = os.path.join(self.tmp, "robot")
+        op.kit.notebook(["init", "--dir", robot])
+        out = os.path.join(self.tmp, "send")
+        os.makedirs(out + ".own-log")
+        r = run("record", LOG, *NAMES, "--out", out, "--own-log", robot, "--home", self.home)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn(f"NOT DONE: the record {out} is made and ready to send; the own-log package was not, because "
+                      f"{out}.own-log exists already", r.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(out, "record.bin")))
+
+    def test_tet_clis_own_words_go_to_the_problem_file_not_the_screen(self):
+        env = {**os.environ, "TET_CLI": "/usr/bin/false", "HOME": SAFE_HOME}
+        r = subprocess.run([sys.executable, TOOL, "start", "--home", self.home], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, env=env, timeout=60)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("FIRST-RUN-ON-A-MAC.md says what to click", r.stdout)
+        with open(os.path.join(self.home, op.PROBLEM)) as f:
+            raw = f.read().strip()
+        self.assertTrue(raw, "the lower tool's words were not kept")
+        self.assertNotIn(raw.splitlines()[-1], r.stdout)
+
+    def test_record_says_the_check_command_with_the_contacts_pin(self):
+        self.started()
+        out = os.path.join(self.tmp, "send")
+        r = run("record", LOG, *NAMES, "--out", out, "--home", self.home)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn(f"check {out} --contact-pin <their device.pin>", r.stdout)
+
+    def test_a_flag_given_twice_is_refused(self):
+        r = run("record", LOG, "--job", "a", "--job", "b", "--home", self.home)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("NOT DONE: --job takes one value, once: type it again with one.", r.stdout)
 
     def test_the_three_questions_are_asked(self):
         self.started()
@@ -316,6 +456,81 @@ class FindTetCli(unittest.TestCase):
         with self.assertRaises(op.Stop) as e:
             op.find_tet_cli()
         self.assertIn(f"type chmod +x {op.READY_MADE} once", str(e.exception))
+
+
+# One real text of the lower tools for every row of tet_operator.SAID, in the row's order: the walk below
+# feeds each one through said() and wants that row's sentence back, in this tool's words.
+SAMPLES = [
+    ("key", "key file /k/device.key: mode 0644 is wider than 0600; chmod 600 it"),
+    ("key", "key file /k/device.key: is a symbolic link; give the file itself"),
+    ("key", "key file /k/device.key: not a 12- or 24-word phrase"),
+    ("key", 'operator-key/chain.json: "chain_id" is not 1 to 128 printable ASCII characters'),
+    ("names", 'the site name is not given; add --site "<name>" (the kit never takes it from the file)'),
+    ("names", "the job name must be 1 to 64 printable characters, with no space at either end"),
+    ("record", "record: log.name is not a plain file name"),
+    ("record", "log: record.bin is the name of a file the hand-over folder holds itself; rename the log"),
+    ("record", "big.ulg: is over 64 MiB, the bound of this sketch"),
+    ("record", "record: summary has a leading, trailing or double space"),
+    ("record", "node was not found: making the record needs node 20 or later"),
+    ("own-log", "/x/send.own-log exists; sign writes a new folder"),
+    ("pin", "the contact's pin: missing"),
+    ("pin", "the contact's pin: is not a pin file: two lines, tet-ed25519:<64 hex> and tet-mldsa44:<64 hex>"),
+    ("pin", "--contact-pin: has 2 names (a hard link), so its other name may be inside the folder; give a plain copy kept outside it"),
+    ("pin", "the folder: holds more than 4096 files and folders, the bound of this check"),
+    ("check", "NOT CHECKED: expected the record folder, the one that holds record.bin (as made by jobrecord.py make); got /x, which does not exist"),
+    ("check", "NOT CHECKED: record.bin: is a symlink, not a file; not opened"),
+    ("check", "contact: not countersigned: no countersigned.json in the folder"),
+    ("check", "contact: the folder holds 2 countersigned files (a.json, b.json); one record has one countersign"),
+    ("check", "contact: countersigned.json: is over other bytes than record.bin"),
+    ("check", "contact: countersigned.json: is not a tet-demo/countersigned/v0.4 file: format, record, operator and one contact, nothing else"),
+    ("check", "contact: signed by tet-ed25519:aa tet-mldsa44:bb, not --pin-contact"),
+    ("check", "contact: the countersign is made with the operator's key"),
+    ("check", "operator: the record names another operator than --pin-operator"),
+    ("check", "log: job.ulg in the folder is not the one signed: its SHA-256 differs"),
+    ("check", "log: job.ulg could not be read from the folder (FileNotFoundError)"),
+]
+OTHER_TOOLS = ("--pin-", "jobrecord", "notebook", "kit.py", "sign writes", "log.name", "the bound of this", "Traceback")
+CTX = {"key": "/k/device.key", "d": "/k", "name": "job 12.ulg", "out": "/x/send", "cpin": "/p.pin", "folder": "/x",
+       "home": "/h", "problem": "/h/problem.txt"}
+
+
+class Messages(unittest.TestCase):
+    def test_every_row_is_walked_and_said_in_this_tools_words(self):
+        self.assertEqual(len(SAMPLES), len(op.SAID), "a row of SAID has no sample here, or a sample has no row")
+        for (step, raw), row in zip(SAMPLES, op.SAID):
+            with self.subTest(raw=raw):
+                self.assertEqual(step, row[0])
+                got = op.said(step, raw, **CTX)
+                m = re.search(row[1], raw)
+                self.assertEqual(got, row[2].format(*m.groups(), **CTX), "another row, or the fallback, answered")
+                self.assertFalse([w for w in OTHER_TOOLS if w in got], got)
+                self.assertTrue(got.endswith("."), got)
+
+    def test_every_fallback_names_the_problem_file_and_none_repeats_the_text(self):
+        raw = "a text no row knows, --pin-operator jobrecord.py make"
+        for step in op.FALLBACK:
+            with self.subTest(step=step):
+                got = op.said(step, raw, **CTX)
+                self.assertIn("/h/problem.txt", got)
+                self.assertNotIn(raw, got)
+                self.assertFalse([w for w in OTHER_TOOLS if w in got], got)
+
+
+    def test_any_other_fault_below_reaches_the_file_and_not_the_screen(self):
+        home = tempfile.mkdtemp(prefix="operator-fault-")
+        self.addCleanup(shutil.rmtree, home)
+        real = op.start
+        op.start = lambda h: (_ for _ in ()).throw(RuntimeError("boom --pin-operator"))
+        self.addCleanup(setattr, op, "start", real)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = op.main(["start", "--home", home])
+        self.assertEqual(rc, 2)
+        self.assertIn(f"NOT DONE: the tool stopped on something it has no plain words for yet; nothing was sent anywhere; "
+                      f"its own words are in {home}/problem.txt: send us that file.", out.getvalue())
+        self.assertNotIn("boom", out.getvalue())
+        with open(os.path.join(home, op.PROBLEM)) as f:
+            self.assertIn("RuntimeError: boom --pin-operator", f.read())
 
 
 if __name__ == "__main__":

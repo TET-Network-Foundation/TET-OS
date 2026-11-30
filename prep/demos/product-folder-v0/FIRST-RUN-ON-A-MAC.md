@@ -8,7 +8,7 @@ Apple. When the folder came through a web browser or email, macOS marks it as do
 
 Terminal prints:
 
-    NOT DONE: the key could not be made (error: tet-cli keys generate failed (exit -9)); nothing to undo: run start again, and if it says the same, send us this line.
+    NOT DONE: the key could not be made; nothing to undo. If macOS showed a window about tet-cli, FIRST-RUN-ON-A-MAC.md says what to click; then run start again. If it says the same, its own words are in ~/record/problem.txt: send us that file.
 
 and macOS should open a window (we have not seen it ourselves; see the end of this page):
 

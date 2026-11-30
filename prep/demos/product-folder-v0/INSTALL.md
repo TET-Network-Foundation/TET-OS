@@ -1,7 +1,8 @@
 # Steps
 
 Each step says whose it is, and what the screen shows when it worked. A line starting `NOT DONE:` says
-what is wrong and what to do; fix that one thing and type the same command again.
+what is wrong and what to do; fix that one thing and type the same command again. When the line names
+`~/record/problem.txt`, that file holds the words of the tool underneath: send it to us.
 
 **1. Open Terminal in this folder (operator).** Unzip the folder anywhere in your home folder. In Finder, right-click
 the folder `tet-record-v0` and choose **New Terminal at Folder** (or open Terminal and type `cd `, drag
