@@ -64,7 +64,9 @@ Changes in v0.3 (the record bytes and every signature are the same as in v0.2; o
   `CHAIN`, the chain everything is checked under. `--pin-1`, `--pin-2` and `--chain` take them from
   files kept outside the folder. A file given that is in the folder, or reached through it (a symlink
   the folder holds, a hard link into it), is refused by the place test the job record check uses, and
-  `FROM` then says it came from the folder;
+  `FROM` then says it came from the folder. Both tools call that one test (`twoparty.given_inside`), so
+  they give the same answer; a file with a second name, or a folder past the test's bound of 512
+  names, is refused by both with the same sentence, and `FROM` says where it came from cannot be told;
 - the verdict says what was done. `LOGS: not checked` only when the logs were not walked; after a bad
   signature the exports are still walked and the line says `LOGS: not judged, the signatures are not
   valid; ...`. Bytes that are not a v0 record print `RECORD: not a v0 record`, and `SIGNATURES:` then
@@ -165,10 +167,12 @@ A file given this way must not be in the folder checked (by its resolved path, o
 the folder's files); then `FROM` names which came from outside. The pin given as `--pin-1` takes the
 place of `pin-1.txt`, and so on.
 
-The keys, hashes and permit ids are new in every run, and so is which side is `a` and which is `b`
-(the side whose Ed25519 key id sorts lower is `a`). The folder names, the first line of each `WHAT.txt`
-and the two verdict lines up to that letter are the same in every run; the lines after them carry the
-letters, record numbers, permit ids and byte counts of that run.
+The keys, hashes and permit ids are new in every run. Which side is `a` is not: the side whose
+Ed25519 key id sorts lower is `a`, and `make` always puts that side at `pin-1.txt` and `export-1/` and
+makes it the side changed in broken samples a, b, d and e, so `broken-d-permit-used-twice` and
+`broken-e-number-skipped` name `a` in every run. The folder names, the first line of each `WHAT.txt`
+and the two verdict lines are the same in every run; the lines after them carry the record numbers,
+permit ids and byte counts of that run.
 
 **The time in a sample is not real.** The record itself (`record.bin`) carries no time. The notebook
 entries in `export-1/` and `export-2/` do: every `records/<n>.json` has a `clock_utc` field, which a

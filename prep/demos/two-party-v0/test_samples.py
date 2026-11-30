@@ -25,6 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import samples  # noqa: E402
 import twoparty as tp  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "countersign"))
+import jobrecord as jr  # noqa: E402
 
 nb = tp.nb
 SAMPLES = os.path.join(HERE, "samples.py")
@@ -341,7 +343,7 @@ class Samples(unittest.TestCase):
         self.assertEqual((rc, out.strip()), (2, f"{self.set} exists; make writes a new folder"))
 
 
-    # ── where the pins came from: the place test is notebook.pin_is_inside, the one the job record uses ──
+    # ── where the pins came from: the place test is twoparty.given_inside, the one the job record uses ──
 
     def given_through_the_folder(self, shape):
         """(folder, pin-1 path): a copy of honest-1, its pins and chain copied to a folder kept outside it,
@@ -359,8 +361,20 @@ class Samples(unittest.TestCase):
         if shape == "relative symlink":
             os.symlink(os.path.join("..", "kept"), os.path.join(f, "door"))
             return f, out, os.path.join(f, "door", "pin-1.txt")
+        if shape == "plain copy kept outside":
+            return f, out, os.path.join(out, "pin-1.txt")
+        if shape == "folder past the walk's bound":
+            os.makedirs(os.path.join(f, "extra"))
+            for i in range(tp.MAX_FOLDER_NAMES):
+                open(os.path.join(f, "extra", str(i)), "w").close()
+            return f, out, os.path.join(out, "pin-1.txt")
         os.makedirs(os.path.join(f, "sub"))  # a hard link whose other name is in a subfolder
         os.link(os.path.join(out, "pin-1.txt"), os.path.join(f, "sub", "x"))
+        if shape == "hard link in a subfolder the walk cannot list":
+            os.chmod(os.path.join(f, "sub"), 0)
+            self.addCleanup(os.chmod, os.path.join(f, "sub"), 0o700)
+            if os.access(os.path.join(f, "sub"), os.R_OK):
+                self.skipTest("running as a user who can read a mode-000 folder")
         return f, out, os.path.join(out, "pin-1.txt")
 
     def check_given_through_the_folder(self, shape):
@@ -387,6 +401,78 @@ class Samples(unittest.TestCase):
         rc, text, _ = run("check", f, "--pin-1", os.path.join(out, "pin-1.txt"), "--pin-2", os.path.join(out, "pin-2.txt"),
                           "--chain", os.path.join(out, "chain.json"))
         self.assertEqual((rc, text.splitlines()[0]), (0, samples.FROM_OUTSIDE), text)
+
+    # ── one place test, twoparty.given_inside: samples.py and the job record check answer alike ──
+
+    def both_answers(self, shape):
+        """(samples.py's lines 0 and 4, the job record check's text) for a --pin-1 / --pin-operator path
+        given by `shape`; every other file given is a plain copy kept outside the folder."""
+        f, out, pin1 = self.given_through_the_folder(shape)
+        rc, text, _ = run("check", f, "--pin-1", pin1, "--pin-2", os.path.join(out, "pin-2.txt"),
+                          "--chain", os.path.join(out, "chain.json"))
+        lines = text.splitlines()
+        jrc, jtext = jr.check(f, pin1, os.path.join(out, "pin-2.txt"), os.path.join(out, "chain.json"))
+        return (rc, lines[0], lines[4] if len(lines) > 4 else None), (jrc, jtext)
+
+    def assertBothInside(self, shape):
+        (rc, first, why), j = self.both_answers(shape)
+        self.assertEqual((rc, first, why), (1, "FROM: pin-1 came from this folder, so for it the folder vouches for "
+                                               "itself; pin-2, the chain id came from outside it",
+                                            "  --pin-1: the file given is in the folder being checked; give one kept outside it"))
+        self.assertEqual(j, (1, "NOT CHECKED: --pin-operator: is inside the folder being checked; give a copy kept outside it\n"))
+
+    def test_both_tools_call_a_pin_through_an_absolute_symlink_inside(self):
+        self.assertBothInside("absolute symlink")
+
+    def test_both_tools_call_a_pin_through_a_relative_symlink_inside(self):
+        self.assertBothInside("relative symlink")
+
+    def test_both_tools_call_a_pin_hard_linked_into_a_subfolder_inside(self):
+        self.assertBothInside("hard link in a subfolder")
+
+    def test_both_tools_refuse_a_pin_hard_linked_into_a_subfolder_the_walk_cannot_list_in_one_sentence(self):
+        (rc, first, why), j = self.both_answers("hard link in a subfolder the walk cannot list")
+        sentence = "has 2 names (a hard link), so its other name may be inside the folder; give a plain copy kept outside it"
+        self.assertEqual((rc, first, why), (1, "FROM: where pin-1 came from cannot be told, so nothing is checked",
+                                            "  --pin-1: " + sentence))
+        self.assertEqual(j, (1, "NOT CHECKED: --pin-operator: " + sentence + "\n"))
+
+    def test_both_tools_refuse_a_folder_past_the_walks_bound_in_one_sentence(self):
+        (rc, first, why), j = self.both_answers("folder past the walk's bound")
+        sentence = f"the folder: holds more than {tp.MAX_FOLDER_NAMES} files and folders, the bound of this check"
+        self.assertEqual((rc, first, why), (1, "FROM: where pin-1, pin-2, the chain id came from cannot be told, "
+                                               "so nothing is checked", "  " + sentence))
+        self.assertEqual(j, (1, "NOT CHECKED: " + sentence + "\n"))
+
+    def test_both_tools_call_a_plain_copy_kept_outside_outside(self):
+        (rc, first, why), (jrc, jtext) = self.both_answers("plain copy kept outside")
+        self.assertEqual((rc, first), (0, samples.FROM_OUTSIDE))
+        # past the place test, the job record check reads the folder and finds a sample, not a job record
+        self.assertEqual((jrc, jtext), (1, "NOT CHECKED: record: is not a tet-demo/job-record/v0.4 record\n"))
+
+
+class SideOrder(unittest.TestCase):
+    """The side at pin-1.txt and export-1/ is a, and it is the side d and e change, in every run."""
+
+    RUNS = 5
+
+    def test_broken_d_and_e_name_side_a_in_five_fresh_sets(self):
+        t = tempfile.mkdtemp(prefix="two-party-samples-order-")
+        try:
+            got = []
+            for i in range(self.RUNS):
+                out = os.path.join(t, f"set-{i}")
+                rc, _, err = run("make", out)
+                self.assertEqual(rc, 0, err)
+                for name in ("broken-d-permit-used-twice", "broken-e-number-skipped"):
+                    record, _, pins, _, _ = samples.read_folder(os.path.join(out, name))
+                    with open(os.path.join(out, name, "WHAT.txt"), encoding="utf-8") as f:
+                        lines = f.read().splitlines()
+                    got.append((tp.party_of(tp.decode(record), pins[0]), lines[2], lines[3][:5]))
+            self.assertEqual(got, [("a", "LOGS: conflict at a (cause not shown)", "  a: ")] * (2 * self.RUNS))
+        finally:
+            shutil.rmtree(t)
+
 
 if __name__ == "__main__":
     unittest.main()

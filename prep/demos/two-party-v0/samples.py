@@ -27,8 +27,9 @@ A sample folder holds what a third party needs, and no private key:
                           its SIGNATURES line to "Shows:"
 
 `make` writes the expected lines of WHAT.txt from what was done to the sample, never by running the
-check. Keys, hashes, permit ids and which side is a or b are new in every run; the folder names, the
-WHAT.txt first lines and the verdict lines up to the party letter repeat.
+check. Keys, hashes and permit ids are new in every run. The side at pin-1.txt and export-1/ is always
+a (its Ed25519 key id sorts lower), so the folder names, the WHAT.txt first lines and the verdict lines
+up to the party letter repeat, and so do the letters.
 
 No time of the machine that made a set is in it. Every notebook record carries a clock time
 (clock_utc); in a sample set it is always 1970-01-01T00:00:00Z (the Unix epoch, sample_clock.py), set
@@ -74,11 +75,11 @@ VERDICT = ("SIGNATURES:", "LOGS:", "RECORD:")
 MAX_FOLDERS = 16  # folders check-all reads
 
 
-def is_outside(path, folder):
-    """Whether the file at `path` is not in the folder: notebook.pin_is_inside, the place test the job
-    record check uses, so the two cannot disagree (a path that runs through the folder, a symlink or a
-    hard link into it, is inside)."""
-    return not nb.pin_is_inside(path, folder)
+def is_outside(path, folder, flag):
+    """Whether the file `flag` gives is not in the folder: twoparty.given_inside, the one place test the
+    job record check also calls, so the two cannot disagree (a path that runs through the folder, a
+    symlink or a hard link into it, is inside). Refused when it cannot be told."""
+    return not tp.given_inside(path, folder, flag)
 
 
 class Inputs:
@@ -104,7 +105,12 @@ class Inputs:
                         if os.path.lexists(os.path.join(folder, n))}
 
     def get(self, folder, name, kind, given=None, option=None):
-        out = bool(given) and is_outside(given, folder)
+        try:
+            out = bool(given) and is_outside(given, folder, option)
+        except tp.Refused as e:  # where it is cannot be told: refused, as the job record check does
+            self.outside.append(None)
+            self.unread.append(tp.NotChecked(str(e)))
+            return None
         if option:
             self.outside.append(out)
         if given and not out:
@@ -117,11 +123,14 @@ class Inputs:
             return None
 
     def from_line(self):
+        names = ("pin-1", "pin-2", "the chain id")
+        untold = [n for n, o in zip(names, self.outside) if o is None]
+        if untold:
+            return f"FROM: where {', '.join(untold)} came from cannot be told, so nothing is checked"
         if not any(self.outside):
             return FROM_FOLDER
         if all(self.outside):
             return FROM_OUTSIDE
-        names = ("pin-1", "pin-2", "the chain id")
         inside = [n for n, o in zip(names, self.outside) if not o]
         out = [n for n, o in zip(names, self.outside) if o]
         return (f"FROM: {', '.join(inside)} came from this folder, so for {'it' if len(inside) == 1 else 'them'} the folder "
@@ -317,8 +326,9 @@ class Maker:
         self.scratch = os.path.join(self.t, "scratch")
         os.makedirs(self.scratch)
         os.environ.update(CHAIN)
-        self.A = self.new_notebook("A")
-        self.B = self.new_notebook("B")
+        # A is the notebook whose Ed25519 key id sorts lower, so side a; A is pin-1.txt, export-1 and the
+        # side changed in (a), (b), (d) and (e), so those samples name a in every run.
+        self.A, self.B = sorted((self.new_notebook("A"), self.new_notebook("B")), key=lambda d: tp.pin_of(d)[0])
         self.counter = 0
 
     def new_notebook(self, n):
