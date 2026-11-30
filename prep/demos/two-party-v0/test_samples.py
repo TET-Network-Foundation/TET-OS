@@ -451,5 +451,28 @@ class Samples(unittest.TestCase):
         self.assertEqual((jrc, jtext), (1, "NOT CHECKED: record: is not a tet-demo/job-record/v0.4 record\n"))
 
 
+class SideOrder(unittest.TestCase):
+    """The side at pin-1.txt and export-1/ is a, and it is the side d and e change, in every run."""
+
+    RUNS = 5
+
+    def test_broken_d_and_e_name_side_a_in_five_fresh_sets(self):
+        t = tempfile.mkdtemp(prefix="two-party-samples-order-")
+        try:
+            got = []
+            for i in range(self.RUNS):
+                out = os.path.join(t, f"set-{i}")
+                rc, _, err = run("make", out)
+                self.assertEqual(rc, 0, err)
+                for name in ("broken-d-permit-used-twice", "broken-e-number-skipped"):
+                    record, _, pins, _, _ = samples.read_folder(os.path.join(out, name))
+                    with open(os.path.join(out, name, "WHAT.txt"), encoding="utf-8") as f:
+                        lines = f.read().splitlines()
+                    got.append((tp.party_of(tp.decode(record), pins[0]), lines[2], lines[3][:5]))
+            self.assertEqual(got, [("a", "LOGS: conflict at a (cause not shown)", "  a: ")] * (2 * self.RUNS))
+        finally:
+            shutil.rmtree(t)
+
+
 if __name__ == "__main__":
     unittest.main()

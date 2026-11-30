@@ -27,8 +27,9 @@ A sample folder holds what a third party needs, and no private key:
                           its SIGNATURES line to "Shows:"
 
 `make` writes the expected lines of WHAT.txt from what was done to the sample, never by running the
-check. Keys, hashes, permit ids and which side is a or b are new in every run; the folder names, the
-WHAT.txt first lines and the verdict lines up to the party letter repeat.
+check. Keys, hashes and permit ids are new in every run. The side at pin-1.txt and export-1/ is always
+a (its Ed25519 key id sorts lower), so the folder names, the WHAT.txt first lines and the verdict lines
+up to the party letter repeat, and so do the letters.
 
 No time of the machine that made a set is in it. Every notebook record carries a clock time
 (clock_utc); in a sample set it is always 1970-01-01T00:00:00Z (the Unix epoch, sample_clock.py), set
@@ -325,8 +326,9 @@ class Maker:
         self.scratch = os.path.join(self.t, "scratch")
         os.makedirs(self.scratch)
         os.environ.update(CHAIN)
-        self.A = self.new_notebook("A")
-        self.B = self.new_notebook("B")
+        # A is the notebook whose Ed25519 key id sorts lower, so side a; A is pin-1.txt, export-1 and the
+        # side changed in (a), (b), (d) and (e), so those samples name a in every run.
+        self.A, self.B = sorted((self.new_notebook("A"), self.new_notebook("B")), key=lambda d: tp.pin_of(d)[0])
         self.counter = 0
 
     def new_notebook(self, n):
