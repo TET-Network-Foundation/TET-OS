@@ -413,6 +413,23 @@ class Watch(unittest.TestCase):
         self.assertEqual(sum(w.one_pass() for _ in range(2)), 0)
         self.assertEqual(len([ln for ln in self.lines if "the bound of this sketch" in ln]), 1)
 
+    def test_a_list_not_written_when_the_bound_stops_signing_is_written_on_the_next_pass(self):
+        old, watch.MAX_RECORDS = watch.MAX_RECORDS, 1
+        self.addCleanup(setattr, watch, "MAX_RECORDS", old)
+        for i in range(2):
+            write(os.path.join(self.logs, f"l{i}.log"), LOG.replace(b"J-1", f"J-{i}".encode()))
+        w = self.watcher()
+        real, fails = w.write_list, [True]
+        w.write_list = lambda: False if fails and fails.pop() else real()
+        w.one_pass()
+        self.assertEqual(w.one_pass(), 1)
+        self.assertFalse(os.path.exists(w.list_path), "the first write of the list failed")
+        w.one_pass()
+        self.assertTrue(os.path.exists(w.list_path), "the list is written on the next pass, though signing has stopped")
+        again = self.watcher()
+        self.assertEqual(len(again.listed), 1)
+        self.assertEqual(sum(again.one_pass() for _ in range(3)), 0, "a restart still holds the bound")
+
     def test_a_second_watcher_on_the_same_outbox_is_refused_at_start(self):
         self.watcher()
         with self.assertRaises(SystemExit) as e:

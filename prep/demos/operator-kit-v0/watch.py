@@ -56,6 +56,7 @@ LOG_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}\.log")
 LIST_TAG = "tet-demo/watcher-list/v0"  # the kind tag inside the list; checked before use
 LIST_TYPE = "application/vnd.tet.demo-watcher-list-v0"
 MAX_RECORDS = MAX_LISTED  # records on the list; at the bound signing stops with a line
+CHANGED = "was changed since this watcher wrote it"
 MAX_LIST_FILE = 4 << 20  # MAX_RECORDS entries of about 170 bytes, base64 in an envelope
 HEX64 = re.compile(r"[0-9a-f]{64}")
 
@@ -176,6 +177,8 @@ class Watcher:
         if why:
             return self.stop_signing(f"is not one this watcher signed ({why})", out)
         self.listed, self.held = {tuple(e) for e in json.loads(payload)["signed"]}, b
+        if len(self.listed) >= MAX_RECORDS:  # a restart at the bound signs nothing more
+            self.stop_signing(f"holds {MAX_RECORDS} records, the bound of this sketch", out)
 
     def write_list(self):
         """Sign the list with the notebook's key, write it next to the outbox in one rename. False and a line when not."""
@@ -194,7 +197,7 @@ class Watcher:
             except OSError as e:
                 now = e
             if now != self.held:  # changed since this watcher wrote it: not written over
-                self.stop_signing("was changed since this watcher wrote it")
+                self.stop_signing(CHANGED)
                 return False
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self.list_path), prefix=os.path.basename(self.list_path) + ".new-")
             with os.fdopen(fd, "wb") as f:
@@ -271,11 +274,11 @@ class Watcher:
             except OSError as e:
                 now = e
             if now != self.held:
-                self.stop_signing("was changed since this watcher wrote it")
+                self.stop_signing(CHANGED)
+        if self.dirty and self.halt != CHANGED:  # a list not yet written is tried again after the bound stops signing too
+            self.dirty = not self.write_list()
         if self.halt is not None:
             return 0
-        if self.dirty:
-            self.dirty = not self.write_list()
         with os.scandir(self.obox) as it:
             for i, e in enumerate(it):
                 if i >= MAX_LISTED:
