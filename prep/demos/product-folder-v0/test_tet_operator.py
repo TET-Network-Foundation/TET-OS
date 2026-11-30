@@ -533,5 +533,20 @@ class Messages(unittest.TestCase):
             self.assertIn("RuntimeError: boom --pin-operator", f.read())
 
 
+    def test_a_home_that_cannot_be_written_is_said_not_a_traceback(self):
+        tmp = tempfile.mkdtemp(prefix="operator-fault-")
+        self.addCleanup(shutil.rmtree, tmp)
+        home = os.path.join(tmp, "a-file")
+        open(home, "w").close()
+        real = op.start
+        op.start = lambda h: (_ for _ in ()).throw(RuntimeError("boom"))
+        self.addCleanup(setattr, op, "start", real)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = op.main(["start", "--home", home])
+        self.assertEqual(rc, 2)
+        self.assertIn(f"NOT DONE: {home}/problem.txt could not be written: give --home a folder of your own", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

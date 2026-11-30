@@ -131,10 +131,13 @@ def lower(step, fn, *args, **ctx):
 
 def keep(home, raw):
     """The lower tool's own words, for us: <home>/problem.txt, readable by this user only."""
-    os.makedirs(home, mode=0o700, exist_ok=True)
-    path = os.path.join(home, PROBLEM)
-    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
-        f.write(raw)
+    try:
+        os.makedirs(home, mode=0o700, exist_ok=True)
+        with open(os.open(os.path.join(home, PROBLEM), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
+            f.write(raw)
+    except OSError:  # a --home that is a file, read-only, or a linked problem.txt: say so, never a traceback
+        print(f"NOT DONE: {home}/{PROBLEM} could not be written: give --home a folder of your own that you can write in, "
+              f"then run the same command again.")
 
 
 def find_tet_cli():
