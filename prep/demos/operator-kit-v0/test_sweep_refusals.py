@@ -61,14 +61,15 @@ WEAK_NAME_TEST = (
     "            pass\n")
 
 
-def sweep(tests):
-    t = tempfile.mkdtemp(prefix="sweep-selftest-")
+def sweep(tests, t=None, *extra):
+    t = t or tempfile.mkdtemp(prefix="sweep-selftest-")
     d = os.path.join(t, "kitdir")
-    os.makedirs(d)
+    os.makedirs(d, exist_ok=True)
     for n, body in (("kit.py", KIT), ("test_kit.py", tests)):
         with open(os.path.join(d, n), "w") as f:
             f.write(body)
-    r = subprocess.run([sys.executable, SWEEP, "--root", t, "--dir", d, "--jobs", "2"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, SWEEP, "--root", t, "--dir", d, "--jobs", "2", *extra], capture_output=True,
+                       text=True)
     return r.returncode, r.stdout
 
 
@@ -102,6 +103,26 @@ class Sweep(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("4 refusal guards found", out)  # the held reason counts
         self.assertIn("0 survivors", out)
+
+
+    def test_a_stopped_sweep_resumes_from_its_state_and_a_changed_file_is_swept_again(self):
+        t = tempfile.mkdtemp(prefix="sweep-selftest-")
+        state = os.path.join(t, "state")
+        first = sweep(TESTED, t, "--state", state)
+        again = sweep(TESTED, t, "--state", state)
+        self.assertEqual((first[0], again[0]), (1, 1), again[1])
+        def verdicts_of(out):  # "kit.py:<line> (...)", not the "kit.py: swept" header
+            return [ln for ln in out.splitlines() if ln.startswith("kit.py:") and ln[7:8].isdigit()]
+        verdicts = verdicts_of(again[1])
+        self.assertEqual(len(verdicts), 4, again[1])
+        self.assertTrue(all(ln.endswith(" (kept)") for ln in verdicts), again[1])  # nothing run twice
+        self.assertIn("traced (kept)", again[1])
+        self.assertEqual([ln.removesuffix(" (kept)") for ln in verdicts],
+                         verdicts_of(first[1]))
+        # the test file changed: the kept trace and the kept "no test reaches it" must not be reused
+        rc, out = sweep(TESTED + NAME_TEST, t, "--state", state)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("kit.py:9 (except; refusal line 10): refused by a test (ERROR; 1 test(s) reach it)\n", out)
 
 
 if __name__ == "__main__":

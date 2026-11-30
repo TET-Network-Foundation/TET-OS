@@ -2,7 +2,7 @@
 """Refusal sweep: find every refusal in kit.py (and watch.py, where it exists) from the code, turn each one off
 in a throwaway copy, run the tests and print every refusal whose deletion leaves the tests green.
 
-    TET_CLI=/path/to/tet-cli python3 prep/demos/operator-kit-v0/sweep_refusals.py [--jobs N]
+    TET_CLI=/path/to/tet-cli python3 prep/demos/operator-kit-v0/sweep_refusals.py [--jobs N] [--state DIR]
 
 A refusal is a `raise` of an exception, a `return` (not of None) of a reason, or an `.append`/`.extend`/
 `.insert`/`print` call holding one. A reason is an f-string or a string with a space in it; a `return` also
@@ -19,6 +19,11 @@ taken, as in an onerror callback) is replaced by `pass`. Several refusals under 
 2. A refusal no test reaches is a survivor, without a run. Otherwise its guard is turned off and the tests that
    reach it run; if they all pass, it is a survivor.
 
+With --state DIR a stopped sweep can be started again where it stopped: the traced run and each refusal's verdict
+are kept in DIR under a hash of what they depend on (every file of the kit folder, TET_CLI's bytes; for a
+verdict also the broken source and the tests run), and a kept one is reused and marked "(kept)". A changed file
+changes the hash, so nothing stale is reused.
+
 Exit 0 only with 0 survivors; 1 with any; 2 if the sweep could not run. A test that errors (raises) with a
 refusal off counts as refusing it, as one that fails does; a named control (controls.py) asks more, a failure of
 the test's own assertion. Known limits: a refusal reached only by a subprocess that drops the environment counts
@@ -27,6 +32,7 @@ not found, nor one added through a call other than the four named.
 """
 
 import ast
+import hashlib
 import json
 import os
 import shutil
@@ -181,7 +187,30 @@ def run(d, env, module, tests=()):
                           env=env, capture_output=True, text=True)
 
 
-def sweep(root, d, module, jobs):
+def digest(*parts):
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:32]
+
+
+def file_digest(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def kept(state, key, make):
+    """make() once per key; with a state folder its JSON result is kept there and reused: (result, was kept)."""
+    path = state and os.path.join(state, key + ".json")
+    if path and os.path.exists(path):
+        with open(path) as f:
+            return json.load(f), True
+    v = make()
+    if path and v is not None:
+        with open(path + ".tmp", "w") as f:
+            json.dump(v, f)
+        os.replace(path + ".tmp", path)  # a sweep stopped mid-write leaves no half result
+    return v, False
+
+
+def sweep(root, d, module, jobs, state=None):
     files = [f for f in FILES if os.path.exists(os.path.join(d, f))]
     for f in FILES:
         print(f"{f}: {'swept' if f in files else 'not in this tree'}")
@@ -198,30 +227,14 @@ def sweep(root, d, module, jobs):
                "SWEEP_OUT": hits_dir, "SWEEP_FILES": os.pathsep.join(os.path.realpath(os.path.join(clean, f)) for f in files)}
         if "TET_CLI" in env:  # relative to where this was started, as the demos take it
             env["TET_CLI"] = os.path.abspath(env["TET_CLI"])
-        listed = subprocess.run([sys.executable, "-c", "import sys, unittest\n"
-                                 "def each(s):\n    for x in s:\n"
-                                 "        yield from each(x) if isinstance(x, unittest.TestSuite) else [x]\n"
-                                 "print('\\n'.join(x.id().split('.', 1)[1] for x in "
-                                 "each(unittest.defaultTestLoader.loadTestsFromName(sys.argv[1]))))", module],
-                                cwd=clean, capture_output=True, text=True)
-        names = listed.stdout.split()
-        of_class = {}
-        for n in names:
-            of_class.setdefault(n.split(".")[0] + ".*", set()).add(n)
-        if listed.returncode != 0 or not names:
-            print("the tests could not be listed:\n" + listed.stderr[-2000:])
+        tree = digest(module, [(n, file_digest(os.path.join(d, n))) for n in sorted(os.listdir(d))
+                               if os.path.isfile(os.path.join(d, n))],
+                      file_digest(env["TET_CLI"]) if os.path.isfile(env.get("TET_CLI", "")) else None)
+        got, was_kept = kept(state, "trace-" + tree, lambda: trace(clean, env, module, jobs, hits_dir))
+        if got is None:
             return 2
-        with ThreadPoolExecutor(jobs) as ex:
-            res = list(ex.map(lambda k: run(clean, env, module, names[k::jobs]), range(jobs)))
-        if any(r.returncode for r in res):
-            print("the unbroken copy does not pass the suite:\n" + "".join(r.stderr[-2000:] for r in res))
-            return 2
-        reach = {}
-        for fn in os.listdir(hits_dir):
-            for test, lines in json.load(open(os.path.join(hits_dir, fn))).items():
-                for f, ln in lines:
-                    reach.setdefault((f, ln), set()).update(of_class.get(test, {test}))
-        print(f"{len(names)} tests pass in the unbroken copy, traced")
+        names, reach = got[0], {(f, ln): set(v) for f, ln, v in got[1]}
+        print(f"{len(names)} tests pass in the unbroken copy, traced" + (" (kept)" if was_kept else ""))
 
         work = []
         for f in files:
@@ -233,8 +246,12 @@ def sweep(root, d, module, jobs):
         def one(item):
             f, key, broken, lines, tests = item
             where = f"{f}:{key[1]} ({key[0]}; refusal line {', '.join(map(str, sorted(set(lines))))})"
+            verdict, was_kept = kept(state, "verdict-" + digest(tree, f, broken, tests), lambda: judge(f, broken, tests))
+            return where, verdict + (" (kept)" if was_kept else "")
+
+        def judge(f, broken, tests):
             if not tests:
-                return where, "SURVIVES: no test reaches it"
+                return "SURVIVES: no test reaches it"
             with tempfile.TemporaryDirectory(dir=t) as m:
                 copy = mirror(root, d, os.path.join(m, "repo"))
                 with open(os.path.join(copy, f), "w", encoding="utf-8") as fh:
@@ -244,9 +261,9 @@ def sweep(root, d, module, jobs):
                                                   and k != "PYTHONPATH"} | {"PYTHONPATH": os.environ.get("PYTHONPATH", "")},
                                    capture_output=True, text=True)
             if r.returncode == 0:
-                return where, f"SURVIVES: its {len(tests)} test(s) still pass with it off"
+                return f"SURVIVES: its {len(tests)} test(s) still pass with it off"
             kind = "FAIL" if "FAIL:" in r.stderr else "ERROR"
-            return where, f"refused by a test ({kind}; {len(tests)} test(s) reach it)"
+            return f"refused by a test ({kind}; {len(tests)} test(s) reach it)"
 
         survivors = 0
         with ThreadPoolExecutor(jobs) as ex:
@@ -257,15 +274,46 @@ def sweep(root, d, module, jobs):
     return 1 if survivors else 0
 
 
+def trace(clean, env, module, jobs, hits_dir):
+    """List the tests and run them all once, traced, in the unbroken copy: [names, [[file, line, tests]...]]."""
+    listed = subprocess.run([sys.executable, "-c", "import sys, unittest\n"
+                             "def each(s):\n    for x in s:\n"
+                             "        yield from each(x) if isinstance(x, unittest.TestSuite) else [x]\n"
+                             "print('\\n'.join(x.id().split('.', 1)[1] for x in "
+                             "each(unittest.defaultTestLoader.loadTestsFromName(sys.argv[1]))))", module],
+                            cwd=clean, capture_output=True, text=True)
+    names = listed.stdout.split()
+    of_class = {}
+    for n in names:
+        of_class.setdefault(n.split(".")[0] + ".*", set()).add(n)
+    if listed.returncode != 0 or not names:
+        print("the tests could not be listed:\n" + listed.stderr[-2000:])
+        return None
+    with ThreadPoolExecutor(jobs) as ex:
+        res = list(ex.map(lambda k: run(clean, env, module, names[k::jobs]), range(jobs)))
+    if any(r.returncode for r in res):
+        print("the unbroken copy does not pass the suite:\n" + "".join(r.stderr[-2000:] for r in res))
+        return None
+    reach = {}
+    for fn in os.listdir(hits_dir):
+        for test, lines in json.load(open(os.path.join(hits_dir, fn))).items():
+            for f, ln in lines:
+                reach.setdefault((f, ln), set()).update(of_class.get(test, {test}))
+    return [names, [[f, ln, sorted(v)] for (f, ln), v in reach.items()]]
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    jobs, root, d, module = 1, REPO, HERE, "test_kit"
+    jobs, root, d, module, state = 1, REPO, HERE, "test_kit", None
     while argv:
         flag, val, argv = argv[0], argv[1] if len(argv) > 1 else None, argv[2:]
         if flag == "--jobs" and val and val.isdigit() and int(val) > 0:
             jobs = int(val)
         elif flag == "--dir" and val:  # for its own test: another kit folder, its repo root and test module
             d = os.path.abspath(val)
+        elif flag == "--state" and val:
+            state = os.path.abspath(val)
+            os.makedirs(state, exist_ok=True)
         elif flag == "--root" and val:
             root = os.path.abspath(val)
         elif flag == "--module" and val:
@@ -273,7 +321,7 @@ def main(argv=None):
         else:
             print(__doc__.split("\n\n")[1])
             return 2
-    return sweep(root, d, module, jobs)
+    return sweep(root, d, module, jobs, state)
 
 
 if __name__ == "__main__":
