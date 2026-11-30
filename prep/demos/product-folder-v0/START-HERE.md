@@ -28,7 +28,11 @@ A way for two people to sign the record of one finished job:
 
 **The site's contact** countersigns in a web browser, and that step needs nothing else. Today the contact
 also makes a key once and checks the record afterwards, and those need the same as the operator's computer,
-`tet-cli` included. A site side with only a browser is not built yet.
+`tet-cli` included.
+A browser-only way for the contact's key and check is in the page too (v0, draft, not gated): the
+page makes the key and saves `device.key` and `device.pin`, and checks a finished record. It has run
+only in headless Chromium under a test; Safari and Firefox have not been tried, and the steps below
+still give the terminal way.
 
 **To see what a computer has:** in Terminal, in the repository folder (`INSTALL.md` item 1), type
 `bash prep/demos/product-folder-v0/check-my-computer.sh`. It prints one line for each thing needed,

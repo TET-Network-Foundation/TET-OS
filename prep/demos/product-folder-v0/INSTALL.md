@@ -22,7 +22,11 @@ folder.
 **The site's side first.** The contact countersigns in a **web browser** (item 6), and that step needs
 nothing else: no network, no program to install. But today the contact also makes a key once, and checks
 the record afterwards (steps 4 and 5), and those take the same things as the operator's computer:
-items 1 to 4 below, `tet-cli` included. A site side with only a browser is not built yet.
+items 1 to 4 below, `tet-cli` included.
+A browser-only way for the contact's key and check is in the page too (v0, draft, not gated): the
+page makes the key and saves `device.key` and `device.pin`, and checks a finished record. It has run
+only in headless Chromium under a test; Safari and Firefox have not been tried, and the steps below
+still give the terminal way.
 
 **The operator's side** needs items 1 to 5. Today that includes **one build of `tet-cli` from source**
 (item 3), which needs Apple's Command Line Tools, the Rust toolchain, the internet and disk space. No
@@ -211,8 +215,7 @@ it needs; the other files in the folder do no harm.
    **Compare the two key ids with the ones in `~/record/pins/operator.pin`.** They must be the same.
 3. Under **2. Your key**, at **Or load a key file**, choose `~/record/contact-key/device.key`. This file holds your key as 12 words;
    the page reads them and keeps nothing. The page shows `Key loaded.` and your two key ids. Do not use
-   **Make a key for this visit**: that key is gone when the page is closed, and the operator has no pin
-   for it. (On a Mac, the folder starting `~` is your home folder. If the file chooser hides it,
+   **Make a key** here: the operator already has the pin of the key you made in step 4, not of a new one. (On a Mac, the folder starting `~` is your home folder. If the file chooser hides it,
    press Cmd+Shift+G and type `~/record/contact-key`.)
 4. Under **3. Countersign**, press **Countersign this record with both halves of my key**. The page shows
    `Countersigned. Save the file below.`

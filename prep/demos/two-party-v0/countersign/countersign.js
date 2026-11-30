@@ -339,9 +339,70 @@ async function readCountersigned(text, chain, pqc) {
   return { rec, record, operator, contact };
 }
 
+// ── the contact's key files, in the formats notebook.py init writes ───────────────────────────────
+
+// device.key: the 12 words and a newline. device.pin: both key ids, one per line (notebook.py PIN_RE).
+const keyFileText = (phrase) => phrase + "\n";
+const pinText = (key) => `${key.pin[0]}\n${key.pin[1]}\n`;
+
+function parsePin(text, what) {
+  const m = typeof text === "string" && /^(tet-ed25519:[0-9a-f]{64})\n(tet-mldsa44:[0-9a-f]{64})\n?$/.exec(text);
+  if (!m) throw new Refused(`${what}: is not a pin file: two lines, tet-ed25519:<64 hex> and tet-mldsa44:<64 hex>`);
+  return [m[1], m[2]];
+}
+
+// JSON with its keys in one order, so two envelopes compare as values, as jobrecord.py compares them.
+const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join()}]` : v && typeof v === "object"
+  ? `{${Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canon(v[k])).join()}}` : JSON.stringify(v));
+
+// ── checking a finished record, as jobrecord.py check does ────────────────────────────────────────
+
+// x: {countersigned (text), chain, opPin, ctPin (or null), log (bytes or null), record (bytes or null),
+// operatorText (or null)}. Returns {ok, lines, problems}; Refused when the countersigned file cannot be
+// read at all. ok only when both keys signed this record with both halves, the operator is the pinned
+// one, the contact is the pinned one (when a pin is given) and not the operator, and the log is the one
+// signed. record.bin and sig-operator.json, when given, must be the copies the countersigned file holds.
+async function checkFinished(x, pqc) {
+  const f = await readCountersigned(x.countersigned, x.chain, pqc);
+  const rec = f.rec, problems = [];
+  const halves = (who, h) => [["Ed25519", h.ed], ["ML-DSA-44", h.ml]].forEach(([n, s]) => { if (!s.ok) problems.push(`${who}: ${n} half: ${s.why}`); });
+  if (x.record && !equalBytes(x.record, f.record)) problems.push("record.bin: is not the record the countersigned file holds");
+  if (x.operatorText != null) {
+    let same = false;
+    try { same = canon(strictJson(x.operatorText, "sig-operator.json")) === canon(JSON.parse(x.countersigned).operator); } catch { /* not the same */ }
+    if (!same) problems.push("sig-operator.json: is not the operator envelope the countersigned file holds");
+  }
+  if (rec["op.ed"] !== x.opPin[0] || rec["op.ml"] !== x.opPin[1])
+    problems.push(`operator: the record names ${rec["op.ed"]} as its operator; this key is not the one in the operator's pin you chose (${x.opPin[0]}): stop, ask them`);
+  halves("operator", f.operator);
+  if (f.operator.ed.keyid !== rec["op.ed"] || f.operator.ml.keyid !== rec["op.ml"]) problems.push("operator: signed by another key than the operator the record names");
+  halves("contact", f.contact);
+  const ct = [f.contact.ed.keyid, f.contact.ml.keyid];
+  if (x.ctPin && (ct[0] !== x.ctPin[0] || ct[1] !== x.ctPin[1])) problems.push(`contact: signed by ${ct[0]} ${ct[1]}, not the pin you chose as the contact's`);
+  if (ct[0] === rec["op.ed"] || ct[1] === rec["op.ml"]) problems.push("contact: the countersign is made with the operator's key");
+  let log;
+  if (!x.log) {
+    problems.push(`log: ${rec["log.name"]} was not chosen; choose it to check it is the one signed`);
+    log = `LOG: not checked; the record names ${rec["log.name"]}, SHA-256 ${rec["log.sha256"]}`;
+  } else if ((await sha256hex(x.log)) !== rec["log.sha256"]) {
+    problems.push(`log: ${rec["log.name"]} is not the one signed: its SHA-256 differs`);
+    log = `LOG: ${rec["log.name"]} differs from the one signed`;
+  } else log = `LOG: ${rec["log.name"]} is the one signed (SHA-256 ${rec["log.sha256"]})`;
+  const side = (h) => (h.ed.ok && h.ml.ok ? "signed, both halves" : "NOT VALID");
+  const lines = [
+    `CHAIN: ${x.chain.chainId}, genesis 0x${x.chain.genesis}`,
+    `RECORD: ${rec.summary}`,
+    `OPERATOR: ${side(f.operator)}: ${f.operator.ed.keyid} ${f.operator.ml.keyid}`,
+    `CONTACT: ${side(f.contact)}: ${ct[0]} ${ct[1]}`,
+    log,
+  ];
+  return { ok: problems.length === 0, lines, problems };
+}
+
 const api = {
   Refused, JOB_TAG, JOB_TYPE, COUNTER_TYPE, FORMAT, JOB_FIELDS, genesisProblem, parseChain, preimage, decodeRecord, encodeRecord,
   checkHalves, keyFromPhrase, newPhrase, signEnvelope, readHandOver, countersign, readCountersigned, sha256hex, b64enc, b64dec, utf8,
+  keyFileText, pinText, parsePin, checkFinished,
 };
 if (typeof module !== "undefined") module.exports = api;
 globalThis.Countersign = api;
