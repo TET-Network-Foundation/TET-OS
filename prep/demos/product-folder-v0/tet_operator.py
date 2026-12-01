@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """The operator's one command. Simulation, design sketch: not a format. Test keys only.
 
-    python3 tet_operator.py start
-    python3 tet_operator.py record <log file> [--job J] [--robot R] [--site S] [--out <folder>] [--own-log <robot folder>]
-    python3 tet_operator.py check <record folder> --contact-pin <file>
+    bash tet.sh start
+    bash tet.sh record <log file> [--job J] [--robot R] [--site S] [--out <folder>] [--own-log <robot folder>]
+    bash tet.sh check <record folder> --contact-pin <file>
+
+tet.sh starts this file with Ctrl-C ignored, so Ctrl-C during Python's own startup prints nothing; the first lines
+below take Ctrl-C over. Started as python3 tet_operator.py, Ctrl-C in the first milliseconds can print Python's
+traceback: Python checks for it before this file's first line runs.
 
 start   finds tet-cli, makes the operator's key folder if there is none, and prints the pin to give the site.
 record  makes the record the site countersigns from one finished-job log (jobrecord.py make), and says
@@ -46,7 +50,7 @@ from run_e2e import CHAIN  # noqa: E402
 
 kit, tp, nb = own_log.kit, jobrecord.tp, jobrecord.nb
 HOME = os.path.join(os.path.expanduser("~"), "record")
-ME = f"python3 {os.path.relpath(os.path.abspath(__file__))}"  # as typed from where the person is
+ME = f"bash {os.path.relpath(os.path.join(HERE, 'tet.sh'))}"  # the command to type, from where the person is
 READY_MADE = os.path.join(HERE, f"tet-cli-macos-{platform.machine()}")  # the names tet-cli/prebuilt/README.md gives
 PROBE_S = 10  # seconds for tet-cli --version, which answers in well under one
 

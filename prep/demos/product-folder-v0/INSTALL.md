@@ -23,13 +23,13 @@ prints `there:` or `missing:` for each thing needed (node 20 or later among them
    shows only that the zip arrived whole: compare the SHA-256 it prints with the one we gave you
    another way (by message, not inside this zip). Do not go on after `NOT OK`.
 
-**4. Start (operator, once).** `python3 prep/demos/product-folder-v0/tet_operator.py start`
+**4. Start (operator, once).** `bash prep/demos/product-folder-v0/tet.sh start`
    The first time, macOS stops tet-cli: follow `FIRST-RUN-ON-A-MAC.md`, then type it again. It prints
    `made your key in ~/record/operator-key` and your pin, two lines. Give the contact your pin
    (the file `~/record/operator-key/device.pin`). For their own check (step 8) they also need
    `~/record/operator-key/chain.json`; start says so too.
 
-**5. Record (operator).** `python3 prep/demos/product-folder-v0/tet_operator.py record <log file>`
+**5. Record (operator).** `bash prep/demos/product-folder-v0/tet.sh record <log file>`
    (drag the log file into the window to type its path). Any file up to 64 MiB is taken and signed as its
    bytes; with `--own-log`, text, CSV, JSON lines and PX4 ULog are also read by their shape, and anything
    else (MCAP included) is signed as bytes only. It asks for the job, the robot and the site,
@@ -47,7 +47,7 @@ prints `there:` or `missing:` for each thing needed (node 20 or later among them
 
 **9. Check (operator).** Put `countersigned.json` into the record folder, then:
 
-       python3 prep/demos/product-folder-v0/tet_operator.py check ~/record/to-send/<log>.record --contact-pin <their device.pin>
+       bash prep/demos/product-folder-v0/tet.sh check ~/record/to-send/<log>.record --contact-pin <their device.pin>
 
    It prints the verdict, where the pins came from, and what the record does not show.
 

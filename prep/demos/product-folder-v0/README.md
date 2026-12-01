@@ -19,6 +19,8 @@ that says what to do (see the table below); in `make`, a computer without node g
 
 ## Files
 
+- `tet.sh`: what the operator types (`bash tet.sh start | record | check`). It starts `tet_operator.py` with
+  Ctrl-C ignored until that file takes Ctrl-C over, so Ctrl-C in Python's own startup prints no traceback.
 - `tet_operator.py`: the operator's one command, with nothing to export. `start` finds tet-cli (TET_CLI if
   set, else a ready-made `tet-cli-macos-<arch>` beside it, else the one built in this repository; it says which),
   makes the operator's key folder in `~/record` if there is none, and prints the pin to give the site. `record <log>`

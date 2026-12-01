@@ -24,6 +24,7 @@ sys.path.insert(0, HERE)
 import tet_operator as op  # noqa: E402
 
 TOOL = os.path.join(HERE, "tet_operator.py")
+LAUNCHER = os.path.join(HERE, "tet.sh")  # what the person types
 LOG = os.path.join(HERE, "..", "robot-sim", "px4", "fixtures", "px4-sitl-excerpt.ulg")
 CS_CLI = os.path.join(HERE, "..", "two-party-v0", "countersign", "countersign_cli.mjs")
 NAMES = ["--job", "WO-17", "--robot", "drone-2", "--site", "Plant B"]
@@ -707,10 +708,18 @@ class StoppedEarly(unittest.TestCase):
     def typed_ctrl_c(self, argv, after):
         import pty
         import time
+        import signal
         env = {**op.kit.tetcli_path.tool_env(), "HOME": SAFE_HOME}
+        # The command as typed: bash tet.sh. Ctrl-C is blocked across the fork, so a ^C typed before the exec cannot
+        # reach this test's own Python in the child (its at-fork callbacks); the child then does what a shell does
+        # before an exec: Ctrl-C back to default, unblocked.
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
         pid, fd = pty.fork()
         if pid == 0:
-            os.execve(sys.executable, [sys.executable, TOOL, *argv], env)
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
+            os.execve("/bin/bash", ["/bin/bash", LAUNCHER, *argv], env)
+        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
         time.sleep(after)
         os.write(fd, b"\x03")
         out = b""

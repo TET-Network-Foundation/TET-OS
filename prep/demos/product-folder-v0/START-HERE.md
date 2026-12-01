@@ -44,8 +44,6 @@ that removes all of it, the key too.
 - The contact's page has run only in headless Chromium under a test. Safari, Firefox and a person
   clicking through it have not been tried.
 - Nobody outside the team has timed a first run yet.
-- Ctrl-C pressed within about 15 ms of Return lands in Python's own startup, before this tool runs, and
-  may print Python's traceback instead of one NOT DONE line. Nothing has been made by then.
 - A log over 64 MiB is refused. Its file name may hold only letters, digits, dot, dash and underscore;
   the job, robot and site names only plain letters, digits and single spaces (no accents, no other scripts).
 - The whole log goes to the contact, inside the record folder. Send only a log they may read.

@@ -22,7 +22,7 @@ ZIP="$out/$NAME-macos-$(uname -m).zip"
 # Every file, by name. A file the tools need and this list lacks shows up when the zip is walked.
 FILES=(
   LICENSE-APACHE LICENSE-MIT
-  "$PF/tet_operator.py" "$PF/run_e2e.py" "$PF/check-my-computer.sh" "$PF/$BIN" "$PF/SHA256SUMS"
+  "$PF/tet.sh" "$PF/tet_operator.py" "$PF/run_e2e.py" "$PF/check-my-computer.sh" "$PF/$BIN" "$PF/SHA256SUMS"
   prep/demos/tetcli_path.py
   prep/demos/operator-kit-v0/kit.py prep/demos/operator-kit-v0/own_log.py
   prep/demos/robot-sim/px4/ulog.py prep/demos/robot-sim/px4/ulogsign.py
