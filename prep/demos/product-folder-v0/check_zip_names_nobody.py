@@ -37,7 +37,11 @@ def patterns():
             names += [("a word of ~/.names-nobody", w.strip()) for w in f if w.strip()]
     except FileNotFoundError:
         pass
+    seen = set()
     for i, (what, name) in enumerate(names):
+        if name.lower() in seen:  # one name, one line: a dotless host name is its own short form; the search ignores case
+            continue
+        seen.add(name.lower())
         if len(name) >= 3:  # shortcut: a login or host name under 3 letters would match noise; none is that short here
             found[f"{what} (#{i}, {len(name)} letters)"] = re.escape(name.encode())  # never the name itself: this line is printed
     return found

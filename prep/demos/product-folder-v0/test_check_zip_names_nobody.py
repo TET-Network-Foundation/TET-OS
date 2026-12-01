@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,6 +75,33 @@ class NamesNobody(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("NOT CLEAN: a word of ~/.names-nobody", r.stdout)
         self.assertNotIn("planted-word", r.stdout)
+
+    def names_found(self, login, host, data):
+        """In-process, with this computer's login and host name replaced: (host-name keys, NOT CLEAN kinds for data)."""
+        sys.path.insert(0, HERE)
+        self.addCleanup(sys.path.remove, HERE)
+        import check_zip_names_nobody as tool
+        z = os.path.join(self.tmp, "names.zip")
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("a/tet-cli", data)
+        with mock.patch("getpass.getuser", return_value=login), mock.patch("socket.gethostname", return_value=host):
+            keys = [k for k in tool.patterns() if k.startswith(("the host name", "the login name"))]
+            return keys, sorted(k for k in tool.hits(z) if k.startswith(("the host name", "the login name")))
+
+    def test_a_dotless_host_name_is_searched_and_reported_once(self):
+        keys, found = self.names_found("qzlogin", "qzhostname", b"\x00qzhostname\x00")
+        self.assertEqual(keys, ["the login name (#0, 7 letters)", "the host name (#1, 10 letters)"])
+        self.assertEqual(found, ["the host name (#1, 10 letters)"])
+
+    def test_a_dotted_host_name_is_searched_whole_and_short(self):
+        keys, found = self.names_found("qzlogin", "qzhostname.local", b"\x00qzhostname.local\x00")
+        self.assertEqual(keys, ["the login name (#0, 7 letters)", "the host name (#1, 16 letters)", "the host name (#2, 10 letters)"])
+        self.assertEqual(found, ["the host name (#1, 16 letters)", "the host name (#2, 10 letters)"])
+
+    def test_a_login_name_equal_to_the_short_host_name_is_reported_once(self):
+        keys, found = self.names_found("qzhostname", "QZHOSTNAME.local", b"\x00qzhostname\x00")
+        self.assertEqual(keys, ["the login name (#0, 10 letters)", "the host name (#1, 16 letters)"])
+        self.assertEqual(found, ["the login name (#0, 10 letters)"])
 
     def test_only_the_two_third_party_addresses_pass_and_only_whole(self):
         for addr in (b"xappro@openssl.org", b"appro@openssl.org.example.com", b"info@e-szigno.hu.example.com"):
