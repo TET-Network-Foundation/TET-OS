@@ -394,11 +394,13 @@ def simulate(work, seed=3):
 # "/" and "/." are taken off: a link handed in as the folder is refused however it is spelled, and
 # so is a path that ends in "..", with TOP_REFUSED (a pin given inside the folder is refused before
 # that). A file over SNAPSHOT_MAX_FILE bytes, or more than SNAPSHOT_MAX_ENTRIES entries, refuses
-# the folder with that number named. A folder the copy cannot be built from (one nested deeper than the
-# system allows a path, for one) is refused with COPY_REFUSED. Each entry is copied as it is when it is read. Not judged:
+# the folder with that number named. A folder nested more than SNAPSHOT_MAX_DEPTH folders deep (a
+# notebook's folder is 1 deep: records/), or one the copy cannot be built from for another reason (a
+# path longer than the system allows, for one), is refused with COPY_REFUSED, which names that number. Each entry is copied as it is when it is read. Not judged:
 # changes made to the handed-in folder while it is copied or after.
 SNAPSHOT_MAX_FILE = nb.MAX_FILE
 SNAPSHOT_MAX_ENTRIES = 20000
+SNAPSHOT_MAX_DEPTH = 16
 
 
 class SnapshotRefused(Exception):
@@ -408,7 +410,8 @@ class SnapshotRefused(Exception):
 TOP_REFUSED = "the folder handed in is a link, or cannot be opened as a folder by its own name; not checked"
 ENTRY_REFUSED = ("the folder holds an entry that is not a plain folder or a plain regular file with a plain name, "
                  "or an entry that changed while it was copied; not checked")
-COPY_REFUSED = "the folder could not be copied whole (for example, it is nested too deep); not checked"
+COPY_REFUSED = (f"the folder could not be copied whole (for example, it is nested more than {SNAPSHOT_MAX_DEPTH} "
+                "folders deep); not checked")
 # A plain name: lowercase ASCII letters, digits, ".", "_" and "-" (not "." or "..").
 _PLAIN_NAME = re.compile(r"[a-z0-9_.-]+")
 
@@ -474,7 +477,7 @@ def _snap_read(fd):
 def snapshot(src, dst):
     count = [0]
 
-    def walk(dfd, t, dev):
+    def walk(dfd, t, dev, depth):
         os.mkdir(t, 0o700)
         for name in sorted(os.listdir(dfd)):
             count[0] += 1
@@ -483,7 +486,10 @@ def snapshot(src, dst):
             fd, is_dir = _snap_open(dfd, name, dev)
             try:
                 if is_dir:
-                    walk(fd, os.path.join(t, name), dev)
+                    # checked before the call, so the walk never nears Python's own recursion limit
+                    if depth >= SNAPSHOT_MAX_DEPTH:
+                        raise SnapshotRefused(COPY_REFUSED)
+                    walk(fd, os.path.join(t, name), dev, depth + 1)
                 else:
                     body = _snap_read(fd)
                     with open(os.path.join(t, name), "xb") as f:
@@ -496,7 +502,7 @@ def snapshot(src, dst):
     except OSError:
         raise SnapshotRefused(TOP_REFUSED)
     try:
-        walk(top, dst, os.fstat(top).st_dev)
+        walk(top, dst, os.fstat(top).st_dev, 0)
     except SnapshotRefused:
         shutil.rmtree(dst, ignore_errors=True)  # nothing of a refused folder is left in the copy
         raise

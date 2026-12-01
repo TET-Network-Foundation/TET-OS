@@ -137,7 +137,9 @@ def main():
              'for name in [n for n in sorted(os.listdir(dfd)) if not n.startswith(".")]:',
              "SignedFlight.test_a_folder_the_checker_finds_valid_is_valid_to_verify_on_the_folder_handed_in_with_the_same_record_bytes"),
             ("copy-cannot-be-built-one-reason", "    except OSError:\n        shutil.rmtree(dst, ignore_errors=True)\n        raise SnapshotRefused(COPY_REFUSED) from None\n", "",
-             "test_a_folder_nested_too_deep_to_copy_is_refused_whole_with_one_reason")):
+             "test_a_copy_whose_own_folder_cannot_be_made_is_refused_with_one_reason"),
+            ("copy-depth-bound", "if depth >= SNAPSHOT_MAX_DEPTH:", "if False:",
+             "test_a_folder_nested_one_level_past_the_depth_bound_is_refused_whole_with_the_bound_named")):
         # a control that changes several lines gives tuples of texts and replacements
         pairs = list(zip(old, new)) if isinstance(old, tuple) else [(old, new)]
         code = ("import sys, unittest; sys.argv=['x']; sys.path.insert(0, %r); import ulogsign, test_px4; "
