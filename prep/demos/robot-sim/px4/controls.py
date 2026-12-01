@@ -40,8 +40,8 @@ LINKS_FOLLOWED = (("st = os.stat(name, dir_fd=dfd, follow_symlinks=False)",
                    "_SNAP_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK",
                    "_SNAP_FILE = os.O_RDONLY | os.O_NONBLOCK"))
 # Files read by their path in the folder handed in, not through the folder opened when listed.
-READ_BY_PATH = (("    def walk(dfd, t, dev):", "walk(fd, os.path.join(t, name), dev)", "body = _snap_read(fd)"),
-                ("    def walk(dfd, t, dev, s=src):", "walk(fd, os.path.join(t, name), dev, os.path.join(s, name))",
+READ_BY_PATH = (("    def walk(dfd, t, dev, depth):", "walk(fd, os.path.join(t, name), dev, depth + 1)", "body = _snap_read(fd)"),
+                ("    def walk(dfd, t, dev, depth, s=src):", "walk(fd, os.path.join(t, name), dev, depth + 1, os.path.join(s, name))",
                  "body = open(os.path.join(s, name), 'rb').read()"))
 
 def run_named(cls, test, control):
