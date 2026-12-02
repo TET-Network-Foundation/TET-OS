@@ -40,8 +40,8 @@ LINKS_FOLLOWED = (("st = os.stat(name, dir_fd=dfd, follow_symlinks=False)",
                    "_SNAP_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK",
                    "_SNAP_FILE = os.O_RDONLY | os.O_NONBLOCK"))
 # Files read by their path in the folder handed in, not through the folder opened when listed.
-READ_BY_PATH = (("    def walk(dfd, t, dev):", "walk(fd, os.path.join(t, name), dev)", "body = _snap_read(fd)"),
-                ("    def walk(dfd, t, dev, s=src):", "walk(fd, os.path.join(t, name), dev, os.path.join(s, name))",
+READ_BY_PATH = (("    def walk(dfd, t, dev, depth):", "walk(fd, os.path.join(t, name), dev, depth + 1)", "body = _snap_read(fd)"),
+                ("    def walk(dfd, t, dev, depth, s=src):", "walk(fd, os.path.join(t, name), dev, depth + 1, os.path.join(s, name))",
                  "body = open(os.path.join(s, name), 'rb').read()"))
 CHECKS = [
     ("the receiver's nonce check",
@@ -92,6 +92,15 @@ CHECKS = [
      "    except OSError:\n        raise SnapshotRefused(TOP_REFUSED)",
      '    except OSError as e:\n        raise SnapshotRefused(f"{TOP_REFUSED} ({e.strerror})")',
      ["PrivateCopy.test_a_handed_in_link_to_a_folder_is_refused_however_it_is_spelled"]),
+    ("the one reason for a folder the copy cannot be built from",
+     "    except OSError:\n        shutil.rmtree(dst, ignore_errors=True)\n        raise SnapshotRefused(COPY_REFUSED) from None\n", "",
+     ["PrivateCopy.test_a_copy_whose_own_folder_cannot_be_made_is_refused_with_one_reason"]),
+    ("the depth bound of the private copy",
+     "if depth >= SNAPSHOT_MAX_DEPTH:", "if False:",
+     ["PrivateCopy.test_a_folder_nested_one_level_past_the_depth_bound_is_refused_whole_with_the_bound_named"]),
+    ("the copy of files whose names start with \".\"",
+     'for name in sorted(os.listdir(dfd)):', 'for name in [n for n in sorted(os.listdir(dfd)) if not n.startswith(".")]:',
+     ["a_folder_the_checker_finds_valid_is_valid_to_verify_on_the_folder_handed_in_with_the_same_record_bytes"]),
     ("the comparison of the two copies",
      'if h in in_a and h in in_b:', "if True:",
      ["encounter_removed_from_one_log_is_shown_by_the_other_copy"]),

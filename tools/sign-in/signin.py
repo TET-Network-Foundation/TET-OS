@@ -3,6 +3,8 @@
 
     python3 tools/sign-in/signin.py serve  --domain example.test [--port 8765]
     TET_MNEMONIC='…12 words…' python3 tools/sign-in/signin.py login --server http://127.0.0.1:8765
+    python3 tools/sign-in/signin.py key new --file ~/.tet/signin.key        (prints only the key id)
+    python3 tools/sign-in/signin.py login --key-file ~/.tet/signin.key --server http://127.0.0.1:8765
 
 The server issues a challenge {v, kind, domain, nonce, expires_seq}. The client signs its exact bytes
 with `tet-cli agent sign` (payload type application/vnd.tet.signin-challenge+json) and posts the
@@ -26,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -189,6 +192,113 @@ def sign_challenge(challenge, phrase, cli=None, chain=None):
             return json.load(f)
 
 
+# ── the key file ──────────────────────────────────────────────────────────────────────────────
+# The phrase kept in a file of its own, mode 0600, the way `notebook.py init` writes device.key, so
+# a login needs it neither on the screen, nor in argv, nor in the shell's environment. Nothing about
+# signing changes: the phrase still reaches the one `tet-cli agent sign` child as TET_MNEMONIC.
+
+KEY_FILE_MAX = 1024  # a 24-word phrase is under 250 bytes
+PHRASE = re.compile(r"[a-z]+(?: [a-z]+){11}|[a-z]+(?: [a-z]+){23}")
+
+
+class KeyFileRefused(Exception):
+    """A refusal about a key file. Its text names the file and never holds the file's contents."""
+
+
+def generate_key(cli):
+    """(key id, phrase) from `tet-cli keys generate`. The phrase is only ever held in memory here."""
+    rc, out, _ = run_cli(cli, ["keys", "generate", "--words", "12"], {})
+    if rc != 0:
+        raise KeyFileRefused(f"tet-cli keys generate failed (exit {rc})")
+    lines = [ln.strip() for ln in out.splitlines()]
+    try:
+        address = lines[lines.index("Public Address (ed25519 vk, hex):") + 1]
+        # "Mnemonic (DO NOT SHARE):", then a warning line, then the phrase.
+        phrase = lines[next(i for i, ln in enumerate(lines) if ln.startswith("Mnemonic")) + 2]
+    except (ValueError, StopIteration, IndexError):
+        raise KeyFileRefused("could not read tet-cli keys generate output (format changed?)") from None
+    if not re.fullmatch(r"[0-9a-f]{64}", address) or not PHRASE.fullmatch(phrase):
+        raise KeyFileRefused("could not read tet-cli keys generate output (format changed?)")
+    return f"tet-ed25519:{address}", phrase
+
+
+def signing_keyid(cli, phrase, chain=None):
+    """The Ed25519 key id tet-cli signs with for this phrase (signs a throwaway payload)."""
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "key-check")
+        with open(path, "wb") as f:
+            f.write(b"tet sign-in prototype: key check")
+        rc, _, _ = run_cli(cli, ["agent", "sign", "--in", path, "--payload-type", "application/vnd.tet.signin-key-check"], {**(chain or EXAMPLE_CHAIN), "TET_MNEMONIC": phrase})
+        if rc != 0:
+            raise KeyFileRefused(f"tet-cli agent sign failed on the new key (exit {rc})")
+        with open(path + ".sig.json") as f:
+            return ed_keyid(json.load(f))
+
+
+def key_new(path, cli=None):
+    """Make a key, write its phrase to `path` (mode 0600, never over an existing path); its key id."""
+    cli = tet_cli(cli)
+    if os.path.lexists(path):
+        raise KeyFileRefused(f"key file {path}: exists; refusing to replace it")
+    keyid, phrase = generate_key(cli)
+    if signing_keyid(cli, phrase) != keyid:
+        raise KeyFileRefused("tet-cli signs with another key than keys generate printed")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        raise KeyFileRefused(f"key file {path}: appeared while the key was being made; not replaced") from None
+    except OSError as e:
+        raise KeyFileRefused(f"key file {path}: cannot be created ({e.strerror})") from None
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(phrase + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        os.unlink(path)
+        raise
+    return keyid
+
+
+def read_key_file(path):
+    """The phrase in `path`. Refused, before the file is opened, if it is a symbolic link, not a regular
+    file, not the caller's own, or has any mode bit outside 0600 (setuid, setgid, sticky included); refused after if its bytes are not a
+    12- or 24-word phrase. No refusal text holds the file's contents."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        raise KeyFileRefused(f"key file {path}: not found") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise KeyFileRefused(f"key file {path}: is a symbolic link; give the file itself")
+    if not stat.S_ISREG(st.st_mode):
+        raise KeyFileRefused(f"key file {path}: not a regular file")
+    if st.st_mode & 0o7177:  # anything but owner read/write, setuid/setgid/sticky included
+        raise KeyFileRefused(f"key file {path}: mode {stat.S_IMODE(st.st_mode):04o} is wider than 0600; chmod 600 it")
+    if st.st_uid != os.getuid():
+        raise KeyFileRefused(f"key file {path}: owned by another user")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise KeyFileRefused(f"key file {path}: changed while being opened; not read") from None
+    try:
+        now = os.fstat(fd)
+        if (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino) or not stat.S_ISREG(now.st_mode) or now.st_mode & 0o7177:
+            raise KeyFileRefused(f"key file {path}: changed while being opened; not read")
+        data = os.read(fd, KEY_FILE_MAX + 1)
+    finally:
+        os.close(fd)
+    if len(data) > KEY_FILE_MAX:
+        raise KeyFileRefused(f"key file {path}: larger than {KEY_FILE_MAX} bytes; not a key file")
+    try:
+        phrase = data.decode("ascii").strip()
+    except UnicodeDecodeError:
+        raise KeyFileRefused(f"key file {path}: not a 12- or 24-word phrase") from None
+    if not PHRASE.fullmatch(phrase):
+        raise KeyFileRefused(f"key file {path}: not a 12- or 24-word phrase")
+    return phrase
+
+
 def http_json(url, data=None):
     req = urllib.request.Request(url, data=None if data is None else json.dumps(data).encode(), headers={"Content-Type": "application/json"})
     try:
@@ -206,17 +316,35 @@ def main():
     s = sub.add_parser("serve", help="run the challenge server on 127.0.0.1")
     s.add_argument("--domain", required=True)
     s.add_argument("--port", type=int, default=8765)
-    c = sub.add_parser("login", help="fetch a challenge, sign it (TET_MNEMONIC), post it back")
+    c = sub.add_parser("login", help="fetch a challenge, sign it (--key-file, or TET_MNEMONIC), post it back")
     c.add_argument("--server", default="http://127.0.0.1:8765")
+    c.add_argument("--key-file", help="a file holding the phrase, mode 0600 (made by `key new`)")
+    k = sub.add_parser("key", help="key files")
+    ksub = k.add_subparsers(dest="key_cmd", required=True)
+    kn = ksub.add_parser("new", help="make a key, write its phrase to --file (mode 0600), print only its key id")
+    kn.add_argument("--file", required=True)
     a = p.parse_args()
-    if a.cmd == "serve":
+    try:
+        run(a)
+    except KeyFileRefused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+def run(a):
+    if a.cmd == "key":
+        print(key_new(a.file, a.tet_cli))
+    elif a.cmd == "serve":
         srv = make_http_server(SignInServer(a.domain, a.tet_cli), a.port)
         print(f"prototype, not for real logins: {a.domain} on http://127.0.0.1:{srv.server_address[1]}", flush=True)
         srv.serve_forever()
     else:
-        phrase = os.environ.get("TET_MNEMONIC", "").strip()
+        from_env = os.environ.get("TET_MNEMONIC", "").strip()
+        if a.key_file and from_env:
+            raise SystemExit("both --key-file and TET_MNEMONIC are set; use one")
+        phrase = read_key_file(a.key_file) if a.key_file else from_env
         if not phrase:
-            raise SystemExit("set TET_MNEMONIC to the words of the key to sign in with")
+            raise SystemExit("give --key-file, or set TET_MNEMONIC to the words of the key to sign in with")
         _, ch = http_json(a.server + "/challenge")
         print(f"challenge for {ch.get('domain')!r}, nonce {ch.get('nonce', '')[:16]}…")
         code, res = http_json(a.server + "/signin", sign_challenge(ch, phrase, a.tet_cli))

@@ -25,9 +25,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import samples  # noqa: E402
 import twoparty as tp  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "countersign"))
+import jobrecord as jr  # noqa: E402
 
 nb = tp.nb
 SAMPLES = os.path.join(HERE, "samples.py")
+FAULTY = os.path.join(HERE, "faulty_tet_cli.sh")  # the real tet-cli, failing at one chosen call
 # tet-cli agent verify's own words (the first FAIL line), typed out here, not taken from samples.py.
 ED_REFUSAL = "ed25519 signature verification failed: Ed25519Failed"
 ML_REFUSAL = "ml-dsa-44 signature verification failed: invalid ml-dsa signature"
@@ -91,10 +94,14 @@ class Samples(unittest.TestCase):
         rc, out, _ = run("check", self.folder(name))
         self.assertEqual(rc, 1 if problems else 0)
         lines = out.splitlines()
-        shown = lines[:lines.index("Shows:")]
-        self.assertEqual(shown[2:], ["  " + x for x in list(problems) + list(notes)])
+        # v0.3: two lines before the verdict say where the pins and the chain came from (here, the folder).
+        self.assertTrue(lines[0].startswith("FROM: the pins and the chain id came from this folder"), lines[0])
+        self.assertTrue(lines[1].startswith("CHAIN: tet-two-party-samples, genesis "), lines[1])
+        shown = lines[2:lines.index("Shows:")]
+        verdict = [ln for ln in shown if not ln.startswith("  ")]
+        self.assertEqual(shown[len(verdict):], ["  " + x for x in list(problems) + list(notes)])
         self.assertEqual(self.what(name)[1:], shown)
-        return shown[:2]
+        return verdict
 
     # ── the set ──
 
@@ -235,12 +242,12 @@ class Samples(unittest.TestCase):
     def test_a_ed25519_half_of_another_record_is_refused_for_that_half(self):
         p = self.one_half_swapped("broken-a-ed25519-half", nb.ED)
         self.assertEqual(self.assert_refused("broken-a-ed25519-half", [f"{p}: signature: {ED_REFUSAL}"]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: invalid", "LOGS: not judged, the signatures are not valid; no conflict in the exports of a, b"])
 
     def test_b_ml_dsa_half_of_another_record_is_refused_for_that_half(self):
         p = self.one_half_swapped("broken-b-ml-dsa-half", nb.ML)
         self.assertEqual(self.assert_refused("broken-b-ml-dsa-half", [f"{p}: signature: {ML_REFUSAL}"]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: invalid", "LOGS: not judged, the signatures are not valid; no conflict in the exports of a, b"])
 
     def test_c_summary_changed_after_signing_is_refused_by_both_signatures(self):
         record, sigs, _, _, exports = self.load("broken-c-summary-changed")
@@ -254,7 +261,7 @@ class Samples(unittest.TestCase):
         why = f"signature: record is not the {len(h3_record)} bytes this envelope signed"
         self.assertEqual(self.assert_refused("broken-c-summary-changed", [f"{a}: {why}", f"{b}: {why}"],
                                              [f"{p}: no export, so nothing here shows that {p} kept this record" for p in (a, b)]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: invalid", "LOGS: not judged, the signatures are not valid; no export for a, b"])
 
     def test_d_second_use_of_a_permit_is_a_log_conflict_at_the_permit_holder(self):
         name = "broken-d-permit-used-twice"
@@ -284,12 +291,187 @@ class Samples(unittest.TestCase):
         fields = tp.decode_netstrings(record)
         self.assertEqual(fields[1:5], fields[5:9])
         self.assertEqual(pins[0], pins[1])
+        # v0.3: both envelopes verify over these bytes; it is the record that is refused, not a signature.
         self.assertEqual(self.assert_refused(name, ["record: parties are not two keys in key-id order"]),
-                         ["SIGNATURES: invalid", "LOGS: not checked"])
+                         ["SIGNATURES: valid", "LOGS: not checked: the record is not a v0 record", "RECORD: not a v0 record"])
+
+    def check_with_faulty_cli(self, name, at, how):
+        """samples.py check <name> with tet-cli failing `how` at call `at`: (result, calls made)."""
+        sd = tempfile.mkdtemp(dir=self.t)
+        env = dict(os.environ, TET_CLI=FAULTY, REAL_TET_CLI=os.path.abspath(tp.cli()), STUB_DIR=sd,
+                   DIE_AT=str(at), DIE_HOW=how)
+        r = subprocess.run([sys.executable, SAMPLES, "check", self.folder(name)], capture_output=True, text=True, env=env)
+        with open(os.path.join(sd, "n")) as f:
+            return r, int(f.read())
+
+    def test_a_tet_cli_that_fails_at_any_call_gives_exit_2_and_no_verdict(self):
+        r, calls = self.check_with_faulty_cli("honest-1", 0, "none")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertGreater(calls, 2, "both signatures and the exports' entries are verified")
+        for how in ("signal", "panic", "silent1", "zero"):
+            for at in range(1, calls + 1):
+                with self.subTest(how=how, at=at):
+                    r, _ = self.check_with_faulty_cli("honest-1", at, how)
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertNotIn("SIGNATURES:", r.stdout)
+                    self.assertNotIn("LOGS:", r.stdout)
+
+    def test_a_tet_cli_that_says_nothing_and_exits_0_does_not_pass_a_broken_half(self):
+        r, _ = self.check_with_faulty_cli("broken-a-ed25519-half", "every", "zero")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("SIGNATURES:", r.stdout)
+
+    def test_a_tet_cli_that_cannot_be_started_gives_exit_2_and_no_verdict(self):
+        d = tempfile.mkdtemp(dir=self.t)
+        link = os.path.join(d, "tet-cli")
+        os.symlink(FAULTY, link)
+        with open(os.path.join(d, "real"), "w") as f:  # the real tet-cli, behind a script that removes the link
+            f.write(f'#!/bin/sh\nrm -f "{link}"\nexec "{os.path.abspath(tp.cli())}" "$@"\n')
+        os.chmod(os.path.join(d, "real"), 0o755)
+        for how, env in (("missing", dict(os.environ, TET_CLI=os.path.join(d, "missing", "tet-cli"))),
+                         ("gone before the second call", dict(os.environ, TET_CLI=link, REAL_TET_CLI=os.path.join(d, "real"),
+                                                              STUB_DIR=d, DIE_AT="0", DIE_HOW="none"))):
+            with self.subTest(how=how):
+                r = subprocess.run([sys.executable, SAMPLES, "check", self.folder("honest-1")], capture_output=True,
+                                   text=True, env=env)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("SIGNATURES:", r.stdout)
+                self.assertIn("cannot check: tet-cli not found", r.stderr)
 
     def test_make_refuses_an_existing_folder(self):
         rc, out, _ = run("make", self.set)
         self.assertEqual((rc, out.strip()), (2, f"{self.set} exists; make writes a new folder"))
+
+
+    # ── where the pins came from: the place test is twoparty.given_inside, the one the job record uses ──
+
+    def given_through_the_folder(self, shape):
+        """(folder, pin-1 path): a copy of honest-1, its pins and chain copied to a folder kept outside it,
+        and a --pin-1 path that runs through the folder by `shape`. Every other input is the honest one,
+        so only the place test can refuse it."""
+        t = tempfile.mkdtemp(dir=self.t)
+        f, out = os.path.join(t, "folder"), os.path.join(t, "kept")
+        shutil.copytree(self.folder("honest-1"), f)
+        os.makedirs(out)
+        for n in ("pin-1.txt", "pin-2.txt", "chain.json"):
+            shutil.copyfile(os.path.join(f, n), os.path.join(out, n))
+        if shape == "absolute symlink":
+            os.symlink(out, os.path.join(f, "door"))
+            return f, out, os.path.join(f, "door", "pin-1.txt")
+        if shape == "relative symlink":
+            os.symlink(os.path.join("..", "kept"), os.path.join(f, "door"))
+            return f, out, os.path.join(f, "door", "pin-1.txt")
+        if shape == "plain copy kept outside":
+            return f, out, os.path.join(out, "pin-1.txt")
+        if shape == "folder past the walk's bound":
+            os.makedirs(os.path.join(f, "extra"))
+            for i in range(tp.MAX_FOLDER_NAMES):
+                open(os.path.join(f, "extra", str(i)), "w").close()
+            return f, out, os.path.join(out, "pin-1.txt")
+        os.makedirs(os.path.join(f, "sub"))  # a hard link whose other name is in a subfolder
+        os.link(os.path.join(out, "pin-1.txt"), os.path.join(f, "sub", "x"))
+        if shape == "hard link in a subfolder the walk cannot list":
+            os.chmod(os.path.join(f, "sub"), 0)
+            self.addCleanup(os.chmod, os.path.join(f, "sub"), 0o700)
+            if os.access(os.path.join(f, "sub"), os.R_OK):
+                self.skipTest("running as a user who can read a mode-000 folder")
+        return f, out, os.path.join(out, "pin-1.txt")
+
+    def check_given_through_the_folder(self, shape):
+        f, out, pin1 = self.given_through_the_folder(shape)
+        rc, text, _ = run("check", f, "--pin-1", pin1, "--pin-2", os.path.join(out, "pin-2.txt"),
+                          "--chain", os.path.join(out, "chain.json"))
+        lines = text.splitlines()
+        self.assertEqual((rc, lines[0]), (1, "FROM: pin-1 came from this folder, so for it the folder vouches for "
+                                             "itself; pin-2, the chain id came from outside it"), text)
+        self.assertEqual(lines[2:5], ["SIGNATURES: not checked", "LOGS: not checked: an input could not be read",
+                                      "  --pin-1: the file given is in the folder being checked; give one kept outside it"], text)
+
+    def test_a_pin_through_an_absolute_symlink_the_folder_holds_is_from_the_folder(self):
+        self.check_given_through_the_folder("absolute symlink")
+
+    def test_a_pin_through_a_relative_symlink_the_folder_holds_is_from_the_folder(self):
+        self.check_given_through_the_folder("relative symlink")
+
+    def test_a_pin_hard_linked_into_a_subfolder_of_the_folder_is_from_the_folder(self):
+        self.check_given_through_the_folder("hard link in a subfolder")
+
+    def test_the_same_pins_kept_outside_are_from_outside(self):
+        f, out, _ = self.given_through_the_folder("absolute symlink")
+        rc, text, _ = run("check", f, "--pin-1", os.path.join(out, "pin-1.txt"), "--pin-2", os.path.join(out, "pin-2.txt"),
+                          "--chain", os.path.join(out, "chain.json"))
+        self.assertEqual((rc, text.splitlines()[0]), (0, samples.FROM_OUTSIDE), text)
+
+    # ── one place test, twoparty.given_inside: samples.py and the job record check answer alike ──
+
+    def both_answers(self, shape):
+        """(samples.py's lines 0 and 4, the job record check's text) for a --pin-1 / --pin-operator path
+        given by `shape`; every other file given is a plain copy kept outside the folder."""
+        f, out, pin1 = self.given_through_the_folder(shape)
+        rc, text, _ = run("check", f, "--pin-1", pin1, "--pin-2", os.path.join(out, "pin-2.txt"),
+                          "--chain", os.path.join(out, "chain.json"))
+        lines = text.splitlines()
+        jrc, jtext = jr.check(f, pin1, os.path.join(out, "pin-2.txt"), os.path.join(out, "chain.json"))
+        return (rc, lines[0], lines[4] if len(lines) > 4 else None), (jrc, jtext)
+
+    def assertBothInside(self, shape):
+        (rc, first, why), j = self.both_answers(shape)
+        self.assertEqual((rc, first, why), (1, "FROM: pin-1 came from this folder, so for it the folder vouches for "
+                                               "itself; pin-2, the chain id came from outside it",
+                                            "  --pin-1: the file given is in the folder being checked; give one kept outside it"))
+        self.assertEqual(j, (1, "NOT CHECKED: --pin-operator: is inside the folder being checked; give a copy kept outside it\n"))
+
+    def test_both_tools_call_a_pin_through_an_absolute_symlink_inside(self):
+        self.assertBothInside("absolute symlink")
+
+    def test_both_tools_call_a_pin_through_a_relative_symlink_inside(self):
+        self.assertBothInside("relative symlink")
+
+    def test_both_tools_call_a_pin_hard_linked_into_a_subfolder_inside(self):
+        self.assertBothInside("hard link in a subfolder")
+
+    def test_both_tools_refuse_a_pin_hard_linked_into_a_subfolder_the_walk_cannot_list_in_one_sentence(self):
+        (rc, first, why), j = self.both_answers("hard link in a subfolder the walk cannot list")
+        sentence = "has 2 names (a hard link), so its other name may be inside the folder; give a plain copy kept outside it"
+        self.assertEqual((rc, first, why), (1, "FROM: where pin-1 came from cannot be told, so nothing is checked",
+                                            "  --pin-1: " + sentence))
+        self.assertEqual(j, (1, "NOT CHECKED: --pin-operator: " + sentence + "\n"))
+
+    def test_both_tools_refuse_a_folder_past_the_walks_bound_in_one_sentence(self):
+        (rc, first, why), j = self.both_answers("folder past the walk's bound")
+        sentence = f"the folder: holds more than {tp.MAX_FOLDER_NAMES} files and folders, the bound of this check"
+        self.assertEqual((rc, first, why), (1, "FROM: where pin-1, pin-2, the chain id came from cannot be told, "
+                                               "so nothing is checked", "  " + sentence))
+        self.assertEqual(j, (1, "NOT CHECKED: " + sentence + "\n"))
+
+    def test_both_tools_call_a_plain_copy_kept_outside_outside(self):
+        (rc, first, why), (jrc, jtext) = self.both_answers("plain copy kept outside")
+        self.assertEqual((rc, first), (0, samples.FROM_OUTSIDE))
+        # past the place test, the job record check reads the folder and finds a sample, not a job record
+        self.assertEqual((jrc, jtext), (1, "NOT CHECKED: record: is not a tet-demo/job-record/v0.4 record\n"))
+
+
+class SideOrder(unittest.TestCase):
+    """The side at pin-1.txt and export-1/ is a, and it is the side d and e change, in every run."""
+
+    RUNS = 5
+
+    def test_broken_d_and_e_name_side_a_in_five_fresh_sets(self):
+        t = tempfile.mkdtemp(prefix="two-party-samples-order-")
+        try:
+            got = []
+            for i in range(self.RUNS):
+                out = os.path.join(t, f"set-{i}")
+                rc, _, err = run("make", out)
+                self.assertEqual(rc, 0, err)
+                for name in ("broken-d-permit-used-twice", "broken-e-number-skipped"):
+                    record, _, pins, _, _ = samples.read_folder(os.path.join(out, name))
+                    with open(os.path.join(out, name, "WHAT.txt"), encoding="utf-8") as f:
+                        lines = f.read().splitlines()
+                    got.append((tp.party_of(tp.decode(record), pins[0]), lines[2], lines[3][:5]))
+            self.assertEqual(got, [("a", "LOGS: conflict at a (cause not shown)", "  a: ")] * (2 * self.RUNS))
+        finally:
+            shutil.rmtree(t)
 
 
 if __name__ == "__main__":

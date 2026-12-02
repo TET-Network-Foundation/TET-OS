@@ -23,7 +23,6 @@ the agent's key file on this computer. The outside check cannot see either; that
 
 import argparse
 import hashlib
-import http.server
 import json
 import os
 import re
@@ -42,6 +41,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.dont_write_bytecode = True
 import tetcli_path  # noqa: E402  (the one place the tet-cli path is made absolute)
 import notebook  # noqa: E402  (canonical(), sign(), chain_lines(), cited_permits(): the real tools)
+sys.path.insert(0, os.path.dirname(HERE))
+import local_server  # noqa: E402  (the one request rule every demo server uses)
 
 CHAIN = {"TET_CHAIN_ID": "tet-agent-console-demo", "TET_GENESIS_HASH": hashlib.sha256(b"agent-console demo chain").hexdigest()}
 ACTIONS = ["read-sensor", "open-gate", "send-report"]
@@ -385,11 +386,10 @@ def envelope_summary(env):
 def make_handler(con, port):
     with open(os.path.join(HERE, "page.html"), "rb") as f:
         page = f.read()
-    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
-    class H(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
+    class H(local_server.Handler):
+        # Host, Origin and method are judged by local_server before any route below runs.
+        STATE_PATHS = ("/grant", "/use", "/pause", "/revoke", "/check")
 
         def send(self, code, body, ctype="application/json"):
             b = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -402,8 +402,6 @@ def make_handler(con, port):
             self.wfile.write(b)
 
         def do_GET(self):
-            if self.headers.get("Host") not in allowed_hosts:
-                return self.send(403, {"error": "host"})
             if self.path == "/":
                 return self.send(200, page, "text/html; charset=utf-8")
             if self.path == "/state":
@@ -412,10 +410,7 @@ def make_handler(con, port):
             self.send(404, {"error": "not found"})
 
         def do_POST(self):
-            # A page on another site may not press the buttons: same Host and Origin, JSON only.
-            origin = self.headers.get("Origin")
-            if self.headers.get("Host") not in allowed_hosts or (origin and origin.split("//", 1)[-1] not in allowed_hosts):
-                return self.send(403, {"error": "host"})
+            # JSON only (Host, Origin and method were judged by local_server).
             if self.headers.get("Content-Type") != "application/json":
                 return self.send(415, {"error": "JSON only"})
             n = int(self.headers.get("Content-Length") or 0)
@@ -458,14 +453,7 @@ def main(argv=None):
         raise SystemExit("tet-cli not found: set TET_CLI or build it (cargo build -p tet-cli --release)")
     con = Console(a.work)
     con.init()
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(con, a.port))
-    print(f"open http://127.0.0.1:{a.port}/   (Ctrl-C to quit)", flush=True)
-    try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        srv.server_close()
+    local_server.serve(make_handler(con, a.port), a.port, "   (Ctrl-C to quit)")
 
 
 if __name__ == "__main__":

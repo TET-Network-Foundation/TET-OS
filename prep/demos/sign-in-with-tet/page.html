@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in with TET — prototype</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #f6f6f3; color: #1d1d1b; }
+  header { background: #1d1d1b; color: #f6f6f3; padding: 14px 24px; }
+  header b { font-size: 18px; }
+  .flag { display: inline-block; background: #b3261e; color: #fff; padding: 2px 8px; border-radius: 3px; font-size: 13px; margin-left: 10px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px 24px; }
+  .cases button { margin: 0 6px 6px 0; padding: 6px 10px; border: 1px solid #888; background: #fff; border-radius: 4px; cursor: pointer; }
+  .cases button:hover { background: #ecebe4; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+  .box { background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 10px 14px; }
+  .box h3 { margin: 0 0 6px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: #555; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 0; }
+  .verdict { font-size: 22px; font-weight: 700; }
+  .VALID { color: #1b6e20; } .INVALID { color: #b3261e; }
+  .planned { border-style: dashed; color: #555; }
+  ul { margin: 4px 0 0 18px; padding: 0; }
+</style>
+</head>
+<body>
+<header><b>Sign in with TET</b><span class="flag">PROTOTYPE · design not reviewed · test keys · not for real logins</span></header>
+<main>
+  <p>The site <b id="site"></b> issues a challenge; alice's test key signs its exact bytes (Ed25519 and
+  ML-DSA-44); the site checks alice's enrolled key pin, both signature halves, and that the challenge is its
+  own, names this site, is unused and not expired. Pick an exchange:</p>
+  <div class="cases" id="cases"></div>
+  <div class="grid">
+    <div class="box"><h3>1 · Challenge (the exact bytes signed)</h3><pre id="challenge">—</pre></div>
+    <div class="box"><h3>3 · Site's verdict</h3><div class="verdict" id="verdict">—</div><div id="reason"></div><div id="title"></div></div>
+    <div class="box" style="grid-column: 1 / 3"><h3>2 · Signed response (signatures shortened)</h3><pre id="response">—</pre></div>
+    <div class="box"><h3>What this shows</h3><ul id="shows"></ul></div>
+    <div class="box"><h3>What this does not show</h3><ul id="notshown"></ul></div>
+    <div class="box planned" style="grid-column: 1 / 3"><h3>Membership sign-in</h3><div id="planned"></div></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+function list(id, items) { $(id).replaceChildren(...items.map((t) => { const li = document.createElement("li"); li.textContent = t; return li; })); }
+async function run(c) {
+  $("verdict").textContent = "…"; $("reason").textContent = "";
+  const r = await fetch("/api/try", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ case: c }) });
+  const d = await r.json();
+  if (!r.ok) { $("verdict").textContent = d.error; return; }
+  $("challenge").textContent = JSON.stringify(JSON.parse(d.challenge), null, 1);
+  $("response").textContent = JSON.stringify(d.response, null, 1);
+  $("verdict").textContent = d.verdict; $("verdict").className = "verdict " + d.verdict;
+  $("reason").textContent = d.reason; $("title").textContent = "Exchange: " + d.title;
+}
+fetch("/api/state").then((r) => r.json()).then((s) => {
+  $("site").textContent = s.site;
+  for (const [c, t] of Object.entries(s.cases)) { const b = document.createElement("button"); b.textContent = t; b.onclick = () => run(c); $("cases").append(b); }
+  list("shows", s.shows); list("notshown", s.not_shown); $("planned").textContent = s.planned;
+});
+</script>
+</body>
+</html>

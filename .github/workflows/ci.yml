@@ -294,6 +294,16 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/home-permit/test_scene.py
 
+      # The operator kit (prep/demos/operator-kit-v0) signs a made-up job log in chunks and a hand-over
+      # record both sides sign, through the machine notebook, the two-party sketch and tet-cli. A changed
+      # byte, one swapped signature half (each half on its own), a changed hand-over field, a document
+      # naming another log and an anchor claim must each be refused for their own reason.
+      - if: needs.gate.outputs.code == 'true'
+        name: operator kit — each tamper of the package refused for its own reason
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/operator-kit-v0/test_kit.py
+
       # Sample records for an exchange (prep/demos/two-party-v0/samples.py): three honest two-party
       # records and six broken ones, made with test keys through the machine notebook and tet-cli. Each
       # broken one must be refused for the reason it is named for and no other, and no sample may hold a
@@ -304,12 +314,56 @@ jobs:
           TET_CLI: target/debug/tet-cli
         run: python3 prep/demos/two-party-v0/test_samples.py
 
+      # The two-party record sketch itself (prep/demos/two-party-v0/twoparty.py): sign, append, check and
+      # abort through the machine notebook and tet-cli. Each refusal must give its exact list of problems.
+      - if: needs.gate.outputs.code == 'true'
+        name: two-party record sketch — each refusal gives its exact problems
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/two-party-v0/test_twoparty.py
+
+      # The two-party checker (prep/demos/two-party-v0, v0.3) with files from someone else: missing,
+      # of the wrong kind or type, too large, too deep, FIFOs, symlinks, exports past the bounds or under
+      # another chain. Each must end in its own problem line, never a traceback, a hang or a read outside
+      # the folder.
+      - if: needs.gate.outputs.code == 'true'
+        name: two-party checker — every handed-over file refused for its own reason, every check bounded
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/two-party-v0/hunt/test_hunt.py
+
+      # The operator kit signs a firm's own finished-job log (prep/demos/operator-kit-v0/own_log.py): the bytes as
+      # given, in chunks, with the job, robot and site names the person types. One sample of each shape the repo
+      # holds (text, CSV, JSON lines, PX4 ULog, MCAP, a cut ULog) must check, and a copy with one byte changed
+      # must be refused for that chunk; a folder and a file over the printed bound each get one sentence.
+      - if: needs.gate.outputs.code == 'true'
+        name: operator kit own log — a changed byte in a firm's log is refused for its chunk
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/operator-kit-v0/test_own_log.py
+
+      # The refusal sweep (prep/demos/operator-kit-v0/sweep_refusals.py) on a small planted kit, no tet-cli.
+      - if: needs.gate.outputs.code == 'true'
+        name: operator kit — the refusal sweep names an untested refusal and a refusal whose test passes with it off
+        run: python3 prep/demos/operator-kit-v0/test_sweep_refusals.py
+
       # The demo folders: a file of a listed video type, a flight log outside a
       # fixtures/ folder or over 300 KiB, and any file over 1 MiB (except a vendored file whose sha256 its
       # SHA256SUMS lists) are refused. Videos are kept outside git.
       - if: needs.gate.outputs.code == 'true'
         name: demo folders — listed video types, and files over 1 MiB other than the pinned vendored file, are refused
         run: python3 prep/demos/guards/test_demo_files.py
+
+      # Every local demo server under prep/demos (found by the guard itself, not listed here) is
+      # started and must answer its own loopback page, and refuse another Host, a foreign Origin and a
+      # state-changing route asked by any method but POST, each for its own reason. A file that can
+      # serve without the shared rule (prep/demos/local_server.py) fails the guard. Controls:
+      # prep/demos/guards/controls_servers.sh. scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: demo servers — each refuses another site's requests for its reason
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/guards/test_demo_servers.py
 
       # Sign in with TET, the local-only prototype (tools/sign-in): signs and checks only through
       # tet-cli, so it runs here on the same binary. A replayed nonce, another domain and an expired
@@ -319,6 +373,28 @@ jobs:
         env:
           TET_CLI: target/debug/tet-cli
         run: python3 tools/sign-in/test_signin.py
+
+      # The Sign in with TET demo page (prep/demos/sign-in-with-tet), a prototype on test keys: it
+      # adds an account's two-key pin to the prototype above and checks through tet-cli. A replay, an
+      # expired challenge, another site's challenge, one signature half from another challenge (each
+      # half in turn) and another key (each half in turn) must each be refused for that reason.
+      # Controls: prep/demos/sign-in-with-tet/controls.sh. scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: sign-in demo — each refusal for its own reason, one signature half at a time
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/sign-in-with-tet/test_signin_demo.py
+
+      # The console v0 (prep/demos/console-v0), a local page over the existing tools: answers only its
+      # own Host with this start's token, refuses folders outside its records folder, makes one 0600
+      # key file and never replaces it, shows no phrase in any response, and reports a tampered record
+      # INVALID with notebook.py's own reason. Controls: prep/demos/console-v0/controls.sh.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: console v0 — own page only, one key file, no phrase in any output, the tool's own verdict
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/console-v0/test_console_v0.py
 
       # Node backups (scripts/backup-node-data.sh): a local node, loopback only, is backed up while it
       # runs, and a second node comes back up from the tarball with the same block at that height.
@@ -359,6 +435,74 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
+
+      # The countersign page (prep/demos/two-party-v0/countersign): the built page's own scripts run in
+      # node. Each half of a signature broken alone, a record changed after the operator signed, and a
+      # second countersign must each be refused for its own reason; the page must name no network address.
+      - if: needs.gate.outputs.code == 'true'
+        name: countersign page — each half checked on its own, a changed record and a second countersign refused
+        run: node prep/demos/two-party-v0/countersign/test_countersign.mjs
+
+      # The job record end to end: the operator's notebook signs through tet-cli, the contact countersigns
+      # with the page's own code, and the check verifies both through tet-cli and names both sides.
+      - if: needs.gate.outputs.code == 'true'
+        name: job record — operator and contact each verified by tet-cli, both sides named
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/two-party-v0/countersign/test_jobrecord.py
+
+      # The product folder's "check my computer" (prep/demos/product-folder-v0/check-my-computer.sh): with
+      # each thing it looks for hidden in turn (stubs on a PATH of the test's own), its whole output names
+      # what is missing and how to get it, and it writes nothing.
+      - if: needs.gate.outputs.code == 'true'
+        name: product folder — check my computer names each missing thing and changes nothing
+        run: python3 prep/demos/product-folder-v0/test_check_my_computer.py
+
+      # The operator's one command (prep/demos/product-folder-v0/tet_operator.py): start, record and check
+      # on a real PX4 log with tet-cli, countersigned by the page's own code; each refusal asserts its own sentence.
+      - if: needs.gate.outputs.code == 'true'
+        name: product folder — the operator's one command, start to a countersigned record, each refusal named
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/product-folder-v0/test_tet_operator.py
+
+      # The zip a firm is given names neither the person nor the machine that built it
+      # (prep/demos/product-folder-v0/check_zip_names_nobody.py, run by make_firm_folder.sh on every zip it writes).
+      - if: needs.gate.outputs.code == 'true'
+        name: product folder — the firm's zip names nobody, each kind refused with its count
+        run: python3 prep/demos/product-folder-v0/test_check_zip_names_nobody.py
+
+      # The check a firm runs on the ready-made tet-cli before its first run (tet-cli/prebuilt/check-download.sh).
+      - if: needs.gate.outputs.code == 'true'
+        name: ready-made tet-cli — a changed byte is refused, and the OK line names what it compared with
+        run: bash tet-cli/prebuilt/check-download.test.sh
+
+      # The console v1's job records (prep/demos/console-v0): every row's state is jobrecord.py check's,
+      # run against the notebook's own pin; filing moves only countersigned records and keeps every byte;
+      # the key sheet holds the two pin lines and no key words. Controls: prep/demos/console-v0/controls_v1.sh.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: console v1 — job records, each state the checker's, filing keeps every byte, the key sheet
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/console-v0/test_console_v1.py
+
+      # The live check (prep/demos/console-v0/test_live.py): each record folder the page sends is checked by
+      # itself; a byte changed after arrival is refused; one signature half swapped, once per half, once per
+      # side, names its own reason. The watcher (prep/demos/operator-kit-v0/test_watch.py): a log is signed
+      # once, never while it is being written, and the scan is bounded and says so.
+      # Controls: prep/demos/console-v0/controls_live.sh.
+      - if: needs.gate.outputs.code == 'true'
+        name: live check — each arriving record checked by itself, one half broken at a time
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/console-v0/test_live.py
+
+      - if: needs.gate.outputs.code == 'true'
+        name: watcher — a finished log signed once, a half-written log never, the scan bounded
+        env:
+          TET_CLI: target/debug/tet-cli
+        run: python3 prep/demos/operator-kit-v0/test_watch.py
 
       # The whole point of GET /chain: an agent cannot DERIVE the genesis hash, because tet-core
       # computes it from treasury configuration. This starts a real node, lets the SDK discover the
@@ -1041,7 +1185,8 @@ jobs:
           shellcheck --version
           # Every script, and the run fails on ANY finding. All are clean as of this commit, so
           # there is no backlog to normalise and a new finding is always new.
-          shellcheck deploy/*.sh deploy/tests/*.sh tet-cli/scripts/*.sh scripts/backup-node-data.sh
+          shellcheck deploy/*.sh deploy/tests/*.sh tet-cli/scripts/*.sh scripts/backup-node-data.sh \
+            prep/demos/product-folder-v0/check-my-computer.sh
 
       # The seed monitor's guarantees, against stubbed docker/curl/df/date: a dead node is red,
       # success means the height advanced, a rejected ping is logged, a stale install reports itself.

@@ -355,8 +355,9 @@ class SignedFlight(_Signed, unittest.TestCase):
 
     def test_a_folder_the_checker_finds_valid_is_valid_to_verify_on_the_folder_handed_in_with_the_same_record_bytes(self):
         # Over every generated folder (copy_cases.py): when the checker says VALID, notebook.py verify
-        # on the folder handed in says VALID, and the record files the checker read hold the bytes
-        # verify read there. The honest folder must come out VALID, so the guard is not vacuous.
+        # on the folder handed in says VALID, and every file the checker read holds the bytes the folder
+        # handed in holds there (every regular file under it). The honest folder must come
+        # out VALID, so the guard is not vacuous.
         base, ulg = self.guard_base()
         # A plain file at the top of the folder handed in that verify does not read: the guard's own
         # stand-in for any such entry (the ULog used to be one), so the generator also makes every
@@ -368,7 +369,7 @@ class SignedFlight(_Signed, unittest.TestCase):
 
         def spy(*a):
             seen.clear()
-            seen.update(C.record_bytes(a[1]))
+            seen.update(C.tree_bytes(a[1]))
             return real(*a)
 
         n, valid = 0, []
@@ -382,7 +383,7 @@ class SignedFlight(_Signed, unittest.TestCase):
                 valid.append(label)
                 rc, out, err = ulogsign.notebook(["verify", "--dir", handed, "--pin", pin])
                 self.assertEqual(out.split()[:1], ["VALID"], label)
-                self.assertEqual(seen, C.record_bytes(handed), label)
+                self.assertEqual(seen, C.tree_bytes(handed), label)
                 self.assertTrue(seen, label)
         sys.stderr.write(f"\n  generated folders: {n}; checker VALID on {len(valid)}: {valid}\n")
         self.assertIn("the honest folder", valid)
@@ -657,6 +658,58 @@ class PrivateCopy(unittest.TestCase):
             else:
                 C._extra(os.path.join(handed, "records"), name, "file", None, None)
             self.assertEqual(self.refused_whole(handed), ulogsign.ENTRY_REFUSED, name)
+
+    def nest(self, handed, levels):
+        # `levels` folders, one inside the next, under records/ (itself 1 deep)
+        fd = os.open(os.path.join(handed, "records"), os.O_RDONLY)
+        for _ in range(levels):
+            os.mkdir("d", dir_fd=fd)
+            nfd = os.open("d", os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        os.close(fd)
+
+    def test_a_folder_nested_exactly_as_deep_as_the_depth_bound_is_copied(self):
+        tmp, handed, outside = self.folders()
+        self.nest(handed, ulogsign.SNAPSHOT_MAX_DEPTH - 1)
+        copy = os.path.join(tmp, "copy")
+        ulogsign.snapshot(handed, copy)
+        self.assertTrue(os.path.isdir(os.path.join(copy, "records", *["d"] * (ulogsign.SNAPSHOT_MAX_DEPTH - 1))))
+
+    def test_a_folder_nested_one_level_past_the_depth_bound_is_refused_whole_with_the_bound_named(self):
+        tmp, handed, outside = self.folders()
+        self.nest(handed, ulogsign.SNAPSHOT_MAX_DEPTH)
+        reason = self.refused_whole(handed)
+        self.assertEqual(reason, ulogsign.COPY_REFUSED)
+        self.assertIn(f"more than {ulogsign.SNAPSHOT_MAX_DEPTH} folders deep", reason)
+
+    def test_a_copy_whose_own_folder_cannot_be_made_is_refused_with_one_reason(self):
+        # the copy's parent folder is missing, so the copy cannot be built: the one reason, never an exception
+        tmp, handed, outside = self.folders()
+        copy = os.path.join(tmp, "missing", "copy")
+        try:
+            with self.assertRaises(ulogsign.SnapshotRefused) as cm:
+                ulogsign.snapshot(handed, copy)
+        except OSError as e:
+            self.fail(f"the copy raised {type(e).__name__}, not a refusal")
+        self.assertEqual(str(cm.exception), ulogsign.COPY_REFUSED)
+
+    def test_a_folder_nested_too_deep_to_copy_is_refused_whole_with_one_reason(self):
+        # 1500 folders, one inside the next, under records/: deeper than a path may be, so the copy
+        # cannot be built. The checker refuses with its one reason, never with an exception.
+        tmp, handed, outside = self.folders()
+        fd = os.open(os.path.join(handed, "records"), os.O_RDONLY)
+        for _ in range(1500):
+            os.mkdir("d", dir_fd=fd)
+            nfd = os.open("d", os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        os.close(fd)
+        try:
+            reason = self.refused_whole(handed)
+        except OSError as e:
+            self.fail(f"the copy raised {type(e).__name__}, not a refusal")
+        self.assertEqual(reason, ulogsign.COPY_REFUSED)
 
 
 if __name__ == "__main__":

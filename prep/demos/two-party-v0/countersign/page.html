@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'">
+<title>Countersign a job record</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; background: #fff; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .note { background: #f3f3f0; padding: .75rem 1rem; border-left: 4px solid #777; }
+  .ok { color: #0b6b2b; font-weight: 600; } .bad { color: #a11; font-weight: 600; }
+  code, pre { font-family: ui-monospace, monospace; font-size: .85rem; word-break: break-all; }
+  pre { background: #f6f6f6; padding: .5rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; }
+  button { font: inherit; padding: .4rem 1rem; } button:disabled { opacity: .5; }
+  dt { font-weight: 600; margin-top: .5rem; }
+  :focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Countersign a job record</h1>
+<p class="note">This page is built to work offline: it holds no network address, and its own rules let it open no connection. It asks for no account. With it you make your key, countersign a record and check a finished one; nothing else is needed. It is a design sketch: it has run in headless Chromium with every network request refused, and no person has used it yet. The record format may change.</p>
+
+<h2>1. Open the files you were given</h2>
+<p><label for="files">Choose these files from the hand-over folder: <code>record.bin</code>, <code>sig-operator.json</code>, <code>chain.json</code>, the log file the record names, and <code>countersigned.json</code> if the folder already holds one.</label></p>
+<input id="files" type="file" multiple>
+<p id="files-status" role="status"></p>
+
+<section id="record" hidden>
+<h2>What the record says</h2>
+<dl>
+  <dt>What was agreed, in the operator's words</dt><dd id="summary"></dd>
+  <dt>The log the operator handed over</dt><dd id="log"></dd>
+  <dt>Who signed it first</dt><dd>The operator, with the key <code id="op-ed"></code> and <code id="op-ml"></code>. Check these key ids against the ones the operator gave you another way, for example on paper.</dd>
+  <dt>Chain the signatures are bound to</dt><dd id="chain"></dd>
+  <dt>The operator's signature, each half on its own</dt>
+  <dd>Ed25519 half: <span id="op-ed-ok"></span><br>ML-DSA-44 half: <span id="op-ml-ok"></span></dd>
+</dl>
+<h3>The log, as it is in the folder</h3>
+<pre id="log-text" tabindex="0">(choose the log file to see it here)</pre>
+</section>
+
+<h2>2. Your key</h2>
+<p class="note">A key made here has two halves, Ed25519 and ML-DSA-44, both from 12 words. The page keeps nothing: a key you do not save is for this visit only, and is gone when you close the page. To keep it, save both files below. <strong><code>device.key</code> is secret.</strong> It holds your 12 words and leaves this page only as the file you save yourself; whoever has a copy can sign as you, so never send it to anyone. If you lose it, the key is lost: nobody can make it again, not the operator and not this page. You would make a new key and give the operator your new <code>device.pin</code>. <code>device.pin</code> holds your two public key ids and is not secret: give it to the operator.</p>
+<p><button id="make-key" type="button">Make a key</button></p>
+<p><label for="key-file">Or load a key file (12 words, for example a <code>device.key</code> made by the kit):</label> <input id="key-file" type="file"></p>
+<p id="key-status" role="status"></p>
+<p><a id="save-key" hidden download="device.key">Save device.key (secret: keep it, send it to no one)</a></p>
+<p><a id="save-pin" hidden download="device.pin">Save device.pin (your public key ids, for the operator)</a></p>
+
+<h2>3. Countersign</h2>
+<p><button id="sign" type="button" disabled>Countersign this record with both halves of my key</button></p>
+<p id="sign-status" role="status"></p>
+<p><a id="save" hidden download="countersigned.json">Save countersigned.json</a></p>
+<p>Put <code>countersigned.json</code> back into the hand-over folder. The operator's check (<code>tet_operator.py check</code>, step 9 of their INSTALL.md) then names both keys: the operator's and yours.</p>
+
+<h2>4. Check a finished record</h2>
+<p><label for="check-files">Choose from the hand-over folder: <code>countersigned.json</code> and the log file the record names; <code>record.bin</code> and <code>sig-operator.json</code> too if you have them (they must be the copies the countersigned file holds).</label></p>
+<input id="check-files" type="file" multiple>
+<p><label for="check-op-pin">The operator's pin, the copy you were given another way (not the <code>operator.pin</code> in the hand-over folder):</label> <input id="check-op-pin" type="file"></p>
+<p><label for="check-chain">The operator's <code>chain.json</code>, the copy you were given another way:</label> <input id="check-chain" type="file"></p>
+<p><label for="check-ct-pin">Your own <code>device.pin</code> (if you choose it, the check also says whether the countersign is yours):</label> <input id="check-ct-pin" type="file"></p>
+<p class="note">The page cannot see which folder a file came from. A pin or <code>chain.json</code> taken from the hand-over folder only vouches for itself.</p>
+<p><button id="check" type="button">Check</button></p>
+<p id="check-verdict" role="status"></p>
+<ul id="check-lines"></ul>
+
+<h2>What a signature does not show</h2>
+<ul>
+  <li>That the work was done, or done well. It shows only that these exact bytes were signed by these keys.</li>
+  <li>That the log is complete or true. The operator chose what went into it.</li>
+  <li>Who holds a key. A key id is a number; that it is the operator's is something you check another way.</li>
+  <li>When anything was signed. The record holds no date.</li>
+  <li>That you read the log. Your signature says you signed this record, nothing more.</li>
+</ul>
+</main>
+
+<script id="pqc">/*PQC*/</script>
+<script id="logic">/*LOGIC*/</script>
+<script id="ui">
+(() => {
+  const C = globalThis.Countersign;
+  const $ = (id) => document.getElementById(id);
+  const WASM_B64 = /*WASM*/;
+  const state = { already: [], record: null, operatorText: null, chain: null, logs: {}, key: null, hand: null, pqc: null };
+  const pqcReady = makePqc(WASM_B64).then((p) => (state.pqc = p));
+
+  const say = (id, text, ok) => { const e = $(id); e.textContent = text; e.className = ok === undefined ? "" : ok ? "ok" : "bad"; };
+  const bytesOf = (f) => f.arrayBuffer().then((b) => new Uint8Array(b));
+
+  function half(id, h) { say(id, h.ok ? "valid" : "not valid: " + h.why, h.ok); }
+
+  async function showRecord() {
+    $("record").hidden = true;
+    state.hand = null;
+    if (!state.record || state.operatorText === null || !state.chain) return;
+    await pqcReady;
+    try {
+      state.hand = await C.readHandOver(state.record, state.operatorText, state.chain, state.pqc);
+    } catch (e) {
+      say("files-status", e instanceof C.Refused ? e.message : "these files could not be read", false);
+      return update();
+    }
+    const r = state.hand.rec;
+    $("summary").textContent = r.summary;
+    $("op-ed").textContent = r["op.ed"];
+    $("op-ml").textContent = r["op.ml"];
+    $("chain").textContent = `${state.chain.chainId}, genesis 0x${state.chain.genesis}`;
+    half("op-ed-ok", state.hand.operator.ed);
+    half("op-ml-ok", state.hand.operator.ml);
+    const log = state.logs[r["log.name"]];
+    if (!log) {
+      $("log").textContent = `The file ${r["log.name"]}, with SHA-256 ${r["log.sha256"]}. Choose that file too to see it and to check it is the one signed.`;
+      $("log-text").textContent = "(choose the log file to see it here)";
+    } else {
+      const same = (await C.sha256hex(log)) === r["log.sha256"];
+      $("log").textContent = same
+        ? `The file ${r["log.name"]}. The copy you opened is the one the operator signed (its SHA-256 matches).`
+        : `The file ${r["log.name"]}. The copy you opened is NOT the one the operator signed: its SHA-256 differs.`;
+      $("log").className = same ? "ok" : "bad";
+      $("log-text").textContent = new TextDecoder("utf-8", { fatal: false }).decode(log.subarray(0, 64 << 10))
+        + (log.length > 64 << 10 ? `\n\n(only the first 64 KiB of ${log.length} bytes are shown here; the check above covers the whole file)` : "");
+    }
+    $("record").hidden = false;
+    say("files-status", "Files read.");
+    update();
+  }
+
+  function update() {
+    const h = state.hand;
+    $("sign").disabled = !(h && h.operator.ed.ok && h.operator.ml.ok && state.key);
+  }
+
+  $("files").addEventListener("change", async (ev) => {
+    for (const f of ev.target.files) {
+      const b = await bytesOf(f);
+      if (/^countersigned.*\.json$/i.test(f.name)) state.already.push(new TextDecoder().decode(b));
+      else if (f.name === "record.bin") state.record = b;
+      else if (f.name === "sig-operator.json") state.operatorText = new TextDecoder().decode(b);
+      else if (f.name === "chain.json") {
+        try { state.chain = C.parseChain(new TextDecoder().decode(b)); } catch (e) { say("files-status", e.message, false); state.chain = null; return; }
+      } else state.logs[f.name] = b;
+    }
+    const missing = ["record.bin", "sig-operator.json", "chain.json"].filter((n, i) => ![state.record, state.operatorText, state.chain][i]);
+    if (missing.length) say("files-status", "Still needed: " + missing.join(", "), false);
+    await showRecord();
+  });
+
+  const offer = (id, text) => {
+    const a = $(id);
+    if (a.href) URL.revokeObjectURL(a.href);
+    a.hidden = text === null;
+    if (text === null) a.removeAttribute("href");
+    else a.href = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
+  };
+
+  // made: true for a key made here, whose words only this page has; its device.key is offered once.
+  async function useKey(phrase, how, made) {
+    await pqcReady;
+    try {
+      state.key = await C.keyFromPhrase(phrase, BIP39_WORDS, state.pqc);
+      say("key-status", `${how} Your key ids: ${state.key.pin[0]} and ${state.key.pin[1]}.`, true);
+      offer("save-key", made ? C.keyFileText(phrase) : null);
+      offer("save-pin", C.pinText(state.key));
+    } catch (e) {
+      state.key = null;
+      offer("save-key", null);
+      offer("save-pin", null);
+      say("key-status", e instanceof C.Refused ? e.message : "the key could not be read", false);
+    }
+    update();
+  }
+
+  $("make-key").addEventListener("click", async () => useKey(await C.newPhrase(BIP39_WORDS), "A key was made. Save device.key now if you want to keep it.", true));
+  $("key-file").addEventListener("change", async (ev) => {
+    const f = ev.target.files[0];
+    if (f) await useKey(new TextDecoder().decode(await bytesOf(f)), "Key loaded.", false);
+  });
+
+  $("check").addEventListener("click", async () => {
+    const text = async (id) => { const f = $(id).files[0]; return f ? new TextDecoder().decode(await bytesOf(f)) : null; };
+    $("check-lines").replaceChildren();
+    say("check-verdict", "");
+    try {
+      await pqcReady;
+      const x = { countersigned: null, record: null, operatorText: null, log: null, ctPin: null };
+      let logs = {};
+      for (const f of $("check-files").files) {
+        const b = await bytesOf(f);
+        if (/^countersigned.*\.json$/i.test(f.name)) {
+          if (x.countersigned !== null) throw new C.Refused("more than one countersigned file was chosen; one record has one countersign");
+          x.countersigned = new TextDecoder().decode(b);
+        } else if (f.name === "record.bin") x.record = b;
+        else if (f.name === "sig-operator.json") x.operatorText = new TextDecoder().decode(b);
+        else logs[f.name] = b;
+      }
+      if (x.countersigned === null) throw new C.Refused("choose countersigned.json from the hand-over folder");
+      const op = await text("check-op-pin"), chain = await text("check-chain"), ct = await text("check-ct-pin");
+      if (op === null) throw new C.Refused("choose the operator's pin");
+      if (chain === null) throw new C.Refused("choose the operator's chain.json");
+      x.opPin = C.parsePin(op, "the operator's pin");
+      x.chain = C.parseChain(chain);
+      if (ct !== null) x.ctPin = C.parsePin(ct, "your device.pin");
+      const named = C.decodeRecord(C.b64dec(JSON.parse(x.countersigned).record, "countersigned file: record"))["log.name"];
+      x.log = logs[named] ?? null;
+      const r = await C.checkFinished(x, state.pqc);
+      const lines = [...r.lines, ...r.problems.map((p) => "  " + p)];
+      lines.push(...(r.ok ? ["Shows:"] : ["What a pass would show:"]),
+        "  - that the operator's key and the contact's key each signed exactly this record, with both halves",
+        "  - that the log file you chose has the SHA-256 the record names",
+        "Does not show:",
+        "  - that the work was done, or that the log is complete or true",
+        "  - who holds either key: compare the key ids with ones you got another way",
+        "  - when anything was signed: the record holds no date");
+      $("check-lines").replaceChildren(...lines.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+      say("check-verdict", r.ok ? "VALID: both keys signed this record (the operator's and the contact's)." : "NOT VALID: problems found.", r.ok);
+    } catch (e) {
+      say("check-verdict", "NOT CHECKED: " + (e instanceof C.Refused ? e.message : "these files could not be read"), false);
+    }
+  });
+
+  $("sign").addEventListener("click", async () => {
+    try {
+      const text = await C.countersign(state.record, state.operatorText, state.chain, state.key, state.pqc, state.already);
+      const a = $("save");
+      a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      a.hidden = false;
+      say("sign-status", "Countersigned. Save the file below.", true);
+    } catch (e) {
+      say("sign-status", e instanceof C.Refused ? e.message : "nothing was signed", false);
+    }
+  });
+})();
+</script>
+</body>
+</html>

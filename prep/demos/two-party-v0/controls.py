@@ -7,6 +7,7 @@ Exit 0 only if every control made its tests fail (and the unbroken copy passes t
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,21 +22,17 @@ CONTROLS = [
      'return str(len(b)).encode() + b":" + b + b","', 'return b + b","',
      ["Separator.test_field_lists_that_differ_only_in_where_a_separator_falls_do_not_collide",
       "Separator.test_summary_that_imitates_a_field_decodes_to_itself"]),
-    ("NFC check removed",
-     'if unicodedata.normalize("NFC", s) != s:', "if False:",
-     ["Text.test_nfd_summary_is_refused_not_normalised", "Text.test_hand_built_nfd_record_is_refused_by_decode"]),
+    ("characters outside printable ASCII allowed in the summary",
+     "if not 0x20 <= byte <= 0x7E:", "if False:",
+     ["Text.test_nfd_summary_is_refused_not_normalised", "Text.test_hand_built_nfd_record_is_refused_by_decode",
+      "Text.test_whitespace_variants_are_refused", "FormatFillers.test_format_fillers_are_refused",
+      "FormatFillers.test_hand_built_whitespace_record_is_refused_by_decode",
+      "Limits.test_look_alike_letters_and_other_fillers_are_refused_by_the_ascii_rule"]),
     ("leading and trailing spaces allowed",
      'if s != s.strip(" ") or "  " in s:', 'if "  " in s:',
      ["Text.test_whitespace_variants_are_refused"]),
     ("double spaces allowed",
      'if s != s.strip(" ") or "  " in s:', 'if s != s.strip(" "):',
-     ["Text.test_whitespace_variants_are_refused", "FormatFillers.test_hand_built_whitespace_record_is_refused_by_decode"]),
-    ("control and format characters allowed",
-     'if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in s):', "if False:",
-     ["FormatFillers.test_format_fillers_are_refused", "FormatFillers.test_hand_built_whitespace_record_is_refused_by_decode",
-      "Text.test_whitespace_variants_are_refused"]),
-    ("spaces other than U+0020 allowed",
-     'if any(c.isspace() and c != " " for c in s):', "if False:",
      ["Text.test_whitespace_variants_are_refused", "FormatFillers.test_hand_built_whitespace_record_is_refused_by_decode"]),
     ("one ML-DSA-44 key for both parties not refused",
      'if rec["a.ml"] == rec["b.ml"]:', "if False:",
@@ -54,10 +51,10 @@ CONTROLS = [
      "if len(random_value) != RANDOM_LEN:", "if False:",
      ["RandomValue.test_a_random_value_of_another_length_is_refused"]),
     ("prev not compared with the record",
-     'if entry.get("prev") != rec[p + ".prev"]:', "if False:",
+     'if entry["prev"] != rec[p + ".prev"]:', "if False:",
      ["Logs.test_log_rewritten_before_the_record_shows"]),
     ("a log conflict counted as a bad signature",
-     "sig = [x for x in problems if not isinstance(x, LogConflict)]", "sig = list(problems)",
+     "sig = [x for x in problems if not isinstance(x, (LogConflict, RecordRefusal, NotChecked, ExportNotRead))]", "sig = list(problems)",
      ["Logs.test_report_says_signatures_valid_and_a_log_conflict_for_a_withheld_copy"]),
     ("a missing export reported as a pass",
      "    elif notes:\n", "    elif False:\n",
@@ -83,10 +80,10 @@ CONTROLS = [
      "    if me is None:\n        raise Refused(\"append: the record does not name this notebook\")\n", "",
      ["Threats.test_replayed_into_another_notebook_is_refused_at_append"]),
     ("check does not match pins to the record",
-     "        if p is None:\n            return [f\"record: does not name the pinned party {pin[0]}\"], []\n", "",
+     "        if p is None:\n            return [PinMismatch(f\"record: does not name the pinned party {pin[0]}\")], []\n", "",
      ["Threats.test_replayed_to_another_counterparty_is_refused_by_the_check"]),
     ("tet-cli verify not called (key ids compared only)",
-     '    rc, out = nb.verify_bytes(cli(), chain_env, env_bytes, record, "record")\n', "    rc, out = 0, ''\n",
+     '    rc, out = verify_bytes(cli(), chain_env, env_bytes, record, "record")\n', "    rc, out = 0, ''\n",
      ["OneHalf.test_ml_dsa_half_from_another_record_is_refused", "OneHalf.test_ed25519_half_from_another_record_is_refused"]),
     ("key ids not compared with the pin",
      "    why = key_problem(nb.half_keyids(env), pin)\n", "    why = None\n",
@@ -102,7 +99,7 @@ CONTROLS = [
      "    if seq not in bodies:\n", "    if False:\n",
      ["Threats.test_withheld_copy_shows_with_its_export"]),
     ("log entry not compared with this record",
-     'if entry.get("reading", {}).get("value") != f"two-party {h}" or entry["reading"].get("unit") != UNIT:', "if False:",
+     'if not isinstance(reading, dict) or reading.get("value") != f"two-party {h}" or reading.get("unit") != UNIT:', "if False:",
      ["Threats.test_other_text_at_the_same_position_shows"]),
     ("permit citation not checked",
      'if rec["permit.party"] == p and entry.get("permit") != rec["permit.id"]:', "if False:",
@@ -139,6 +136,27 @@ CONTROLS = [
      'raise Refused(f"abort: this notebook is no longer at record {rec[me + \'.seq\']}; the abort entry cannot be written there")', "pass",
      ["AbortPosition.test_abort_refuses_when_the_notebook_has_left_the_reserved_number"]),
 ]
+
+
+def last_line(err, name):
+    """How the named test ended: 'FAIL' or 'ERROR' and the last line of its report in unittest's stderr
+    (the assertion's message, or the exception that ended it), or None when it did not fail."""
+    m = re.search(rf"^(FAIL|ERROR): {re.escape(name)} .*?\n(.*?)(?=^={{20,}}$|^-{{20,}}\nRan |\Z)", err, re.M | re.S)
+    if not m:
+        return None
+    lines = [ln for ln in m.group(2).splitlines() if ln.strip() and not ln.startswith("-" * 20)]
+    return m.group(1), (lines[-1].strip() if lines else "")
+
+
+def ending(err, name, rc):
+    """One line saying how the named test ended, for the control report."""
+    end = last_line(err, name)
+    if end:
+        return f"{end[0]}: {end[1]}"
+    if rc == 0:
+        return "passed"
+    tail = [ln for ln in err.split("\n----------------------------------------------------------------------\nRan ")[0].splitlines() if ln.strip()]
+    return "did not reach its assertion: " + (tail[-1].strip() if tail else "no output")
 
 
 def run_tests(root, tests):
@@ -179,10 +197,18 @@ def main():
                 continue
             with open(path, "w") as f:
                 f.write(clean.replace(old, new))
-            # every listed test on its own: one of them failing does not count for the others
-            still = [x for x in tests if not (lambda r: r[0] != 0 and ("FAIL:" in r[1] or "ERROR:" in r[1]))(run_tests(root, [x]))]
+            # every listed test on its own: one of them failing does not count for the others. It must
+            # FAIL by its assertion; a test that ends in ERROR has not failed as it must.
+            still, ends = [], []
+            for x in tests:
+                rc, err = run_tests(root, [x])
+                end = last_line(err, x.rsplit(".", 1)[1])
+                if rc == 0 or end is None or end[0] != "FAIL":
+                    still.append(x)
+                ends.append(f"    {x}: {ending(err, x.rsplit('.', 1)[1], rc)}")
             failed = not still
-            print(f"{'fails as it must' if failed else 'STILL PASSES ' + ', '.join(still)}  {name}  ({', '.join(tests)})")
+            print(f"{'fails as it must' if failed else 'DOES NOT FAIL AS IT MUST: ' + ', '.join(still)}  {name}")
+            print("\n".join(ends))
             bad += 0 if failed else 1
         with open(path, "w") as f:
             f.write(clean)
