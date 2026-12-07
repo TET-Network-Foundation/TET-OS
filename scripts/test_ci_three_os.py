@@ -27,6 +27,9 @@ TESTS = [
     "prep/demos/robot-sim/encounter/test_encounter.py",
 ]
 NOT_WINDOWS = "runner.os != 'Windows'"
+GATE = "needs.gate.outputs.code == 'true'"
+# Exactly these two conditions; a substring test would let `... && false` through.
+WORK_IFS = {GATE, f"{GATE} && {NOT_WINDOWS}"}
 
 
 class ThreeOs(unittest.TestCase):
@@ -62,6 +65,7 @@ class ThreeOs(unittest.TestCase):
             mine = [s for s in self.steps if t in s.get("run", "")]
             self.assertEqual(len(mine), 1, f"{t}: expected one step, found {len(mine)}")
             cond = mine[0].get("if", "")
+            self.assertIn(cond, WORK_IFS, f"{t}: condition {cond!r} is not the gate, or the gate and the Windows exclusion")
             if NOT_WINDOWS in cond:
                 self.assertIn(mine[0]["name"], listed, f"{t} skips Windows but is not on NOT_ON_WINDOWS")
             else:
