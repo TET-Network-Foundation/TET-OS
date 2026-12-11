@@ -432,7 +432,7 @@ jobs:
       # job. No new job, so the five required check names stay exactly as the ruleset lists them.
       - if: needs.gate.outputs.code == 'true'
         name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
 
@@ -667,7 +667,7 @@ jobs:
       # still saves both afterwards (only when its key missed), and later runs restore that cache.
       - if: needs.gate.outputs.code == 'true'
         name: Install Node 22 (for the site run guard's R11)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -724,7 +724,7 @@ jobs:
 
       - if: needs.gate.outputs.code == 'true'
         name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
@@ -1309,7 +1309,7 @@ jobs:
 
       - if: needs.gate.outputs.code == 'true'
         name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
 
