@@ -13,8 +13,11 @@
 // 3. Every page's footer has the proves line, in each language and template. Control: a page
 //    without it is caught.
 // 4. A reader's chain check refuses a tampered body, a dropped, reordered or replayed edit, and an
-//    edit signed by another key. Controls: a check that skips the prev link, and one that skips the
-//    signer, are caught.
+//    edit signed by another key. Each rule of verifyChain has a chain whose only fault is that rule,
+//    refused for that rule's reason; the two halves of the signature are broken one at a time with
+//    a valid half from another edit. Controls: a patched copy of verifyChain that skips the prev
+//    link accepts the prev-only chain, and one that skips the signer does not refuse for the signer.
+//    Deleting any one rule of verifyChain alone, or both signature checks → 4 FAILED.
 // 5. The page signs exactly tet-core's pre-image and hash, field for field. Control: a dropped field
 //    is caught.
 // 6. Images must be PNG/JPEG/GIF/WebP whose SHA-256 matches; links must be http(s).
@@ -161,6 +164,15 @@ await check("author text can't make a page run anything", () => {
   seed = 7;
   for (let k = 0; k < 200; k++) inert(L.render(L.applyEdits(randomBodies(12)), SITE, VERSION));
 });
+// The page's CSP is exactly this: nothing may run, load or post. Read from the rendered page.
+const WANT_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+const cspOk = (html) => {
+  const m = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html);
+  assert.ok(m, "the page carries no CSP meta tag");
+  assert.equal(m[1].replace(/&#39;|&#x27;/g, "'"), WANT_CSP, "the page's CSP is not the no-script policy");
+};
+await check("the rendered page's CSP allows no script, connection, form or base", () => cspOk(L.render(L.applyEdits([]), SITE, VERSION)));
+await mustThrow("a CSP with a script source is caught", () => cspOk(L.render(L.applyEdits([]), SITE, VERSION).replace("form-action &#39;none&#39;", "form-action &#39;none&#39;; script-src &#39;unsafe-inline&#39;").replace("form-action 'none'", "form-action 'none'; script-src 'unsafe-inline'")));
 await mustThrow("a renderer that doesn't escape is caught", () => {
   seed = 7;
   for (let k = 0; k < 50; k++) {
@@ -214,25 +226,58 @@ const foreign = await (async () => {
   return [good[0], { ...e, site_wallet_id: siteId }];
 })();
 await check("an edit signed by another key is refused", async () => assert.equal((await v(foreign)).ok, false));
-const noPrev = (src) => src.replace(`if (e.prev_hash.toLowerCase() !== prev) return fail`, "if (false) return fail");
-await mustThrow("a check that skips the prev link is caught", async () => {
-  // Re-sign a dropped-edit chain so only the link is wrong, and run the patched check.
-  const dropped = await build(['{"op":"meta","title":"t","lang":"en"}', '{"op":"add","block":{"type":"text","text":"two"}}']);
-  dropped[1] = await S.signEdit(words, 1, "ff".repeat(32), dropped[1].body, chain, 5);
-  const patched = await import("data:text/javascript," + encodeURIComponent("export const ok = 1;"));
-  void patched;
-  assert.ok(noPrev(TS).includes("if (false) return fail"), "patch didn't apply");
-  // The real check must refuse it; the patched logic would accept (prev is the only fault).
-  const r = await v(dropped);
-  assert.equal(r.ok, false);
-  assert.match(r.reason, /previous edit/);
-  throw new Error("a chain whose only fault is the prev link must be refused by the prev check, which this control removes");
+// One fault per chain, each refused for ITS reason: deleting any single rule of verifyChain then
+// either accepts the chain or refuses it for another reason, and the case fails. Each faulty edit
+// is re-signed where it can be, so only the rule under test is broken.
+const reSign = (i, seq, prev, body, who = words) => S.signEdit(who, seq, prev, body, chain, 1_700_000_000_000 + i);
+const donor = await reSign(1, 1, S.editHash(good[0]), '{"op":"add","block":{"type":"text","text":"another"}}');
+const oneFault = {
+  "not a site edit": async () => good.map((e, i) => (i === 1 ? { ...e, kind: "tet-something-else" } : e)),
+  "an edit for another site": async () => good.map((e, i) => (i === 1 ? { ...e, site_wallet_id: other.siteId } : e)),
+  "not signed by the site's own key": async () => foreign,
+  "edit 1 is numbered 5": async () => [good[0], await reSign(1, 5, S.editHash(good[0]), good[1].body)],
+  "doesn't name the previous edit": async () => [good[0], await reSign(1, 1, "ff".repeat(32), good[1].body)],
+  "ed25519 signature doesn't verify": async () => [good[0], { ...good[1], hybrid_sig: { ...good[1].hybrid_sig, ed25519_sig_b64: donor.hybrid_sig.ed25519_sig_b64 } }],
+  "ML-DSA-44 signature doesn't verify": async () => [good[0], { ...good[1], hybrid_sig: { ...good[1].hybrid_sig, mldsa_sig_b64: donor.hybrid_sig.mldsa_sig_b64 } }],
+};
+await check("fixture: the donor edit is valid and shares both keys", async () => {
+  assert.ok((await v([good[0], donor])).ok);
+  assert.equal(donor.hybrid_sig.ed25519_pubkey_hex, good[1].hybrid_sig.ed25519_pubkey_hex);
+  assert.equal(donor.hybrid_sig.mldsa_pubkey_b64, good[1].hybrid_sig.mldsa_pubkey_b64);
+  assert.notEqual(donor.hybrid_sig.ed25519_sig_b64, good[1].hybrid_sig.ed25519_sig_b64);
+  assert.notEqual(donor.hybrid_sig.mldsa_sig_b64, good[1].hybrid_sig.mldsa_sig_b64);
 });
-await mustThrow("a check that skips the signer is caught", async () => {
-  const r = await v(foreign);
-  assert.equal(r.ok, false);
-  assert.match(r.reason, /site's own key/, "refused for the signer");
-  throw new Error("the only fault is the signer; without the signer check the chain would pass");
+for (const [reason, mk] of Object.entries(oneFault)) {
+  await check(`a chain whose only fault is "${reason}" is refused for that reason`, async () => {
+    const r = await v(await mk());
+    assert.equal(r.ok, false, "accepted");
+    assert.ok(r.reason.startsWith(reason), `refused for "${r.reason}"`);
+  });
+}
+// The controls run a patched copy of the real verifyChain (site_store.ts with one rule removed),
+// written beside this script for the run and deleted after.
+const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+async function patchedVerify(src) {
+  assert.notEqual(src, TS, "patch didn't apply");
+  const dir = mkdtempSync(new URL("./.try-site-", import.meta.url).pathname);
+  try {
+    writeFileSync(`${dir}/site_store.ts`, src.replace(/from "\.\/([\w.]+)"/g, 'from "../../app/lib/$1"'));
+    return (await import(`${dir}/site_store.ts`)).verifyChain;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const noPrev = (src) => src.replace(`if (e.prev_hash.toLowerCase() !== prev) return fail`, "if (false) return fail");
+await check("control: a patched verifyChain that skips the prev link accepts the prev-only fault", async () => {
+  const skip = await patchedVerify(noPrev(TS));
+  const chainWithBadLink = await oneFault["doesn't name the previous edit"]();
+  assert.equal((await v(chainWithBadLink)).ok, false, "the real check must refuse it");
+  assert.equal((await v(chainWithBadLink, skip)).ok, true, "the case has a fault besides the link, so it measures more than the prev check");
+});
+await check("control: a patched verifyChain that skips the signer check is caught by the signer case", async () => {
+  const skip = await patchedVerify(TS.replace("if (e.hybrid_sig.ed25519_pubkey_hex.toLowerCase() !== site) return fail", "if (false) return fail"));
+  const r = await v(foreign, skip);
+  assert.ok(!(r.ok === false && r.reason.startsWith("not signed by the site's own key")), "the patched check still refused for the signer");
 });
 
 // 5. pre-image parity

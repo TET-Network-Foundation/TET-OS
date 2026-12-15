@@ -11,7 +11,8 @@ already carried `if: always()` was given a second `if:` for the new gate. The lo
 the file was fine. A validator that accepts what the server rejects is not validating.
 
 Also checks the things that broke CI in this repository before:
-  * no concurrency group built from `github.workflow` — two workflows sharing a name then share the
+  * no concurrency group built from `github.workflow`, at workflow or job level, in either form
+    (`concurrency: <group>` or `concurrency: {group: …}`) — two workflows sharing a name then share the
     group and cancel each other (that is how a no-op mirror killed the real run and reported its
     check names green)
   * no two workflow files sharing a `name:`, for the same reason
@@ -49,7 +50,37 @@ StrictLoader.add_constructor(
 )
 
 
+def concurrency_groups(doc) -> list[tuple[str, str]]:
+    """Every concurrency group in a workflow: the workflow's and each job's, in both of GitHub's
+    forms (`concurrency: <group>` and `concurrency: {group: <group>}`)."""
+    def group_of(c):
+        if isinstance(c, dict):
+            c = c.get("group")
+        return c if isinstance(c, str) else None
+    out = [("workflow", group_of(doc.get("concurrency")))]
+    jobs = doc.get("jobs") or {}
+    if isinstance(jobs, dict):
+        out += [(f"job {j!r}", group_of(job.get("concurrency"))) for j, job in jobs.items() if isinstance(job, dict)]
+    return [(w, g) for w, g in out if g is not None]
+
+
+def self_check() -> None:
+    """The rule must refuse each form it names, or this lint passes for the wrong reason."""
+    bad = {
+        "workflow, map form": {"concurrency": {"group": "${{ github.workflow }}-${{ github.ref }}"}},
+        "workflow, string form": {"concurrency": "${{ github.workflow }}-${{ github.ref }}"},
+        "job, map form": {"jobs": {"gate": {"concurrency": {"group": "${{ github.workflow }}-gate"}}}},
+        "job, string form": {"jobs": {"gate": {"concurrency": "${{ github.workflow }}-gate"}}},
+    }
+    for what, doc in bad.items():
+        if not any("github.workflow" in g for _, g in concurrency_groups(doc)):
+            raise SystemExit(f"lint_workflows self-check: a github.workflow group in the {what} is not seen")
+    if concurrency_groups({"concurrency": {"group": "ci-literal"}, "jobs": {"a": {}}}) != [("workflow", "ci-literal")]:
+        raise SystemExit("lint_workflows self-check: a literal group is misread")
+
+
 def main(argv: list[str]) -> int:
+    self_check()
     root = pathlib.Path(argv[1] if len(argv) > 1 else ".github/workflows")
     files = sorted(p for p in root.glob("*.yml")) + sorted(p for p in root.glob("*.yaml"))
     if not files:
@@ -78,15 +109,14 @@ def main(argv: list[str]) -> int:
         elif isinstance(name, str):
             names[name] = path
 
-        group = (doc.get("concurrency") or {})
-        group = group.get("group") if isinstance(group, dict) else None
-        if isinstance(group, str) and "github.workflow" in group:
-            print(
-                f"FAIL {path}: concurrency group {group!r} is built from github.workflow. "
-                "Use a literal: a second workflow with the same name would cancel this one.",
-                file=sys.stderr,
-            )
-            failures += 1
+        for where, group in concurrency_groups(doc):
+            if "github.workflow" in group:
+                print(
+                    f"FAIL {path}: {where} concurrency group {group!r} is built from github.workflow. "
+                    "Use a literal: a second workflow with the same name would cancel this one.",
+                    file=sys.stderr,
+                )
+                failures += 1
 
         jobs = doc.get("jobs") or {}
         print(f"ok   {path}  name={name!r} jobs={list(jobs)}")

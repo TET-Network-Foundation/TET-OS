@@ -88,6 +88,8 @@ await check("SECURITY: no owner unless the manifest verifies and names both sign
   cases.push(["signed by another key", { ...base, sender: other.ed, signer: { edHex: other.ed, mldsaPubB64: other.ml } }, /different key/]);
   // Same Ed25519 key, another ML-DSA key: half a match is no match.
   cases.push(["another ML-DSA key", { ...base, signer: { ...base.signer, mldsaPubB64: other.ml } }, /different key/]);
+  // Same ML-DSA key, another Ed25519 key: the other half alone.
+  cases.push(["another Ed25519 key", { ...base, sender: other.ed, signer: { ...base.signer, edHex: other.ed } }, /different key/]);
   const altered = clone(base.manifest);
   altered.capabilities = [...altered.capabilities, "spend"];
   cases.push(["a manifest altered after signing", { ...base, manifest: altered }, /does not verify/]);

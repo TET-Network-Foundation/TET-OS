@@ -1,6 +1,8 @@
 // Verify without TET, Level 2 (app/lib/chain_verify.mjs), on a real export from a node
 // (scripts/fixtures/chain_export_v1.json, made by try_chain_verify_e2e.mjs). The untouched export
-// verifies; each tampering is caught with its own reason (each is a negative control).
+// verifies; each tampering is caught with its own reason (each is a negative control). Each half
+// of the hybrid signature is broken alone (a valid half from another transaction): the control
+// `!ed || !pq` -> `!ed`, and -> `!pq`, FAILED.
 import { register } from "node:module";
 import assert from "node:assert/strict";
 register("./lib/ts_hooks.mjs", import.meta.url);
@@ -70,6 +72,55 @@ await check("control: an export from another chain is refused", async () => {
 await check("control: a stamp not in the export is reported", async () => {
   await refused(exported, /isn't in this export/, { stamp: { ...stamp, txHash: "0x" + "33".repeat(32) } });
 });
+// Hybrid check, one half at a time. The fixture's signer key is not here, so the stamp's
+// transaction is re-signed with a test wallet (and the export re-linked), twice with different
+// fees: two valid transactions by one signer. Swapping in one half of the other one makes exactly
+// one half wrong, so only a check of that half can refuse it.
+{
+  const { mnemonicToTetEd25519Keypair, signTetEd25519 } = await import("../app/lib/ed25519_tet.ts");
+  const { mldsa44KeypairFromMnemonic, mldsa44SignDeterministic } = await import("../app/lib/pqc.ts");
+  const { bytesToB64 } = await import("../app/lib/encoding.ts");
+  const WORDS = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+  const edk = mnemonicToTetEd25519Keypair(WORDS);
+  const pqk = await mldsa44KeypairFromMnemonic(WORDS);
+  const hexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  const resigned = async (fee) => {
+    const e = copy();
+    const i = si(e);
+    const tx = { ...JSON.parse(e.blocks[0].txs[i].tx_json), from_wallet: edk.walletIdHex, fee_micro: fee };
+    const t = { ed25519_pubkey_hex: edk.walletIdHex, mldsa_pubkey_b64: pqk.pubkey_b64, tx_json: JSON.stringify(tx) };
+    const pre = cv.txPreimage(chain, t);
+    t.ed25519_sig_b64 = bytesToB64(await signTetEd25519(edk.secretKey, pre));
+    t.mldsa_sig_b64 = await mldsa44SignDeterministic(pqk.keypair_b64, pre);
+    e.blocks[0].txs[i] = t;
+    e.blocks[0].tx_hashes[i] = "0x" + hexOf(await sha256(pre));
+    for (let k = 0; k < e.blocks.length; k++) {
+      if (k > 0) e.blocks[k].parent_block_id = e.blocks[k - 1].block_id;
+      e.blocks[k].block_id = await cv.blockIdOf(e.blocks[k], sha256);
+    }
+    return { e, i, txHash: e.blocks[0].tx_hashes[i] };
+  };
+  const one = await resigned(1);
+  const two = await resigned(2);
+  const runAt = (x) => run(x.e, { stamp: { ...stamp, txHash: x.txHash } });
+  await check("fixture: both re-signed exports verify, by one signer, with different signatures", async () => {
+    for (const x of [one, two]) assert.ok((await runAt(x)).ok, (await runAt(x)).reason);
+    const [a, b] = [one.e.blocks[0].txs[one.i], two.e.blocks[0].txs[two.i]];
+    assert.equal(a.ed25519_pubkey_hex, b.ed25519_pubkey_hex);
+    assert.equal(a.mldsa_pubkey_b64, b.mldsa_pubkey_b64);
+    assert.notEqual(a.ed25519_sig_b64, b.ed25519_sig_b64);
+    assert.notEqual(a.mldsa_sig_b64, b.mldsa_sig_b64);
+  });
+  for (const half of ["ed25519_sig_b64", "mldsa_sig_b64"]) {
+    await check(`control: a valid ${half.startsWith("ed") ? "Ed25519" : "ML-DSA"} half from another transaction is caught`, async () => {
+      const e = JSON.parse(JSON.stringify(one.e));
+      e.blocks[0].txs[one.i][half] = two.e.blocks[0].txs[two.i][half];
+      const r = await run(e, { stamp: { ...stamp, txHash: one.txHash } });
+      assert.equal(r.ok, false, "accepted");
+      assert.match(r.reason, /signatures don't verify/);
+    });
+  }
+}
 // The built offline CLI (public/verify/tet-verify.mjs) runs Level 2 the same way.
 {
   const { execFileSync } = await import("node:child_process");

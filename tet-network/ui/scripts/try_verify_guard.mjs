@@ -11,7 +11,9 @@
 // 1. Step 1 passes only for the exact bytes, on the verifier's chain, with both signatures, at
 //    ML-DSA-44, from a well-formed envelope.
 // 2. Step 2 passes only for a manifest that verifies like tet-core's and vouches for the key that
-//    signed; a correctly signed manifest naming another owner, another key, or expired, fails.
+//    signed; a correctly signed manifest naming another owner, another key, or expired, fails. Each
+//    half of the owner's signature is broken alone (a valid half from another manifest by the same
+//    owner): either half's check removed alone FAILED.
 // 3. Step 3 passes only when the pin names this key.
 // 4. Without a manifest or a pin, the verdict stops at step 1.
 
@@ -149,7 +151,19 @@ await check("SECURITY: step 2 fails for a forged owner, another key, an altered 
   altered.capabilities = [...altered.capabilities, "spend"];
   const automatedFlip = clone(manDoc.manifest);
   automatedFlip.declared_automated = false;
+  // One half at a time: a VALID half from another manifest by the same owner, so exactly one half
+  // is wrong and only a check of that half can refuse it.
+  assert.equal(forOther.hybrid_sig.ed25519_pubkey_hex, manDoc.manifest.hybrid_sig.ed25519_pubkey_hex, "fixture: same owner Ed25519 key");
+  assert.equal(forOther.hybrid_sig.mldsa_pubkey_b64, manDoc.manifest.hybrid_sig.mldsa_pubkey_b64, "fixture: same owner ML-DSA key");
+  assert.notEqual(forOther.hybrid_sig.ed25519_sig_b64, manDoc.manifest.hybrid_sig.ed25519_sig_b64, "fixture: different Ed25519 signature");
+  assert.notEqual(forOther.hybrid_sig.mldsa_sig_b64, manDoc.manifest.hybrid_sig.mldsa_sig_b64, "fixture: different ML-DSA signature");
+  const edSwapped = clone(manDoc.manifest);
+  edSwapped.hybrid_sig.ed25519_sig_b64 = forOther.hybrid_sig.ed25519_sig_b64;
+  const pqSwapped = clone(manDoc.manifest);
+  pqSwapped.hybrid_sig.mldsa_sig_b64 = forOther.hybrid_sig.mldsa_sig_b64;
   const cases = [
+    ["the owner's Ed25519 half taken from another valid manifest", edSwapped, NOW, /owner's ed25519 signature does not verify/],
+    ["the owner's ML-DSA half taken from another valid manifest", pqSwapped, NOW, /owner's ml-dsa-44 signature does not verify/],
     ["a manifest signed by B naming A as owner", await signedByBNamingA(), NOW, /not signed by the owner it names/],
     ["a valid manifest for another agent key", forOther, NOW, /different key/],
     ["a capability added after signing", altered, NOW, /does not verify/],

@@ -12,7 +12,10 @@
 // 6. SECURITY: no page encrypts to keys fetched with the raw getTmailKeys (only trustedKeysFor).
 // Negative controls (run by hand, recorded in the commit): verifyKeyRegistration skipping the
 // signature checks → 1 and 2 FAILED; verifyEnvelopeSender returning "verified" for any signer →
-// 4 FAILED.
+// 4 FAILED; each half of every hybrid check dropped alone (`ed && pq` to `ed`, and to `pq`) → 7 and 8
+// FAILED.
+// 7. SECURITY: a registration carrying one valid half from another registration is refused, per half.
+// 8. SECURITY: a message or file carrying one valid half from another one is refused, per half.
 
 import { register } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -136,6 +139,50 @@ await check("SECURITY: a forged sender is refused (message and file)", async () 
   ff.sender_wallet_id = A.id;
   ff.hybrid_sig.ed25519_pubkey_hex = A.id;
   assert.equal(await kt.verifyFileSender(ff, BASE), "forged");
+});
+
+// Hybrid check, one half at a time: each case carries a VALID signature half from another
+// message by the same signer, so exactly one half is wrong and only a check of that half refuses it.
+function swappedHalves(good, other) {
+  assert.equal(other.hybrid_sig.ed25519_pubkey_hex, good.hybrid_sig.ed25519_pubkey_hex, "fixture: same Ed25519 signer");
+  assert.equal(other.hybrid_sig.mldsa_pubkey_b64, good.hybrid_sig.mldsa_pubkey_b64, "fixture: same ML-DSA key");
+  assert.notEqual(other.hybrid_sig.ed25519_sig_b64, good.hybrid_sig.ed25519_sig_b64, "fixture: different Ed25519 signature");
+  assert.notEqual(other.hybrid_sig.mldsa_sig_b64, good.hybrid_sig.mldsa_sig_b64, "fixture: different ML-DSA signature");
+  const edWrong = clone(good);
+  edWrong.hybrid_sig.ed25519_sig_b64 = other.hybrid_sig.ed25519_sig_b64;
+  const pqWrong = clone(good);
+  pqWrong.hybrid_sig.mldsa_sig_b64 = other.hybrid_sig.mldsa_sig_b64;
+  return { edWrong, pqWrong };
+}
+
+await check("SECURITY: a registration with one valid half from another registration is refused (each half alone)", async () => {
+  await activateTryWallet(WORDS_A);
+  const other = await buildTmailKeyRegistrationV1({ x25519_pub: B.keys.x25519_pub, mlkem_pub: B.keys.mlkem_pub, baseUrl: BASE });
+  served.set(A.id, other);
+  assert.equal((await kt.trustedKeysFor(BASE, A.id)).ok, true, "fixture: the other registration is itself valid");
+  const { edWrong, pqWrong } = swappedHalves(A.reg, other);
+  assert.deepEqual(await kt.verifyKeyRegistration(edWrong, A.id, BASE), { ok: false, reason: "not_theirs" }, "a wrong Ed25519 half was trusted");
+  assert.deepEqual(await kt.verifyKeyRegistration(pqWrong, A.id, BASE), { ok: false, reason: "not_theirs" }, "a wrong ML-DSA half was trusted");
+  served.set(A.id, A.reg);
+});
+
+await check("SECURITY: a sender with one valid half from another envelope is refused (message and file, each half alone)", async () => {
+  served.set(A.id, A.reg);
+  await activateTryWallet(WORDS_B);
+  const mk = (t) => buildTmailEnvelopeV1({ senderWalletId: B.id, receiverWalletId: A.id, plaintextUtf8: t, receiverX25519Pub: A.keys.x25519_pub, receiverMlkemPub: A.keys.mlkem_pub, baseUrl: BASE });
+  const env = await mk("one");
+  const other = await mk("two");
+  assert.equal(await kt.verifyEnvelopeSender(other, BASE), "verified", "fixture: the other envelope is itself valid");
+  let s = swappedHalves(env, other);
+  assert.equal(await kt.verifyEnvelopeSender(s.edWrong, BASE), "forged", "a message with a wrong Ed25519 half kept its sender");
+  assert.equal(await kt.verifyEnvelopeSender(s.pqWrong, BASE), "forged", "a message with a wrong ML-DSA half kept its sender");
+  const mf = (b) => buildFileEnvelopeV1({ senderWalletId: B.id, receiverWalletId: A.id, fileBytes: new Uint8Array(b), filename: "a.txt", mimeType: "text/plain", receiverX25519Pub: A.keys.x25519_pub, receiverMlkemPub: A.keys.mlkem_pub, baseUrl: BASE });
+  const f1 = (await mf([1, 2, 3])).envelope;
+  const f2 = (await mf([4, 5, 6])).envelope;
+  assert.equal(await kt.verifyFileSender(f2, BASE), "verified", "fixture: the other file is itself valid");
+  s = swappedHalves(f1, f2);
+  assert.equal(await kt.verifyFileSender(s.edWrong, BASE), "forged", "a file with a wrong Ed25519 half kept its sender");
+  assert.equal(await kt.verifyFileSender(s.pqWrong, BASE), "forged", "a file with a wrong ML-DSA half kept its sender");
 });
 
 await check("the safety number matches on both sides and changes with either key", async () => {

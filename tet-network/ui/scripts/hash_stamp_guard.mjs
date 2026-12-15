@@ -102,6 +102,17 @@ await check("control: a record is hash-only, a .sig.json isn't", async () => {
   assert.equal(isHashOnlyRecord(sigJsonBytes(await signContent(image, "image/png", chain))), false);
   assert.equal(isHashOnlyRecord(new TextEncoder().encode("not json")), false);
 });
+await check("a record that breaks exactly one hash-only rule is not hash-only (type, then size)", async () => {
+  const env = JSON.parse(new TextDecoder().decode(rec.bytes));
+  const enc = (o) => new TextEncoder().encode(JSON.stringify(o));
+  assert.equal(isHashOnlyRecord(enc(env)), true, "fixture: the re-encoded record is hash-only");
+  // 32 bytes, but another type: content of any kind can be 32 bytes.
+  assert.equal(isHashOnlyRecord(enc({ ...env, payloadType: "text/plain" })), false, "a 32-byte payload of another type passed");
+  // The right type, but a payload that is not 32 bytes.
+  const b64 = (n) => Buffer.from(new Uint8Array(n).fill(7)).toString("base64");
+  assert.equal(isHashOnlyRecord(enc({ ...env, payload: b64(33) })), false, "a 33-byte payload passed");
+  assert.equal(isHashOnlyRecord(enc({ ...env, payload: b64(31) })), false, "a 31-byte payload passed");
+});
 
 await check("the receipt and the anchor link name the mined fee and the record's own bytes", async () => {
   const { seen, deps } = recorder();

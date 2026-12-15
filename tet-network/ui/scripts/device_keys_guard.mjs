@@ -6,9 +6,12 @@
 //    character, runs like "abcdefgh", and short ones without three kinds of character. Reasonable
 //    ones (a few words; 12+ characters; mixed short ones) are accepted.
 // 2. Auto-lock: only an ID this device remembers, and only after 15 minutes without input.
-// 3. The provider wires it: it listens for input and calls forget() when shouldAutoLock says so.
+// 3. The provider wires it: it listens for input and calls forget() when shouldAutoLock says so,
+//    checked at least once a minute.
+// 4. rememberKey itself refuses a weak passphrase and stores nothing (a strong one is stored).
 // Negative controls (run by hand, recorded in the commit): passphraseProblem always null → 1 FAILED;
-// shouldAutoLock ignoring `lockable` → 2 FAILED.
+// shouldAutoLock ignoring `lockable` → 2 FAILED; rememberKey ignoring passphraseProblem → 4 FAILED;
+// the tick at 30_000_000_000 ms → 3 FAILED.
 
 import { register } from "node:module";
 import { readFileSync } from "node:fs";
@@ -23,6 +26,15 @@ const body = /export function shouldAutoLock\(o: \{ lockable: boolean; idleMs: n
 const shouldAutoLock = new Function("o", "AUTO_LOCK_MS", body);
 
 let failed = 0;
+async function checkAsync(name, fn) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
 function check(name, fn) {
   try {
     fn();
@@ -40,6 +52,23 @@ check("SECURITY: weak device passwords are refused; reasonable ones accepted", (
     assert.equal(ds.passphraseProblem(ok), null, `refused: ${ok}`);
   }
 });
+// rememberKey itself, on a fake localStorage: the weak-password rule must hold where the key is
+// stored, not only in passphraseProblem. A strong passphrase is stored, so the refusal is not the
+// store being missing.
+const saved = new Map();
+globalThis.window = { localStorage: { setItem: (k, v) => saved.set(k, v), getItem: (k) => saved.get(k) ?? null, removeItem: (k) => saved.delete(k) } };
+const WORDS = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+await checkAsync("SECURITY: rememberKey refuses a weak passphrase and stores nothing", async () => {
+  for (const weak of ["password123", "aaaaaaaaaaaa", "tetnetwork2026"]) {
+    saved.clear();
+    await assert.rejects(ds.rememberKey(WORDS, weak, ds.KDF_ITERATIONS_MIN), /weak passphrase/, `stored under: ${weak}`);
+    assert.equal(saved.size, 0, `something was stored under: ${weak}`);
+  }
+  saved.clear();
+  await ds.rememberKey(WORDS, "correct horse battery", ds.KDF_ITERATIONS_MIN);
+  assert.ok(saved.get(ds.VAULT_KEY), "a strong passphrase was not stored: the store is not wired");
+  saved.clear();
+});
 check("auto-lock: only a remembered ID, only after 15 minutes idle", () => {
   assert.equal(AUTO_LOCK_MS, 15 * 60_000);
   assert.equal(shouldAutoLock({ lockable: true, idleMs: 15 * 60_000 }, AUTO_LOCK_MS), true);
@@ -49,6 +78,11 @@ check("auto-lock: only a remembered ID, only after 15 minutes idle", () => {
 check("the provider listens for input and locks with forget()", () => {
   assert.match(src, /addEventListener\(e, seen/);
   assert.match(src, /if \(shouldAutoLock\(\{ lockable: lockable\.current, idleMs: Date\.now\(\) - last \}\)\) forget\(\);/);
+  // The check must run often enough to lock near 15 minutes, not once in days.
+  const tick = /if \(shouldAutoLock\(\{ lockable: lockable\.current, idleMs: Date\.now\(\) - last \}\)\) forget\(\);\n\s*\}, ([\d_]+)\);/.exec(src);
+  assert.ok(tick, "the auto-lock tick's interval was not found");
+  const every = Number(tick[1].replace(/_/g, ""));
+  assert.ok(every > 0 && every <= 60_000, `the auto-lock check runs every ${every} ms`);
   const cont = readFileSync(new URL("../app/try/ContinueBlock.tsx", import.meta.url), "utf8");
   assert.equal((cont.match(/noteRemembered\(\);/g) ?? []).length, 2, "noteRemembered after open and after remember");
 });

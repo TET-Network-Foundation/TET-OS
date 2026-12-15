@@ -68,11 +68,52 @@ PY
     exit 1
   fi
 
+  # … and when exactly ONE signature half is wrong. Each envelope carries a VALID half taken from
+  # another case (same signer, other bytes), once per half: breaking the payload breaks both halves
+  # at once, so only these cases tell a verify that checks both halves from one that checks either.
+  python3 - "$FIXTURE" "$i" "$WORK" <<'PY'
+import json, sys
+fixture, i, work = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+cases = json.load(open(fixture, encoding="utf-8"))["cases"]
+if len(cases) < 2:
+    sys.exit("fixture needs two cases for the swapped-half check")
+mine, donor = cases[i]["envelope"], cases[(i + 1) % len(cases)]["envelope"]
+def half(env, prefix):
+    s = [x for x in env["signatures"] if x["keyid"].startswith(prefix)]
+    assert len(s) == 1, prefix
+    return s[0]
+assert mine["tet"] == donor["tet"], "the donor case has another signer"
+for prefix, name in (("tet-ed25519:", "ed25519"), ("tet-mldsa44:", "mldsa44")):
+    assert half(mine, prefix)["keyid"] == half(donor, prefix)["keyid"]
+    assert half(mine, prefix)["sig"] != half(donor, prefix)["sig"], "the donor signed the same bytes"
+    env = json.loads(json.dumps(mine))
+    half(env, prefix)["sig"] = half(donor, prefix)["sig"]
+    json.dump(env, open(f"{work}/swap_{name}.sig.json", "w"))
+PY
+  for half in ed25519 mldsa44; do
+    case "$half" in
+      ed25519) want="ed25519 signature verification failed" ;;
+      mldsa44) want="ml-dsa-44 signature verification failed" ;;
+    esac
+    if out=$("$CLI" agent verify --sig "$WORK/swap_$half.sig.json" --payload "$WORK/payload.bin" 2>&1); then
+      echo "case $i: verify returned 0 with the $half half taken from another case" >&2
+      exit 1
+    fi
+    line=$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep '^FAIL' || true)
+    case "$line" in
+      "FAIL       : $want"*) ;;
+      *) echo "case $i: the swapped $half half was refused, but not for its own reason" >&2
+         echo "  want: FAIL       : $want" >&2
+         echo "  got:  ${line:-<no FAIL line>}" >&2
+         exit 1 ;;
+    esac
+  done
+
   checked=$((checked + 1))
 done
 
 [ "$checked" -eq "$COUNT" ] || { echo "checked $checked of $COUNT cases" >&2; exit 1; }
-echo "ok: $checked cases signed, verified and byte-compared across tet-agent-sdk and tet-cli"
+echo "ok: $checked cases signed, verified and byte-compared across tet-agent-sdk and tet-cli; each half swapped alone is refused"
 
 # A record cut down to one signature half must be refused, for a reason that is about the half that
 # was cut. tet-core/src/testdata/agent_halves_v1.json is one record signed by this same `agent

@@ -10,7 +10,10 @@
 //    outsider are refused.
 // 3. The honest path works both ways: sealed by the voucher, opened by the member.
 // Negative controls (run by hand, recorded in the commit): sealKeyTo using the raw key lookup →
-// 1 FAILED; openSealedKey without the allowed-sender check → 2 FAILED.
+// 1 FAILED; openSealedKey without the allowed-sender check → 2 FAILED; either half of the hybrid
+// checks in key_trust.ts dropped alone → 4 and 5 FAILED.
+// 4. SECURITY: a member registration carrying one valid half from another registration gets nothing.
+// 5. SECURITY: a sealed key carrying one valid half from another sealed key is never opened.
 
 import { register } from "node:module";
 import assert from "node:assert/strict";
@@ -106,6 +109,55 @@ await check("SECURITY: a sealed key from a forged or unallowed sender is never o
   forged.sender_wallet_id = ids.voucher; // claims to be from the voucher; the outsider signed it
   forged.hybrid_sig.ed25519_pubkey_hex = ids.voucher;
   await assert.rejects(sh.openSealedKey(BASE, forged, boardId, [ids.member, ids.voucher]), /signature isn't its sender's/);
+});
+
+// Hybrid check, one half at a time: a VALID half taken from another message by the same signer,
+// so exactly one half is wrong and only a check of that half refuses it.
+function swappedHalves(good, other) {
+  assert.equal(other.hybrid_sig.ed25519_pubkey_hex, good.hybrid_sig.ed25519_pubkey_hex, "fixture: same Ed25519 signer");
+  assert.equal(other.hybrid_sig.mldsa_pubkey_b64, good.hybrid_sig.mldsa_pubkey_b64, "fixture: same ML-DSA key");
+  assert.notEqual(other.hybrid_sig.ed25519_sig_b64, good.hybrid_sig.ed25519_sig_b64, "fixture: different Ed25519 signature");
+  assert.notEqual(other.hybrid_sig.mldsa_sig_b64, good.hybrid_sig.mldsa_sig_b64, "fixture: different ML-DSA signature");
+  const edWrong = JSON.parse(JSON.stringify(good));
+  edWrong.hybrid_sig.ed25519_sig_b64 = other.hybrid_sig.ed25519_sig_b64;
+  const pqWrong = JSON.parse(JSON.stringify(good));
+  pqWrong.hybrid_sig.mldsa_sig_b64 = other.hybrid_sig.mldsa_sig_b64;
+  return { edWrong, pqWrong };
+}
+
+await check("SECURITY: the board key is never sealed to a registration with one half from another registration (each half alone)", async () => {
+  const honest = keys.get(ids.member);
+  await activateTryWallet(words.member);
+  const d = await deriveTmailKeysFromMnemonic(words.outsider);
+  const other = await buildTmailKeyRegistrationV1({ x25519_pub: d.x25519_pub, mlkem_pub: d.mlkem_pub, baseUrl: BASE });
+  await activateTryWallet(words.voucher);
+  keys.set(ids.member, other);
+  sealedPosted = null;
+  await sh.sealKeyTo(BASE, ids.member, board);
+  assert.ok(sealedPosted, "fixture: the other registration is itself valid");
+  const { edWrong, pqWrong } = swappedHalves(honest, other);
+  for (const [what, reg] of [["a wrong Ed25519 half", edWrong], ["a wrong ML-DSA half", pqWrong]]) {
+    keys.set(ids.member, reg);
+    sealedPosted = null;
+    await assert.rejects(sh.sealKeyTo(BASE, ids.member, board), undefined, `sealed to a registration with ${what}`);
+    assert.equal(sealedPosted, null, `${what}: something was sent`);
+  }
+  keys.set(ids.member, honest);
+});
+
+await check("SECURITY: a sealed key with one half from another sealed key is never opened (each half alone)", async () => {
+  await activateTryWallet(words.voucher);
+  sealedPosted = null;
+  await sh.sealKeyTo(BASE, ids.member, board);
+  const one = sealedPosted;
+  sealedPosted = null;
+  await sh.sealKeyTo(BASE, ids.member, board);
+  const two = sealedPosted;
+  await activateTryWallet(words.member);
+  assert.equal((await sh.openSealedKey(BASE, two, boardId, [ids.member, ids.voucher])).from, ids.voucher, "fixture: the other sealed key is itself valid");
+  const { edWrong, pqWrong } = swappedHalves(one, two);
+  await assert.rejects(sh.openSealedKey(BASE, edWrong, boardId, [ids.member, ids.voucher]), /signature isn't its sender's/, "a wrong Ed25519 half was opened");
+  await assert.rejects(sh.openSealedKey(BASE, pqWrong, boardId, [ids.member, ids.voucher]), /signature isn't its sender's/, "a wrong ML-DSA half was opened");
 });
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");

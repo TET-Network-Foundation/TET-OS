@@ -41,7 +41,9 @@ const bad = (p) => (p.label.kind === "named" ? p.label.author ?? null : null);
 check("negative control: taking the displayed author FAILS", behaviour(bad).length > 0);
 
 const panel = readFileSync(resolve(here, "../app/try/BoardPanel.tsx"), "utf8");
-const board = readFileSync(resolve(here, "../app/lib/try_board.ts"), "utf8");
+// Comments are removed, so a line kept only in a comment does not count as code.
+const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
+const board = code(readFileSync(resolve(here, "../app/lib/try_board.ts"), "utf8"));
 function sourceProblems(panelSrc, boardSrc) {
   const p = [];
   const cards = [...panelSrc.matchAll(/<IdCard\s+walletId=\{([^}]+)\}/g)].map((m) => m[1].trim());
@@ -53,11 +55,18 @@ function sourceProblems(panelSrc, boardSrc) {
   const set = boardSrc.indexOf("base.verifiedSigner =");
   if (check < 0 || set < check || !/if \(v === "verified"\) base\.verifiedSigner =/.test(boardSrc)) p.push("verifiedSigner not gated on a verified signature");
   if (!/if \(v === "forged"\) continue;/.test(boardSrc)) p.push("forged posts not dropped");
+  const sets = (boardSrc.match(/\bverifiedSigner\s*=/g) ?? []).length;
+  if (sets !== 1) p.push(`verifiedSigner is set in ${sets} places, not only after the check`);
   return p;
 }
 const sp = sourceProblems(panel, board);
 check("SECURITY: the ID card and DM use only the checked signer", sp.length === 0, sp.join("; "));
 check("negative control: the card given label.author FAILS", sourceProblems(panel.replace("<IdCard walletId={target}", "<IdCard walletId={props.post.label.author}"), board).length > 0);
+check("negative control: the forged-post drop kept only in a comment FAILS", sourceProblems(panel, code(board.replace('if (v === "forged") continue;', '// if (v === "forged") continue;'))).length > 0);
+check(
+  "negative control: a second, unconditional set of the signer FAILS",
+  sourceProblems(panel, board.replace('if (v === "verified") base.verifiedSigner =', 'base.verifiedSigner = "x";\n      if (v === "verified") base.verifiedSigner =')).length > 0,
+);
 check(
   "negative control: the signer set without the check FAILS",
   sourceProblems(panel, board.replace('if (v === "verified") base.verifiedSigner =', "base.verifiedSigner =")).length > 0,
