@@ -3,7 +3,8 @@
 Reads .github/workflows/ci.yml (job `firm-zip`) and checks:
   - the matrix is exactly macos-latest, ubuntu-latest, windows-latest, fail-fast off, one check name per OS;
   - the job has no job-level `if:` (a skipped job reports "skipped", not a pass) and no continue-on-error;
-  - tet-cli is built and tested, and every product-folder test listed below has a step;
+  - the tet-cli build and test steps are scheduled on all three systems (they carry the gate only), and every
+    product-folder and robot-sim test listed below has a step;
   - a step with an OS condition only ever drops Windows, and the set of such step names is exactly the
     NOT_ON_WINDOWS list that the job's first step prints, with no OS condition on that step.
 Run by workflow-lint.yml, which installs PyYAML. Known gap: it reads the file, it does not run it; what
@@ -56,6 +57,10 @@ class ThreeOs(unittest.TestCase):
         runs = [s.get("run", "") for s in self.steps]
         self.assertIn("cargo build -p tet-cli", runs)
         self.assertIn("cargo test -p tet-cli", runs)
+        # With every python test off Windows, these two are what the Windows leg runs: never an OS condition.
+        for s in self.steps:
+            if s.get("run") in ("cargo build -p tet-cli", "cargo test -p tet-cli"):
+                self.assertEqual(s.get("if"), GATE, f"{s.get('name')}: must run on all three systems")
 
     def test_each_product_folder_test_runs_on_all_three_or_is_listed(self):
         listed = {l.strip() for l in self.job["env"]["NOT_ON_WINDOWS"].splitlines() if l.strip()}

@@ -715,6 +715,9 @@ jobs:
       NOT_ON_WINDOWS: |
         product folder — check my computer names each missing thing and changes nothing
         product folder — the operator's one command, start to a countersigned record, each refusal named
+        simulated drone ULog — chunk-signed, each kept case refused on its chunks
+        simulated drone encounter — two-party record, each tamper shown or refused
+        product folder — the firm's zip names nobody, each kind refused with its count
     steps:
       # Runs on every system and before the gate, so the list is in every run's log.
       - name: steps not run on Windows
@@ -760,11 +763,13 @@ jobs:
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
         run: cargo test -p tet-cli
 
-      - if: needs.gate.outputs.code == 'true'
+      # Windows (predicted, not yet run there): O_NOFOLLOW, O_DIRECTORY and O_NONBLOCK at import, dir_fd, os.mkfifo, and fcntl in notebook.py.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
         name: simulated drone ULog — chunk-signed, each kept case refused on its chunks
         run: ${{ matrix.py }} prep/demos/robot-sim/px4/test_px4.py
 
-      - if: needs.gate.outputs.code == 'true'
+      # Windows (predicted, not yet run there): O_NOFOLLOW, O_DIRECTORY and O_NONBLOCK at import, dir_fd, os.mkfifo, and fcntl in notebook.py.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
         name: simulated drone encounter — two-party record, each tamper shown or refused
         run: ${{ matrix.py }} prep/demos/robot-sim/encounter/test_encounter.py
 
@@ -778,7 +783,8 @@ jobs:
         name: product folder — the operator's one command, start to a countersigned record, each refusal named
         run: ${{ matrix.py }} prep/demos/product-folder-v0/test_tet_operator.py
 
-      - if: needs.gate.outputs.code == 'true'
+      # Windows (predicted, not yet run there): expanduser reads USERPROFILE, not the HOME the test sets, and relpath raises if the checkout and home are on two drives.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
         name: product folder — the firm's zip names nobody, each kind refused with its count
         run: ${{ matrix.py }} prep/demos/product-folder-v0/test_check_zip_names_nobody.py
 
