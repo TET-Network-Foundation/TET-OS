@@ -755,7 +755,7 @@ jobs:
         run: cargo build -p tet-cli
 
       - if: needs.gate.outputs.code == 'true'
-        name: tet-cli — tests
+        name: tet-cli — test targets compile; 0 tests today
         env:
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
         run: cargo test -p tet-cli
