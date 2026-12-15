@@ -6,7 +6,15 @@ license.workspace = true
 
 [build-dependencies]
 risc0-build = "3.0.5"
+# `export-syscalls` is for Windows (MSVC). risc0-zkvm-platform's host `sys_alloc_words` calls
+# `sys_alloc_aligned`, which the crate defines on a host only with `export-syscalls`; without it the
+# symbol is an undefined extern. GNU ld and ld64 drop the unreferenced caller; MSVC's linker reports
+# LNK2019 first, so this build script did not link on windows-latest. The binaries already get the
+# feature through risc0-zkvm, on every system; build dependencies resolve their features separately,
+# so the build script needs it named here. It is on for every host, not only Windows, so that a
+# macOS or Linux `cargo tree` can show it (a cfg(windows) build dependency is matched against the
+# host). Same definition the binaries have: it panics if called, and nothing on a host calls it.
+risc0-zkvm-platform = { version = "2.2.3", default-features = false, features = ["export-syscalls"] }
 
 [package.metadata.risc0]
 methods = ["guest"]
-

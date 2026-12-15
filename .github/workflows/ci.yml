@@ -753,6 +753,11 @@ jobs:
         with:
           node-version: "20"
 
+      # Without this feature the methods build script did not link on windows-latest (LNK2019).
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli — every risc0-zkvm-platform build has export-syscalls (MSVC link)
+        run: ${{ matrix.py }} scripts/test_risc0_platform_features.py
+
       - if: needs.gate.outputs.code == 'true'
         name: tet-cli — build
         run: cargo build -p tet-cli
