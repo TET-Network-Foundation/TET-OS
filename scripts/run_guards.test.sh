@@ -8,12 +8,17 @@ unset TET_CLI   # a caller's TET_CLI would reach the runner in the throwaway rep
 # a RUN_GUARDS_TEST_INNER exported by the caller would otherwise skip that case without saying so.
 unset RUN_GUARDS_TEST_INNER
 inner=0; [ "${1:-}" = "--inner" ] && inner=1
+# A red run keeps its step's log in the temp folder; this test's red runs keep theirs in $W, which goes.
+OUTER_TMP="${TMPDIR:-/tmp}"
+kept_outside() { find "$OUTER_TMP" -maxdepth 1 -name 'run_guards.red-step-*' 2>/dev/null | wc -l | tr -d ' '; }
+kept_before=$(kept_outside)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+export TMPDIR="$W"
 mkdir -p tet-network/ui/node_modules 2>/dev/null   # the runner refuses to start without it
 # The number of cases this test must run. Each pass or flunk below is one case; a case that silently
 # stops running (an `if` that is never entered) turns the count wrong and the test red. The run with
 # --inner skips exactly one case: the one that starts it.
-CASES=34
+CASES=83
 expected=$CASES; [ "$inner" = 1 ] && expected=$((CASES - 1))
 failed=0; ran=0
 pass() { echo "ok   $1"; ran=$((ran + 1)); }
@@ -22,10 +27,11 @@ flunk() { echo "FAIL $1"; [ -n "${2:-}" ] && echo "     $2"; failed=$((failed + 
 # The runner refuses to run with untracked files, so the cases below run it in a throwaway repo
 # holding a copy of it (a developer's own untracked files can't decide them), committed and clean.
 R="$W/repo"; mkdir -p "$R/scripts" "$R/.github/workflows" "$R/tet-network/ui/node_modules"
-cp scripts/run_guards.sh "$R/scripts/"
+cp scripts/run_guards.sh scripts/run_guards.py "$R/scripts/"
+printf 'floor\t0\n' > "$R/scripts/run_guards.census"   # the throwaway repo's own census: nothing excluded
 printf 'jobs:\n' > "$R/.github/workflows/ci.yml"
-printf 'node_modules/\n*.ignored\n' > "$R/.gitignore"
-(cd "$R" && git init -q && git add scripts/run_guards.sh .github/workflows/ci.yml .gitignore \
+printf 'node_modules/\n*.ignored\ntarget/\n' > "$R/.gitignore"
+(cd "$R" && git init -q && git add scripts/run_guards.sh scripts/run_guards.py scripts/run_guards.census .github/workflows/ci.yml .gitignore \
   && git -c user.name=t -c user.email=t@t.invalid commit -qm init) || { echo "FAIL could not set up the test repo"; exit 1; }
 RUNNER="$R/scripts/run_guards.sh"
 
@@ -34,6 +40,14 @@ printf '.\ttrue\n.\tsh -c "echo FAIL boom; exit 3"\n.\ttouch %s/after-red\n' "$W
 TET_GUARDS_LIST="$W/list1" bash "$RUNNER" > "$W/o1" 2>&1; rc=$?
 if [ "$rc" = 1 ] && grep -q "^RED " "$W/o1" && grep -q "STOPPED at the first red guard" "$W/o1"; then pass "a red guard: exit 1, named, stopped"; else flunk "a red guard: exit 1, named, stopped" "rc=$rc $(cat "$W/o1")"; fi
 if [ ! -e "$W/after-red" ]; then pass "the guard after a red one is not run"; else flunk "the guard after a red one is not run"; fi
+
+# A red step's whole log is kept and its path printed: the line naming the failure may be far from the tail.
+printf '.\tprintf "ERROR: %%s\\n" test_named; seq -f L%%g 1 40; exit 1\n' > "$W/list-log"
+TMPDIR="$W" TET_GUARDS_LIST="$W/list-log" bash "$RUNNER" > "$W/o-log" 2>&1; rc=$?
+kept=$(sed -n "s/^run_guards: the red step's whole log ([0-9]* lines) is kept at //p" "$W/o-log")
+if [ "$rc" = 1 ] && ! grep -q 'L1$' "$W/o-log" && [ -f "$kept" ] && grep -qx L1 "$kept" && grep -qx L40 "$kept"; then
+  pass "a red step's whole log is kept, and the output says where"; else flunk "a red step's whole log is kept, and the output says where" "rc=$rc kept=$kept $(cat "$W/o-log")"; fi
+if grep -qx '     ERROR: test_named' "$W/o-log"; then pass "a red step's unittest ERROR line is printed (it names the test)"; else flunk "a red step's unittest ERROR line is printed (it names the test)" "$(cat "$W/o-log")"; fi
 
 # All green: exit 0, every guard run.
 printf '.\ttrue\n.\ttouch %s/ran-1\n.\ttouch %s/ran-2\n' "$W" "$W" > "$W/list2"
@@ -53,11 +67,12 @@ if [ "$pushed" = 1 ]; then pass "a loop stops at the first branch with a red gua
 TET_GUARDS_LIST="$W/empty" bash "$RUNNER" > "$W/o3" 2>&1; rc=$?
 if [ "$rc" = 2 ]; then pass "no guards found: exit 2, not 0"; else flunk "no guards found: exit 2, not 0" "rc=$rc"; fi
 
-# The real list is read from ci.yml and is not empty. The parser is taken out of run_guards.sh
-# itself (the awk program between `list=$(awk '` and `' "$CI")`), so this test can't drift from it.
-PARSER=$(awk "/list=\\\$\\(awk '/{f=1; next} f && /' \"\\\$CI\"\\)/{f=0} f" scripts/run_guards.sh)
-[ -n "$PARSER" ] || flunk "the parser could be read out of run_guards.sh"
-listed=$(awk "$PARSER" .github/workflows/ci.yml)
+# The real list is read from the workflows and is not empty. It is the runner's own plan
+# (run_guards.py --plan: the census, then "plan<TAB>folder<TAB>step" for every step it would run), so
+# this test can't drift from it.
+listed=$(python3 scripts/run_guards.py "$PWD" target/release/tet-cli --plan | sed -n 's/^plan	//p')
+named=$(python3 scripts/run_guards.py "$PWD" target/release/tet-cli --plan | sed -n 's/^excluded	//p')   # excluded by name, printed on every run
+[ -n "$listed" ] || flunk "the runner's plan for the real workflows could be read" "$(python3 scripts/run_guards.py "$PWD" target/release/tet-cli --plan 2>&1 | tail -n 5)"
 n=$(grep -c '^tet-network/ui' <<<"$listed")
 if [ "$n" -gt 0 ]; then pass "ci.yml's ui job has $n guard steps for the runner"; else flunk "ci.yml's ui job has guard steps for the runner"; fi
 
@@ -68,7 +83,7 @@ missing=$(awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(":", "", job) }
 if [ -z "$missing" ]; then pass "every ui-job guard step reaches the runner"; else flunk "every ui-job guard step reaches the runner" "left out: $missing"; fi
 
 # The rust job's Python guard is picked up too (the machine notebook), and run from the root.
-nb=$(awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(":", "", job) } job == "rust" && /^[[:space:]]+run: python3 tools\/[A-Za-z0-9_\/-]+\/test_[A-Za-z0-9_]+\.py[[:space:]]*$/' .github/workflows/ci.yml | grep -c 'tools/machine-notebook/test_notebook.py')
+nb=$(grep -cxF ".	python3 tools/machine-notebook/test_notebook.py" <<<"$listed")
 if [ "$nb" = 1 ]; then pass "ci.yml's rust job lists the machine notebook guard for the runner"; else flunk "ci.yml's rust job lists the machine notebook guard for the runner" "found $nb"; fi
 
 # The rust job's node example step (the agent permit example) reaches the runner, from the root.
@@ -98,8 +113,18 @@ if [ "$rc" = 0 ]; then pass "an ignored file does not stop the run"; else flunk 
 # Every single-line python3 or node step of ci.yml's rust, ui and wasm jobs reaches the runner,
 # whatever folder it lives in.
 gaps=$(awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(":", "", job) } (job == "rust" || job == "ui" || job == "wasm") && /^[[:space:]]+run: (python3|node) / { sub(/^[[:space:]]+run: /, ""); sub(/[[:space:]]+$/, ""); print }' .github/workflows/ci.yml \
-  | while IFS= read -r step; do cut -f2- <<<"$listed" | grep -qxF -- "$step" || echo "$step"; done)
-if [ -z "$gaps" ]; then pass "every single-line rust/ui/wasm step of ci.yml reaches the runner"; else flunk "every single-line rust/ui/wasm step of ci.yml reaches the runner" "left out: $gaps"; fi
+  | while IFS= read -r step; do printf '%s\n%s\n' "$listed" "$named" | cut -f2- | grep -qxF -- "$step" || echo "$step"; done)
+if [ -z "$gaps" ]; then pass "every single-line rust/ui/wasm step of ci.yml reaches the runner, or is excluded by name"; else flunk "every single-line rust/ui/wasm step of ci.yml reaches the runner, or is excluded by name" "left out: $gaps"; fi
+
+# Every run step of the real ci.yml that reads a matrix value is excluded by name (so the green line
+# counts it), never run with a guessed value.
+mx=$(python3 -c 'import yaml
+for j in (yaml.safe_load(open(".github/workflows/ci.yml")).get("jobs") or {}).values():
+    for s in j.get("steps") or []:
+        r = str(s.get("run", "")).strip()
+        if "matrix." in r: print(r if "\n" not in r else s.get("name"))')
+mgaps=$(while IFS= read -r step; do [ -z "$step" ] || cut -f2- <<<"$named" | grep -qxF -- "$step" || echo "$step"; done <<<"$mx")
+if [ -n "$listed" ] && [ -n "$mx" ] && [ -z "$mgaps" ]; then pass "every matrix step of ci.yml is excluded by name ($(grep -c . <<<"$mx") found)"; else flunk "every matrix step of ci.yml is excluded by name" "left out: ${mgaps:-the plan could not be read, or no matrix step found}"; fi
 
 # In a repo whose ci.yml has a demo step under prep/demos, the runner (reading ci.yml, no list
 # override) runs that step.
@@ -110,40 +135,203 @@ printf 'jobs:\n  rust:\n    steps:\n      - name: a demo\n        run: python3 p
 bash "$RUNNER" > "$W/o9" 2>&1; rc=$?
 if [ "$rc" = 0 ] && [ -e "$W/demo-ran" ] && grep -q "^ok   python3 prep/demos/x/test_x.py" "$W/o9"; then pass "a prep/demos step in ci.yml is run"; else flunk "a prep/demos step in ci.yml is run" "rc=$rc $(cat "$W/o9")"; fi
 
-# A step the parser does not take stops the run: exit 2, the step named, no guard run.
+# A step in a folder the old parser did not take (it named such a step and stopped) is now run.
 rm -f "$W/demo-ran"
+mkdir -p "$R/elsewhere"; printf 'open(%s, "w").close()\n' "'$W/elsewhere-ran'" > "$R/elsewhere/check.py"
 printf '      - name: elsewhere\n        run: python3 elsewhere/check.py\n' >> "$R/.github/workflows/ci.yml"
-(cd "$R" && git add .github/workflows/ci.yml && git -c user.name=t -c user.email=t@t.invalid commit -qm elsewhere)
+(cd "$R" && git add elsewhere/check.py .github/workflows/ci.yml && git -c user.name=t -c user.email=t@t.invalid commit -qm elsewhere)
 bash "$RUNNER" > "$W/o10" 2>&1; rc=$?
-if [ "$rc" = 2 ] && grep -q "ci.yml steps this runner would not run" "$W/o10" && grep -qF "  python3 elsewhere/check.py" "$W/o10" && [ ! -e "$W/demo-ran" ]; then pass "a ci.yml step the runner would not run: exit 2, named, nothing run"; else flunk "a ci.yml step the runner would not run: exit 2, named, nothing run" "rc=$rc $(cat "$W/o10")"; fi
+if [ "$rc" = 0 ] && [ -e "$W/elsewhere-ran" ] && [ -e "$W/demo-ran" ] && grep -qF "ok   python3 elsewhere/check.py" "$W/o10"; then pass "a ci.yml step in any folder is run, named"; else flunk "a ci.yml step in any folder is run, named" "rc=$rc $(cat "$W/o10")"; fi
 
-# A step is seen however it is written: `- run:` and a job header with a comment are run; a step
-# spaced, tabbed or quoted differently from what the parser takes stops the run, named. Each case
+# A step is run however it is written: the workflows are read with a YAML parser, so spacing, tabs,
+# quotes, flow maps, folded or literal blocks, anchors and odd job names all reach the run. Each case
 # writes a ci.yml with one plain guard (so the list is never empty) and the guard under test, which
 # leaves a mark when it runs.
 printf 'open(%s, "w").close()\n' "'$W/form-ran'" > "$R/prep/demos/x/test_x.py"
 printf 'pass\n' > "$R/prep/demos/x/test_plain.py"
 form() {  # name, rust job header, step lines (printf %b), expected: run | stop
   rm -f "$W/form-ran"
-  { printf 'jobs:\n%s\n    steps:\n      - name: plain\n        run: python3 prep/demos/x/test_plain.py\n' "$2"; printf '%b\n' "$3"; } > "$R/.github/workflows/ci.yml"
+  { printf 'jobs:\n%b\n    steps:\n      - name: plain\n        run: python3 prep/demos/x/test_plain.py\n' "$2"; printf '%b\n' "$3"; } > "$R/.github/workflows/ci.yml"
   (cd "$R" && git add prep/demos/x/test_x.py prep/demos/x/test_plain.py .github/workflows/ci.yml && git -c user.name=t -c user.email=t@t.invalid commit -qm "$1")
   bash "$RUNNER" > "$W/o-$1" 2>&1; rc=$?
   if [ "$4" = run ]; then
     if [ "$rc" = 0 ] && [ -e "$W/form-ran" ]; then pass "$1: the step is run"; else flunk "$1: the step is run" "rc=$rc $(cat "$W/o-$1")"; fi
   else
-    if [ "$rc" = 2 ] && grep -q "ci.yml steps this runner would not run" "$W/o-$1" && grep -qF "prep/demos/x/test_x.py" "$W/o-$1" && [ ! -e "$W/form-ran" ]; then pass "$1: exit 2, named, nothing run"; else flunk "$1: exit 2, named, nothing run" "rc=$rc $(cat "$W/o-$1")"; fi
+    # refuse: a file the YAML parser refuses is not read at all, so the run stops loudly
+    if [ "$rc" = 2 ] && grep -q "does not parse" "$W/o-$1" && [ ! -e "$W/form-ran" ]; then pass "$1: the workflow does not parse: exit 2, nothing run"; else flunk "$1: the workflow does not parse: exit 2, nothing run" "rc=$rc $(cat "$W/o-$1")"; fi
   fi
 }
+mkdir -p "$W/stub"; printf '#!/bin/sh\nexec python3 "$@"\n' > "$W/stub/python3.12"; chmod +x "$W/stub/python3.12"
+PATH_BEFORE_FORMS="$PATH"; PATH="$W/stub:$PATH"   # a python3.12 for the python-version case where none is installed
 form dash-run        '  rust:'                '      - run: python3 prep/demos/x/test_x.py'                    run
 form header-comment  '  rust:  # build, test' '      - name: a demo\n        run: python3 prep/demos/x/test_x.py' run
-form two-spaces      '  rust:'                '      - name: a demo\n        run:  python3 prep/demos/x/test_x.py' stop
-form tab             '  rust:'                '      - name: a demo\n        run: python3\tprep/demos/x/test_x.py' stop
-form quoted          '  rust:'                '      - name: a demo\n        run: "python3 prep/demos/x/test_x.py"' stop
+form two-spaces      '  rust:'                '      - name: a demo\n        run:  python3 prep/demos/x/test_x.py' run
+form tab             '  rust:'                '      - name: a demo\n        run: python3\tprep/demos/x/test_x.py' refuse
+form quoted          '  rust:'                '      - name: a demo\n        run: "python3 prep/demos/x/test_x.py"' run
 form quoted-job      '  "rust":'              '      - name: a demo\n        run: python3 prep/demos/x/test_x.py' run
 form space-job       '  rust :'               '      - name: a demo\n        run: python3 prep/demos/x/test_x.py' run
-form flow-map        '  rust:'                '      - { name: a demo, run: python3 prep/demos/x/test_x.py }' stop
-form quoted-key      '  rust:'                '      - name: a demo\n        "run": python3 prep/demos/x/test_x.py' stop
-form python-version  '  rust:'                '      - name: a demo\n        run: python3.12 prep/demos/x/test_x.py' stop
+form flow-map        '  rust:'                '      - { name: a demo, run: python3 prep/demos/x/test_x.py }' run
+form quoted-key      '  rust:'                '      - name: a demo\n        "run": python3 prep/demos/x/test_x.py' run
+form python-version  '  rust:'                '      - name: a demo\n        run: python3.12 prep/demos/x/test_x.py' run
+form folded          '  rust:'                '      - name: a demo\n        run: >-\n          python3\n          prep/demos/x/test_x.py' run
+form literal-block   '  rust:'                '      - name: a demo\n        run: |\n          set -e\n          python3 prep/demos/x/test_x.py' run
+form next-line       '  rust:'                '      - name: a demo\n        run:\n          python3 prep/demos/x/test_x.py' run
+form dotted-name     '  rust:'                '      - name: a.demo v1.2\n        run: python3 prep/demos/x/test_x.py' run
+form env-prefix      '  rust:'                '      - name: a demo\n        run: FOO=1 nice python3 prep/demos/x/test_x.py' run
+form anchor-alias    '  rust:'                '      - name: a demo\n        run: &a python3 prep/demos/x/test_x.py\n      - name: again\n        run: *a' run
+form other-job       '  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py\n  docker:' '      - name: a demo\n        run: python3 prep/demos/x/test_x.py' run
+form job-comment     '  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py\n  "shell" :  # comment' '      - run: "python3 prep/demos/x/test_x.py"' run
+PATH="$PATH_BEFORE_FORMS"
+
+# --- The census: every run step of every push workflow is run, or named as excluded; else exit 2 ---
+# commit the throwaway repo's workflows (and anything given) as they are now
+commit() { local m="$1"; shift; (cd "$R" && git add -A .github scripts "$@" && git -c user.name=t -c user.email=t@t.invalid commit -qm "$m" --allow-empty) > /dev/null; }
+census() { printf 'floor\t%s\n' "$1" > "$R/scripts/run_guards.census"; shift; [ $# = 0 ] || printf '%s\n' "$@" >> "$R/scripts/run_guards.census"; }
+wf() { printf '%b\n' "$2" > "$R/.github/workflows/$1"; }
+case_rc() {  # name, expected exit, a fixed string the output must hold, [file that must NOT exist]
+  bash "$RUNNER" > "$W/oc" 2>&1; rc=$?
+  if [ "$rc" = "$2" ] && grep -qF -- "$3" "$W/oc" && { [ -z "${4:-}" ] || [ ! -e "$4" ]; }; then pass "$1"; else flunk "$1" "rc=$rc $(tail -n 12 "$W/oc")"; fi
+}
+rm -f "$R/.github/workflows/"*; rm -f "$W/mark"
+census 0
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py\n  shell:\n    steps:\n      - name: a shell-job guard\n        run: sh -c "echo FAIL shell job; exit 1"'
+commit shelljob
+case_rc "census: a red step in a job the runner never read before (shell) is run: exit 1" 1 "RED  sh -c \"echo FAIL shell job; exit 1\""
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - name: a block\n        run: |\n          set -euo pipefail\n          echo FAIL block\n          false\n          touch '"$W"'/mark'
+commit block
+case_rc "census: a red multi-line block is run as bash -e: exit 1, named" 1 "RED  a block  (exit 1)" "$W/mark"
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py'
+wf lint.yml 'on: [pull_request, push]\njobs:\n  lint:\n    steps:\n      - run: sh -c "echo FAIL other workflow; exit 1"'
+wf nightly.yml 'on:\n  schedule:\n    - cron: "0 3 * * *"\njobs:\n  n:\n    steps:\n      - run: sh -c "exit 1"'
+commit second
+case_rc "census: a red step in a second push workflow is run: exit 1; a scheduled-only workflow is not counted" 1 "push workflows, 2 run steps"
+rm -f "$R/.github/workflows/lint.yml" "$R/.github/workflows/nightly.yml"
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py\n      - name: needs CI\n        run: touch '"$W"'/mark'
+census 2 "$(printf 'exclude\tci.yml\trust\tneeds CI\tfor this test')"
+commit excluded
+case_rc "census: an excluded step is not run and is named with its reason" 0 "excl ci.yml:rust: needs CI  (for this test)" "$W/mark"
+if grep -qF "1 excluded by name above" "$W/oc"; then pass "census: the green line counts the excluded step"; else flunk "census: the green line counts the excluded step" "$(tail -n 3 "$W/oc")"; fi
+census 3 "$(printf 'exclude\tci.yml\trust\tneeds CI\tfor this test')"
+commit floor
+case_rc "census: fewer run steps than the floor: exit 2, nothing run" 2 "fewer than the floor of 3" "$W/mark"
+census 2 "$(printf 'exclude\tci.yml\trust\tneeds CI\tfor this test')" "$(printf 'exclude\tci.yml\trust\tgone\tstale')"
+commit stale
+case_rc "census: an exclusion that names no step: exit 2" 2 "which is not a run step of a push workflow" "$W/mark"
+census 0
+wf ci.yml 'on: push\njobs:\n  ui:\n    steps:\n      - run: touch '"$W"'/mark\n      - name: install\n        run: |\n          # npm ci in a comment is not a command\n          cd . && npm ci --ignore-scripts'
+commit unsafe
+case_rc "census: a step that would install and is not excluded: exit 2, named, nothing run" 2 "ci.yml:ui: install: it would install, build or reach the network" "$W/mark"
+# shellcheck disable=SC2016  # the step text is written as CI would see it; the step expands it
+wf ci.yml 'on: push\njobs:\n  ui:\n    steps:\n      - name: expr\n        run: echo ${{ github.sha }}'
+commit expr
+case_rc "census: a CI expression the run cannot evaluate: exit 2, named" 2 "ci.yml:ui: expr: it uses a CI expression"
+# A step of a matrix job (one run per OS) is never guessed: unnamed it stops the run; named it is
+# excluded, printed with its reason and counted; a misspelled name stops the run too.
+# shellcheck disable=SC2016  # the step text is written as CI would see it
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py\n  fz:\n    strategy:\n      matrix:\n        os: [macos-latest, windows-latest]\n        include:\n          - os: macos-latest\n            py: python3\n    runs-on: ${{ matrix.os }}\n    steps:\n      - name: per os\n        run: ${{ matrix.py }} -c 0; touch '"$W"'/mark'
+commit matrix
+case_rc "census: a matrix step not named in the census: exit 2, named, nothing run" 2 "ci.yml:fz: per os: it uses a CI expression" "$W/mark"
+census 2 "$(printf 'exclude\tci.yml\tfz\tper os\tCI only: one run per OS')"
+commit matrixok
+case_rc "census: a matrix step named in the census is not run, and is named with its reason" 0 "excl ci.yml:fz: per os  (CI only: one run per OS)" "$W/mark"
+if grep -qF "1 excluded by name above" "$W/oc"; then pass "census: the green line counts the excluded matrix step"; else flunk "census: the green line counts the excluded matrix step" "$(tail -n 3 "$W/oc")"; fi
+census 2 "$(printf 'exclude\tci.yml\tfz\tper  os\tCI only: one run per OS')"
+commit matrixtypo
+case_rc "census: a misspelled matrix step name: exit 2, the line named, nothing run" 2 "names ci.yml:fz: 'per  os', which is not a run step" "$W/mark"
+census 0
+
+# --- A step that skips part of itself, or whose tool is missing, is never green ---
+# shellcheck disable=SC2016  # the step text is written as CI would see it; the step expands it
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - name: needs a variable\n        run: |\n          if [ -z "${NOT_SET_HERE:-}" ]; then echo "skip R0 the real check (NOT_SET_HERE is not set)"; exit 0; fi\n          echo FAIL ran; exit 1'
+commit skipvar
+case_rc "a green step that skips for a missing variable: exit 2, not 0" 2 "SKIP needs a variable"
+census 0 "$(printf 'skip-ok\tci.yml\trust\tneeds a variable\t^skip R0 \tcovered elsewhere, for this test')"
+commit skipok
+case_rc "a skip named in the census: green, and the skip is printed with its reason" 0 "skip named in the census: skip R0 the real check (NOT_SET_HERE is not set)  (covered elsewhere, for this test)"
+census 0
+printf 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skipUnless(False, "no tool")\n    def test_a(self): pass\nunittest.main()\n' > "$R/prep/demos/x/test_skipunless.py"
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_skipunless.py'
+commit skipunittest prep/demos/x/test_skipunless.py
+case_rc "a unittest file whose test is skipped: exit 2, not 0" 2 "SKIP python3 prep/demos/x/test_skipunless.py"
+wf ci.yml 'on: push\njobs:\n  shell:\n    steps:\n      - run: no-such-tool-for-run-guards --check && touch '"$W"'/mark'
+commit notool
+case_rc "a step whose tool is missing (exit 127): exit 2, not 1 or 0" 2 "a command was not found (exit 127)" "$W/mark"
+printf '.\tcat > /dev/null\n.\tsh -c "echo FAIL after stdin; exit 4"\n' > "$W/list-stdin"
+wf ci.yml 'on: push\njobs: {}'
+commit stdin
+TET_GUARDS_LIST="$W/list-stdin" bash "$RUNNER" > "$W/oc" 2>&1; rc=$?
+if [ "$rc" = 1 ] && grep -qF 'RED  sh -c "echo FAIL after stdin; exit 4"' "$W/oc"; then pass "a guard that reads stdin cannot eat the guards after it"; else flunk "a guard that reads stdin cannot eat the guards after it" "rc=$rc $(tail -n 5 "$W/oc")"; fi
+# The case above passes whatever the runner does when this test's own stdin is already closed (as
+# it is under CI and most harnesses), so here the runner is handed stdin that carries a line: a
+# guard must still see none.
+# shellcheck disable=SC2016  # $x belongs to the listed guard's shell, not this one
+printf '.\tif read -r x; then echo "FAIL the guard read stdin: $x"; exit 5; fi\n.\tsh -c "echo FAIL after stdin; exit 4"\n' > "$W/list-stdin-open"
+printf 'a line on the runner'"'"'s stdin\n' | TET_GUARDS_LIST="$W/list-stdin-open" bash "$RUNNER" > "$W/oc" 2>&1; rc=$?
+if [ "$rc" = 1 ] && grep -qF 'RED  sh -c "echo FAIL after stdin; exit 4"' "$W/oc" && grep -qF 'ok   if read -r x' "$W/oc"; then pass "a guard gets no stdin, even when the runner has some"; else flunk "a guard gets no stdin, even when the runner has some" "rc=$rc $(tail -n 5 "$W/oc")"; fi
+
+# --- The commit is checked, not the tree: a red commit with a fix only in the tree is exit 2 ---
+printf 'raise SystemExit("FAIL red at the commit")\n' > "$R/prep/demos/x/test_red.py"
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_red.py'
+commit redcommit prep/demos/x/test_red.py
+case_rc "control: the red commit is red" 1 "RED  python3 prep/demos/x/test_red.py"
+fixed() { printf 'pass\n' > "$R/prep/demos/x/test_red.py"; }
+restore() { (cd "$R" || exit; git update-index --no-skip-worktree prep/demos/x/test_red.py; git update-index --no-assume-unchanged prep/demos/x/test_red.py; git reset -q --hard; rm -f .git/info/exclude sub/.gitignore sub/test_hidden.py; rmdir sub 2>/dev/null); true; }
+fixed; case_rc "a fix only in the tree (not staged): exit 2" 2 "the working tree differs from the commit"; restore
+fixed; (cd "$R" && git add prep/demos/x/test_red.py); case_rc "a fix only in the index (staged, not committed): exit 2" 2 "the working tree differs from the commit"; restore
+fixed; (cd "$R" && git update-index --skip-worktree prep/demos/x/test_red.py); case_rc "a fix hidden by skip-worktree: exit 2" 2 "marked skip-worktree or assume-unchanged"; restore
+fixed; (cd "$R" && git update-index --assume-unchanged prep/demos/x/test_red.py); case_rc "a fix hidden by assume-unchanged: exit 2" 2 "marked skip-worktree or assume-unchanged"; restore
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py\n      - run: python3 sub/test_hidden.py'
+commit hiddenstep
+mkdir -p "$R/sub"; printf 'pass\n' > "$R/sub/test_hidden.py"; printf 'sub/test_hidden.py\n' > "$R/.git/info/exclude"
+case_rc "a guard file hidden by .git/info/exclude (CI has no such file): exit 2" 2 "untracked files not scanned: sub/test_hidden.py"; restore
+mkdir -p "$R/sub"; printf 'pass\n' > "$R/sub/test_hidden.py"; printf '*\n' > "$R/sub/.gitignore"
+case_rc "a guard file hidden by an untracked .gitignore that hides itself: exit 2" 2 "untracked files not scanned: sub/.gitignore"; restore
+(cd "$R" && git rm -q sub/test_hidden.py 2>/dev/null); wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_plain.py'
+fixed; commit fixedcommit prep/demos/x/test_red.py
+case_rc "control: the same fix committed: green" 0 "all 1 guards green"
+
+# --- tet-cli must be newer than the last commit that touched its sources ---
+mkdir -p "$R/tet-cli/src" "$R/core/src" "$R/target/release"
+printf '[package]\nname = "tet-cli"\n[dependencies]\ncore = { path = "../core" }\n' > "$R/tet-cli/Cargo.toml"
+printf '[package]\nname = "core"\n' > "$R/core/Cargo.toml"; printf '// v1\n' > "$R/core/src/lib.rs"
+: > "$R/Cargo.lock"; printf '[workspace]\n' > "$R/Cargo.toml"
+printf '#!/bin/sh\necho tet-cli\n' > "$R/target/release/tet-cli"; chmod +x "$R/target/release/tet-cli"
+# shellcheck disable=SC2016  # the step text is written as CI would see it; the step expands it
+wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - name: uses tet-cli\n        env:\n          TET_CLI: target/debug/tet-cli\n        run: |\n          "$TET_CLI" > /dev/null\n          touch '"$W"'/mark'
+commit clisources tet-cli core Cargo.lock Cargo.toml
+touch -t 200101010000 "$R/target/release/tet-cli"
+case_rc "a tet-cli older than the last commit that touched its sources: exit 2, nothing run" 2 "was built before commit" "$W/mark"
+touch "$R/target/release/tet-cli"
+case_rc "control: a tet-cli built after that commit: the step runs with it" 0 "ok   uses tet-cli"
+sleep 1; printf '// v2\n' > "$R/core/src/lib.rs"; commit coredep core   # built (touched above) before this commit, after every other
+case_rc "a commit to a crate tet-cli uses by path makes the old tet-cli stale: exit 2" 2 "was built before commit"
+rm -f "$R/target/release/tet-cli"
+case_rc "no tet-cli for a step that needs one: exit 2, not a red step" 2 "does not exist; build tet-cli"
+# Only a change that reaches tet-cli's build makes it stale. Each case: build (touch), wait, commit one
+# change, run. Not stale: a script under tet-cli/, a crate's README, a file only a `#[cfg(test)] mod`
+# file includes. Stale: a file src/ includes from outside the crate, any file of a crate with a build.rs.
+built() { printf '#!/bin/sh\necho tet-cli\n' > "$R/target/release/tet-cli"; chmod +x "$R/target/release/tet-cli"; sleep 1; }
+mkdir -p "$R/tet-cli/scripts" "$R/assets" "$R/gen/guest"
+printf '#[cfg(test)]\nmod tests;\nconst P: &str = include_str!(\n    "../../assets/page.js");\n' > "$R/core/src/lib.rs"
+printf 'const R: &str = include_str!("../../README.md");\n' > "$R/core/src/tests.rs"
+printf '[package]\nname = "tet-cli"\n[dependencies]\ncore = { path = "../core" }\ngen = { path = "../gen" }\n' > "$R/tet-cli/Cargo.toml"
+printf '[package]\nname = "gen"\n' > "$R/gen/Cargo.toml"; printf 'fn main() {}\n' > "$R/gen/build.rs"; printf 'g1\n' > "$R/gen/guest/data.txt"
+printf 'p1\n' > "$R/assets/page.js"; printf 'r1\n' > "$R/README.md"; printf 'echo 1\n' > "$R/tet-cli/scripts/x.sh"; printf 'c1\n' > "$R/core/README.md"
+commit cliinputs tet-cli core gen assets README.md
+built; printf 'echo 2\n' > "$R/tet-cli/scripts/x.sh"; printf 'c2\n' > "$R/core/README.md"; commit cliscript tet-cli core
+case_rc "a commit to a script under tet-cli/ and a crate's README only: tet-cli is not stale, the step runs" 0 "ok   uses tet-cli"
+built; printf 'r2\n' > "$R/README.md"; commit clitestinc README.md
+case_rc "a commit to a file only a #[cfg(test)] mod file includes: tet-cli is not stale" 0 "ok   uses tet-cli"
+built; printf 'p2\n' > "$R/assets/page.js"; commit cliinclude assets
+case_rc "a commit to a file src/ includes from outside its crate makes tet-cli stale: exit 2" 2 "was built before commit"
+built; printf 'g2\n' > "$R/gen/guest/data.txt"; commit cligen gen
+case_rc "a commit to any file of a crate with a build.rs makes tet-cli stale: exit 2" 2 "was built before commit"
+printf 'const P: &str = include_str!(concat!("a", ".js"));\n' > "$R/core/src/lib.rs"; commit clinonlit core; sleep 1; built
+case_rc "an include_str! whose file is not a plain string: exit 2, its file named" 2 "core/src/lib.rs has an include_str!"
+printf '#[cfg(test)]\nmod tests;\n' > "$R/core/src/lib.rs"; printf 'pub mod tests;\n' > "$R/core/src/main.rs"; commit clibothmod core
+built; printf 'r3\n' > "$R/README.md"; commit clibothinc README.md
+case_rc "a file declared #[cfg(test)] in one place and plainly in another counts: its include makes tet-cli stale" 2 "was built before commit"
+rm -rf "$R/tet-cli" "$R/core" "$R/gen" "$R/assets" "$R/README.md" "$R/target" "$R/Cargo.lock" "$R/Cargo.toml"; (cd "$R" && git add -A tet-cli core gen assets README.md Cargo.lock Cargo.toml && git -c user.name=t -c user.email=t@t.invalid commit -qm rmcli)
 
 # TET_CLI reaches every step in the form CI hands it: to a step run from the root, relative to the
 # repository root, whether the caller gives an absolute path, a path relative to where it stands, or
@@ -177,6 +365,8 @@ if [ "$inner" = 0 ]; then
   TET_CLI=target/debug/tet-cli bash scripts/run_guards.test.sh --inner > "$W/o-inner" 2>&1; rc=$?
   if [ "$rc" = 0 ] && [ "$(tail -n 1 "$W/o-inner")" = "all passed" ] && ! grep -q '^FAIL' "$W/o-inner"; then pass "the whole test passes with a TET_CLI in the caller's environment"; else flunk "the whole test passes with a TET_CLI in the caller's environment" "rc=$rc $(grep '^FAIL' "$W/o-inner" | head -n 3)"; fi
 fi
+
+if [ "$(kept_outside)" = "$kept_before" ]; then pass "the test's red runs leave no kept log in the caller's temp folder"; else flunk "the test's red runs leave no kept log in the caller's temp folder" "$kept_before before, $(kept_outside) after, in $OUTER_TMP"; fi
 
 if [ "$ran" -ne "$expected" ]; then echo "expected $expected cases, ran $ran"; exit 1; fi
 if [ "$failed" -eq 0 ]; then echo "all passed"; exit 0; else echo "$failed FAILED"; exit 1; fi

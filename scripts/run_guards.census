@@ -1,0 +1,58 @@
+# The census of scripts/run_guards.sh: every CI step with a `run:` that it does not run, and why.
+# Every `run:` step of every workflow that runs on a push or a pull request is run by
+# scripts/run_guards.sh unless it is named here. Fields are separated by ONE TAB:
+#   floor    <least number of run steps the push workflows must have>
+#   exclude  <workflow file> <job> <step name, or "run: <first line>"> <reason, printed on every run>
+#   drop     <workflow file> <job> <step> <exact line taken out of that step> <reason>
+#   skip-ok  <workflow file> <job> <step> <regex of an output line that says it skipped> <reason>
+# A line that matches no step stops the run (exit 2), so this file cannot go stale quietly.
+# Lower the floor only together with the commit that removes the step.
+floor	117
+exclude	ci.yml	rust	Docs-only commit — skipping the work, not the check	routing: runs only on a docs-only commit, where the job does nothing
+exclude	ci.yml	ui	Docs-only commit — skipping the work, not the check	routing: runs only on a docs-only commit, where the job does nothing
+exclude	ci.yml	shell	Docs-only commit — skipping the work, not the check	routing: runs only on a docs-only commit, where the job does nothing
+exclude	ci.yml	wasm	Docs-only commit — skipping the work, not the check	routing: runs only on a docs-only commit, where the job does nothing
+exclude	ci.yml	docker	Docs-only commit — skipping the work, not the check	routing: runs only on a docs-only commit, where the job does nothing
+exclude	ci.yml	gate	classify	routing: decides from the push event whether the jobs do work; reads CI's event data
+exclude	ci.yml	rust	Free disk space	CI machine set-up: deletes preinstalled toolchains on the runner
+exclude	ci.yml	rust	Build (release)	cargo build: the release server binary; build it under the build lock
+exclude	ci.yml	rust	Test	cargo test --workspace: run it under the build lock; this run does not build
+exclude	ci.yml	rust	agent identity — tet-cli verifies what the SDK signed	builds tet-cli with cargo (debug) first; this run does not build
+exclude	ci.yml	rust	agent identity — GET /chain discovery, end to end	installs the SDK with npm ci and builds the server with cargo
+exclude	ci.yml	rust	Disk after build+test	prints free disk only; cannot go red
+exclude	ci.yml	rust	Security regression guards + block-9828 pins	cargo test of 67 named tests; run it under the build lock
+exclude	ci.yml	rust	Clippy (non-blocking until the tree is clean)	continue-on-error in CI: cannot turn CI red
+exclude	ci.yml	ui	run: npm ci --ignore-scripts	install from the registry; this run uses the node_modules already there
+exclude	ci.yml	ui	run: npm run build	next build of the site (minutes; writes .next); run it by hand before a page change
+exclude	ci.yml	ui	every page in ja and zh-HK — no English left	needs the built site, a local server and Chrome
+exclude	ci.yml	ui	wallet-client bundle is reproducible from the pinned lockfile	installs tet-core's packages with npm ci
+exclude	ci.yml	ui	agent SDK — derivation and cross-language agent signing	installs the SDK's packages with npm ci
+exclude	ci.yml	shell	pull test images through a registry mirror	pulls a Docker image from the network
+exclude	ci.yml	shell	the demo node exposes only what the design says	starts Docker containers from caddy:2.8, pulled if missing
+exclude	ci.yml	wasm	Install wasm-pack	cargo install from the network
+exclude	ci.yml	wasm	Build tet-pqc-wasm	wasm-pack build into CI's temp dir
+exclude	ci.yml	wasm	Verify the four artifacts landed	checks the output of 'Build tet-pqc-wasm', which is excluded
+exclude	ci.yml	wasm	A freshly built signer reproduces the interop fixture	checks the output of 'Build tet-pqc-wasm', which is excluded
+exclude	ci.yml	wasm	Report byte drift between the fresh build and the committed signer	prints a notice only; cannot go red
+exclude	ci.yml	docker	pull the builder image through a registry mirror	pulls a Docker image from the network
+exclude	workflow-lint.yml	lint	run: python3 -m pip install --quiet --user pyyaml==6.0.2	install from the network; PyYAML is needed here anyway
+exclude	zk-real.yml	zk-real	Free disk space	zk-real: RISC Zero toolchain and a real zk build, CI only
+exclude	zk-real.yml	zk-real	Install the RISC Zero toolchain	zk-real: RISC Zero toolchain and a real zk build, CI only
+exclude	zk-real.yml	zk-real	rzup install	zk-real: RISC Zero toolchain and a real zk build, CI only
+exclude	zk-real.yml	zk-real	Guest ELF is really embedded	zk-real: RISC Zero toolchain and a real zk build, CI only
+exclude	zk-real.yml	zk-real	Real-receipt tests (mocks disabled)	zk-real: RISC Zero toolchain and a real zk build, CI only
+drop	ci.yml	rust	public site — R11, the page's notebook and sign-in answer pass the real tools (tet-cli)	npm ci --ignore-scripts	install: this run uses the node_modules already in tet-network/ui
+skip-ok	ci.yml	ui	public site — every Run it button runs the real check	^skip R11 	CI's ui job sets no TET_CLI either; R11 is run by the rust step 'public site — R11 …', which runs here with TET_CLI
+skip-ok	ci.yml	rust	testnet-2 runbook — every command it relies on still exists	^skip a command that is not on PATH is refused \(not macOS	CI (Linux) prints this skip too; the case runs on macOS
+skip-ok	ci.yml	rust	simulated drone ULog — chunk-signed, each kept case refused on its chunks	skipped	the whole-log tests need a PX4 log that is not in the repository; CI skips them too
+skip-ok	ci.yml	rust	simulated drone encounter — two-party record, each tamper shown or refused	skipped	one test is marked skip in the file itself; CI skips it too
+skip-ok	ci.yml	rust	two-party checker — every handed-over file refused for its own reason, every check bounded	skipped	one test is marked skip in the file itself (a notebook.py gap); CI skips it too
+skip-ok	ci.yml	rust	watcher — a finished log signed once, a half-written log never, the scan bounded	^OK \(skipped=1\)	macOS (APFS) refuses a file name that is not UTF-8, so the real-disk test of such an outbox name skips here (the only per-test skip in the file); CI (Linux) runs it, and a stand-in for its print runs here
+exclude	ci.yml	firm-zip	tet-cli — every risc0-zkvm-platform build has export-syscalls (MSVC link)	firm-zip matrix: the python of each OS runs scripts/test_risc0_platform_features.py (reads cargo tree). CI only: macos, ubuntu and windows runners; by hand here: python3 scripts/test_risc0_platform_features.py
+exclude	ci.yml	firm-zip	tet-cli — build	firm-zip matrix: cargo build -p tet-cli. CI only: macos, ubuntu and windows runners; not run by run_guards.sh on this Mac (it builds)
+exclude	ci.yml	firm-zip	tet-cli — test targets compile; 0 tests today	firm-zip matrix: cargo test -p tet-cli, which only compiles the test targets (tet-cli has no Rust tests today). CI only: macos, ubuntu and windows runners; not run by run_guards.sh on this Mac (it builds)
+exclude	ci.yml	firm-zip	simulated drone ULog — chunk-signed, each kept case refused on its chunks	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
+exclude	ci.yml	firm-zip	simulated drone encounter — two-party record, each tamper shown or refused	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
+exclude	ci.yml	firm-zip	product folder — check my computer names each missing thing and changes nothing	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
+exclude	ci.yml	firm-zip	product folder — the operator's one command, start to a countersigned record, each refusal named	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
+exclude	ci.yml	firm-zip	product folder — the firm's zip names nobody, each kind refused with its count	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
