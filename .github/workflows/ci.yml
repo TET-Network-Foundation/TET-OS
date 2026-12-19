@@ -730,8 +730,8 @@ jobs:
             cli_features: ""
             cli_note: ""
           # Windows has no python3 on PATH; the binary carries .exe.
-          # Windows builds tet-cli without the `zk` feature: the `methods` build script does not link
-          # there (LNK2019, sys_alloc_aligned, from risc0-zkvm-platform through risc0-build). Such a
+          # Windows builds tet-cli without the `zk` feature: risc0-zkvm (the host crate) does not
+          # compile there (std::os::unix, std::os::fd; seen with x86_64-pc-windows-gnu). Such a
           # build has no RISC Zero crate in it and refuses every `zk` subcommand with one sentence
           # (the rust job's two "tet-cli without zk" steps). The step names say so on that leg.
           - os: windows-latest
