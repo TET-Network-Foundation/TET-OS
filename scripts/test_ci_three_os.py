@@ -5,6 +5,9 @@ Reads .github/workflows/ci.yml (job `firm-zip`) and checks:
   - the job has no job-level `if:` (a skipped job reports "skipped", not a pass) and no continue-on-error;
   - the tet-cli build and test steps are scheduled on all three systems (they carry the gate only), and every
     product-folder and robot-sim test listed below has a step;
+  - Windows, and only Windows, builds and tests tet-cli with --no-default-features (no `zk` feature: the
+    `methods` build script does not link there), macOS and Linux build it as before with nothing added,
+    and the two step names carry the leg's note, so the Windows check's steps say what was built;
   - a step with an OS condition only ever drops Windows, and the set of such step names is exactly the
     NOT_ON_WINDOWS list that the job's first step prints, with no OS condition on that step.
 Run by workflow-lint.yml, which installs PyYAML. Known gap: it reads the file, it does not run it; what
@@ -27,6 +30,9 @@ TESTS = [
     "prep/demos/robot-sim/px4/test_px4.py",
     "prep/demos/robot-sim/encounter/test_encounter.py",
 ]
+# The leg's flags: nothing on macOS and Linux, --no-default-features on Windows (the matrix says which).
+CLI_BUILD = "cargo build -p tet-cli ${{ matrix.cli_features }}"
+CLI_TEST = "cargo test -p tet-cli ${{ matrix.cli_features }}"
 NOT_WINDOWS = "runner.os != 'Windows'"
 GATE = "needs.gate.outputs.code == 'true'"
 # Exactly these two conditions; a substring test would let `... && false` through.
@@ -55,12 +61,30 @@ class ThreeOs(unittest.TestCase):
 
     def test_tet_cli_is_built_and_tested(self):
         runs = [s.get("run", "") for s in self.steps]
-        self.assertIn("cargo build -p tet-cli", runs)
-        self.assertIn("cargo test -p tet-cli", runs)
+        self.assertIn(CLI_BUILD, runs)
+        self.assertIn(CLI_TEST, runs)
         # With every python test off Windows, these two are what the Windows leg runs: never an OS condition.
         for s in self.steps:
-            if s.get("run") in ("cargo build -p tet-cli", "cargo test -p tet-cli"):
+            if s.get("run") in (CLI_BUILD, CLI_TEST):
                 self.assertEqual(s.get("if"), GATE, f"{s.get('name')}: must run on all three systems")
+
+    def test_only_windows_builds_tet_cli_without_zk_and_its_step_names_say_so(self):
+        legs = {e["os"]: e for e in self.job["strategy"]["matrix"]["include"]}
+        self.assertEqual(set(legs), OSES, "one include entry per system, so no leg's flags are undefined")
+        self.assertEqual(legs["windows-latest"]["cli_features"], "--no-default-features")
+        self.assertIn("--no-default-features", legs["windows-latest"]["cli_note"])
+        self.assertIn("no zk", legs["windows-latest"]["cli_note"])
+        for unchanged in ("macos-latest", "ubuntu-latest"):
+            self.assertEqual(legs[unchanged]["cli_features"], "", f"{unchanged} builds tet-cli with its default features")
+            self.assertEqual(legs[unchanged]["cli_note"], "", f"{unchanged}: step names as before")
+        # The two steps, and only they, take the leg's flags; each name ends with the leg's note.
+        with_flags = [s for s in self.steps if "matrix.cli_features" in s.get("run", "")]
+        self.assertEqual(sorted(s["run"] for s in with_flags), sorted([CLI_BUILD, CLI_TEST]))
+        for s in with_flags:
+            self.assertTrue(s["name"].endswith("${{ matrix.cli_note }}"), s["name"])
+        # No step turns the features off any other way, on any leg.
+        for s in self.steps:
+            self.assertNotIn("--no-default-features", s.get("run", ""), s.get("name"))
 
     def test_each_product_folder_test_runs_on_all_three_or_is_listed(self):
         listed = {l.strip() for l in self.job["env"]["NOT_ON_WINDOWS"].splitlines() if l.strip()}

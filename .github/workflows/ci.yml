@@ -210,6 +210,30 @@ jobs:
           cargo build -p tet-cli
           tet-cli/scripts/agent_cli_interop.sh target/debug/tet-cli
 
+      # tet-cli can be built without the `zk` feature, for a system where the `methods` build script
+      # does not link (windows-latest: the firm-zip job's Windows leg builds it that way). Reads the
+      # dependency tree only, no build: without the feature there is no `methods` and no risc0 crate
+      # in it, on any release target and on the Windows target; with it, the same detector finds them.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli without zk — no RISC Zero crate and no methods crate in its tree
+        run: python3 tet-cli/scripts/test_no_zk_tree.py
+
+      # The same build, as a binary, next to the default one built above. Each `zk` subcommand is
+      # refused with one fixed sentence, exit code 3, empty stdout and no connection to the node; a
+      # MOCKJ1 or MOCKZC1 file gets the same sentence. The default binary is the control: on the same
+      # input it does not print the sentence. Then the agent interop script, unchanged, on the no-zk
+      # binary: signing and verifying do not depend on the feature.
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli without zk — every zk subcommand refused with one sentence, agent interop passes
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: |
+          set -euo pipefail
+          cargo build -p tet-cli --no-default-features --target-dir target/nozk
+          python3 tet-cli/scripts/test_no_zk_refusal.py --nozk target/nozk/debug/tet-cli --default target/debug/tet-cli
+          tet-cli/scripts/agent_cli_interop.sh target/nozk/debug/tet-cli
+
       # The machine notebook (tools/machine-notebook) signs and checks its log only through tet-cli,
       # so it runs here, on the binary the step above built. A broken log must read INVALID for the
       # reason each case is named for; scripts/run_guards.sh picks this line up too.
@@ -698,13 +722,23 @@ jobs:
           - os: macos-latest
             py: python3
             exe: ""
+            cli_features: ""
+            cli_note: ""
           - os: ubuntu-latest
             py: python3
             exe: ""
+            cli_features: ""
+            cli_note: ""
           # Windows has no python3 on PATH; the binary carries .exe.
+          # Windows builds tet-cli without the `zk` feature: the `methods` build script does not link
+          # there (LNK2019, sys_alloc_aligned, from risc0-zkvm-platform through risc0-build). Such a
+          # build has no RISC Zero crate in it and refuses every `zk` subcommand with one sentence
+          # (the rust job's two "tet-cli without zk" steps). The step names say so on that leg.
           - os: windows-latest
             py: python
             exe: .exe
+            cli_features: --no-default-features
+            cli_note: " (--no-default-features: no zk, no RISC Zero crate)"
     defaults:
       run:
         shell: bash
@@ -759,14 +793,14 @@ jobs:
         run: ${{ matrix.py }} scripts/test_risc0_platform_features.py
 
       - if: needs.gate.outputs.code == 'true'
-        name: tet-cli — build
-        run: cargo build -p tet-cli
+        name: tet-cli — build${{ matrix.cli_note }}
+        run: cargo build -p tet-cli ${{ matrix.cli_features }}
 
       - if: needs.gate.outputs.code == 'true'
-        name: tet-cli — test targets compile; 0 tests today
+        name: tet-cli — test targets compile; 0 tests today${{ matrix.cli_note }}
         env:
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
-        run: cargo test -p tet-cli
+        run: cargo test -p tet-cli ${{ matrix.cli_features }}
 
       # Windows (predicted, not yet run there): O_NOFOLLOW, O_DIRECTORY and O_NONBLOCK at import, dir_fd, os.mkfifo, and fcntl in notebook.py.
       - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
