@@ -297,6 +297,7 @@ yaml_dir=$(python3 -c 'import os, yaml; print(os.path.dirname(yaml.__file__))' 2
 hb_made=0
 if [ -n "$yaml_dir" ] && python3 -m venv --without-pip "$HB/venv" > /dev/null 2>&1 && cp -R "$yaml_dir" "$HB_SITE/yaml"; then
   printf 'import sys\nsys.path.append(%s)\n' "'$HB_SITE'" > "$HB_SC/sitecustomize.py"
+  # shellcheck disable=SC2016  # $PYTHONPATH and $@ belong to the wrapper's own shell, not this one
   printf '#!/bin/sh\nPYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}%s" exec "%s" "$@"\n' "$HB_SC" "$HB/venv/bin/python3" > "$HB/bin/python3"
   chmod +x "$HB/bin/python3" && hb_made=1
 fi
@@ -312,7 +313,7 @@ hb_plan_l=$(PYTHONPATH="$W/as-Linux" "$HB/bin/python3" scripts/run_guards.py "$P
 hb_plan_d=$(PYTHONPATH="$W/as-Darwin" "$HB/bin/python3" scripts/run_guards.py "$PWD" target/release/tet-cli --plan 2>&1); hb_rc_d=$?
 hb_ok_l=$(printf '%s\n' "$hb_plan_l" | sed -n 's/^skip-ok	//p'); hb_ok_d=$(printf '%s\n' "$hb_plan_d" | sed -n 's/^skip-ok	//p')
 if [ "$hb_rc_l" = 0 ] && printf '%s\n' "$hb_ok_l" | grep -F -- "$B_STEP	" > /dev/null && printf '%s\n' "$hb_ok_l" | grep -F -- "$A_STEP	" > /dev/null; then pass "with a Homebrew-like python: the real census excuses both skips on Linux"; else flunk "with a Homebrew-like python: the real census excuses both skips on Linux" "rc=$hb_rc_l $(printf '%s\n' "$hb_plan_l" | tail -n 3)"; fi
-if [ "$hb_rc_d" = 0 ] && [ -n "$(printf '%s\n' "$hb_plan_d" | grep -v '^skip-ok	')" ] && ! printf '%s\n' "$hb_ok_d" | grep -F -e "$B_STEP	" -e "$A_STEP	" > /dev/null; then pass "with a Homebrew-like python: the plan runs as Darwin and excuses neither skip"; else flunk "with a Homebrew-like python: the plan runs as Darwin and excuses neither skip" "rc=$hb_rc_d $(printf '%s\n' "$hb_plan_d" | tail -n 3)"; fi
+if [ "$hb_rc_d" = 0 ] && printf '%s\n' "$hb_plan_d" | grep -v '^skip-ok	' > /dev/null && ! printf '%s\n' "$hb_ok_d" | grep -F -e "$B_STEP	" -e "$A_STEP	" > /dev/null; then pass "with a Homebrew-like python: the plan runs as Darwin and excuses neither skip"; else flunk "with a Homebrew-like python: the plan runs as Darwin and excuses neither skip" "rc=$hb_rc_d $(printf '%s\n' "$hb_plan_d" | tail -n 3)"; fi
 census 0
 printf 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skipUnless(False, "no tool")\n    def test_a(self): pass\nunittest.main()\n' > "$R/prep/demos/x/test_skipunless.py"
 wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_skipunless.py'
