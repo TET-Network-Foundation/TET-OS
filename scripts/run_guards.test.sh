@@ -112,8 +112,10 @@ if [ "$rc" = 0 ]; then pass "an ignored file does not stop the run"; else flunk 
 
 # Every single-line python3 or node step of ci.yml's rust, ui and wasm jobs reaches the runner,
 # whatever folder it lives in.
+# grep reads its whole input (no -q): under this file's pipefail, `grep -q` stopped at the first match
+# and `cut` could then die of SIGPIPE (141), turning a listed step into a false "left out".
 gaps=$(awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(":", "", job) } (job == "rust" || job == "ui" || job == "wasm") && /^[[:space:]]+run: (python3|node) / { sub(/^[[:space:]]+run: /, ""); sub(/[[:space:]]+$/, ""); print }' .github/workflows/ci.yml \
-  | while IFS= read -r step; do printf '%s\n%s\n' "$listed" "$named" | cut -f2- | grep -qxF -- "$step" || echo "$step"; done)
+  | while IFS= read -r step; do printf '%s\n%s\n' "$listed" "$named" | cut -f2- | grep -xF -- "$step" > /dev/null || echo "$step"; done)
 if [ -z "$gaps" ]; then pass "every single-line rust/ui/wasm step of ci.yml reaches the runner, or is excluded by name"; else flunk "every single-line rust/ui/wasm step of ci.yml reaches the runner, or is excluded by name" "left out: $gaps"; fi
 
 # Every run step of the real ci.yml that reads a matrix value is excluded by name (so the green line
