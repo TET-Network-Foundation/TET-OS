@@ -60,6 +60,8 @@ NOTEBOOK_DIR = os.path.normpath(os.path.join(HERE, "..", "..", "..", "tools", "m
 NOTEBOOK = os.path.join(NOTEBOOK_DIR, "notebook.py")
 sys.path.insert(0, NOTEBOOK_DIR)
 import notebook as nb  # noqa: E402
+sys.path.insert(0, os.path.dirname(HERE))  # prep/demos
+import tetcli_path  # noqa: E402  (the one place the tet-cli path is made absolute; reads the start folder at import)
 
 TAG = b"tet-demo/two-party-record/v0.1"
 AGREED_TAG = b"tet-demo/two-party-agreed/v0.1"
@@ -547,13 +549,77 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def cli():
-    return os.environ.get("TET_CLI") or "target/release/tet-cli"
-
-
 class ToolFault(nb.Fail):
     """tet-cli gave no answer this check can read: it was killed, crashed, said nothing, or exited 0
     without its OK line. A fault of this machine, never a verdict: every caller lets it through to exit 2."""
+
+
+class ToolInsideFolder(ToolFault):
+    """The tet-cli this process would run lies inside a folder it is checking. A folder never supplies the
+    program that judges its own signatures: nothing is run, nothing is judged, exit 2."""
+
+
+# The folders this process is checking now (real paths). cli() refuses a tet-cli inside any of them.
+UNDER_CHECK = []
+
+
+def path_inside(path, folder):
+    """True when `path` is `folder` or lies under it: some parent of its absolute name or of its real name (links
+    followed) is the folder by device and inode, not by spelling (a volume that ignores case or Unicode form
+    opens one folder under several names; console.py's inside() reads it the same way)."""
+    try:
+        top = os.stat(folder)
+    except OSError:
+        return False
+    for p in (os.path.abspath(path), os.path.realpath(path)):
+        while True:
+            try:
+                st = os.stat(p)
+            except OSError:
+                st = None
+            if st is not None and (st.st_dev, st.st_ino) == (top.st_dev, top.st_ino):
+                return True
+            parent = os.path.dirname(p)
+            if parent == p:
+                break
+            p = parent
+    return False
+
+
+def helper(name):
+    """The absolute path of a helper program found on PATH (node), or None. Only absolute PATH entries are
+    searched: an empty or relative entry (".", "bin") would mean the current folder, which may be a received one."""
+    dirs = [x for x in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(x)]
+    found = shutil.which(name, path=os.pathsep.join(dirs)) if dirs else None
+    return os.path.abspath(found) if found else None
+
+
+class checking:
+    """with checking(folder): ...  every cli() inside the block refuses a tet-cli that lies inside folder."""
+
+    def __init__(self, folder):
+        self.folder = folder
+
+    def __enter__(self):
+        UNDER_CHECK.append(self.folder)
+        return self
+
+    def __exit__(self, *exc):
+        UNDER_CHECK.remove(self.folder)
+        return False
+
+
+def cli():
+    """The tet-cli to run: always an absolute path, never found relative to the current folder.
+    tetcli_path.tet_cli(): TET_CLI made absolute against the folder this process was started from (read at
+    import, before any folder is read), else <repo>/target/release/tet-cli from this file's own location."""
+    path = tetcli_path.tet_cli()
+    for folder in UNDER_CHECK:
+        if path_inside(path, folder):
+            raise ToolInsideFolder(f"the tet-cli this check would run ({path}) is inside the folder being checked; "
+                                   f"a folder cannot supply the program that checks it. Set TET_CLI to a tet-cli kept "
+                                   f"outside the folder")
+    return path
 
 
 VERIFY_OK = re.compile(r"OK +: ed25519 \+ ML-DSA-44 both verify")

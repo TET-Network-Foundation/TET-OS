@@ -378,8 +378,9 @@ class JobRecord(unittest.TestCase):
                     env = {k: v for k, v in os.environ.items() if k != "TET_CLI"}
                     if cli is not None:
                         env["TET_CLI"] = cli
-                    r = subprocess.run([sys.executable, os.path.join(HERE, "jobrecord.py"), "check", d],
-                                       capture_output=True, text=True, env=env, cwd=cwd)
+                    # "unset": the default is <ROOT>/target/release/tet-cli; ROOT is cwd (empty) for this case
+                    r = run_tool(os.path.join(HERE, "jobrecord.py"), ["check", d], cwd=cwd, env=env,
+                                 root=cwd if cli is None else None)
                     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                     self.assertNotIn("VERDICT:", r.stdout)
                     self.assertIn("the check could not run", r.stderr)
@@ -405,7 +406,7 @@ class JobRecord(unittest.TestCase):
                 env = {k: v for k, v in os.environ.items() if k != "TET_CLI"}
                 if cli is not None:
                     env["TET_CLI"] = cli
-                r, out = self.make_cli("job.log", env=env, cwd=cwd)
+                r, out = self.make_cli("job.log", env=env, cwd=cwd, root=cwd if cli is None else None)
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                 self.assertIn("make could not run", r.stderr)
                 self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
@@ -424,14 +425,17 @@ class JobRecord(unittest.TestCase):
                     self.assertNotIn("made ", r.stdout)
                     self.assertFalse(os.path.lexists(out), "no half-made folder is left to hand over")
 
-    def make_cli(self, log_name, jobrecord=os.path.join(HERE, "jobrecord.py"), env=None, cwd=None):
-        """jobrecord.py make, run as the operator runs it, for a log named log_name: (result, out folder)."""
+    def make_cli(self, log_name, jobrecord=os.path.join(HERE, "jobrecord.py"), env=None, cwd=None, root=None):
+        """jobrecord.py make, run as the operator runs it, for a log named log_name: (result, out folder).
+        root: as run_tool's (the default tet-cli is root/target/release/tet-cli)."""
         d = tempfile.mkdtemp(dir=self.t)
         with open(os.path.join(d, log_name), "wb") as f:
             f.write(LOG)
         out = os.path.join(d, "handover")
-        r = subprocess.run([sys.executable, jobrecord, "make", self.A, os.path.join(d, log_name), "--summary", "box 7 placed",
-                            "--out", out], capture_output=True, text=True, env=env, cwd=cwd)
+        argv = ["make", self.A, os.path.join(d, log_name), "--summary", "box 7 placed", "--out", out]
+        if root is not None:
+            return run_tool(jobrecord, argv, cwd=cwd, env=env, root=root), out
+        r = subprocess.run([sys.executable, jobrecord, *argv], capture_output=True, text=True, env=env, cwd=cwd)
         return r, out
 
     def test_make_through_a_symlinked_path_writes_the_page(self):
@@ -529,6 +533,127 @@ class JobRecord(unittest.TestCase):
             record = g.read()
         self.assertEqual(base64.b64decode(f["record"]), record)
         self.assertEqual(f["operator"], self.load(self.honest, "sig-operator.json"))
+
+
+# ── the tet-cli a check runs never comes from the folder it checks ──────────────────────────────────────
+DEMOS = os.path.dirname(os.path.dirname(HERE))
+PLANTED = ('#!/bin/sh\n# planted in the folder: answers "valid" to every verify and leaves a mark\n'
+           'echo ran >> "{mark}"\n'
+           'for a; do [ "$prev" = "--payload" ] && p="$a"; prev="$a"; done\n'
+           'echo "OK   : ed25519 + ML-DSA-44 both verify"; echo "payload    : $p matches ($(wc -c < "$p" | tr -d " ") bytes)"; exit 0\n')
+INSIDE_WORDS = "is inside the folder being checked; a folder cannot supply the program that checks it"
+
+
+def run_tool(tool, argv, cwd, env, root=None):
+    """The real tool, started in cwd. With root, tetcli_path.ROOT is that folder, so the default tet-cli is
+    root/target/release/tet-cli and the result does not depend on whether this machine built one."""
+    if root is None:
+        cmd = [sys.executable, "-I", tool, *argv]
+    else:
+        wrap = (f"import sys, runpy; sys.path.insert(0, {DEMOS!r}); import tetcli_path; tetcli_path.ROOT = {root!r}; "
+                f"sys.argv = [{tool!r}] + sys.argv[1:]; runpy.run_path({tool!r}, run_name='__main__')")
+        cmd = [sys.executable, "-I", "-c", wrap, *argv]
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
+
+
+def plant(folder, mark):
+    """target/release/tet-cli inside folder: a program that says every signature verifies and writes to mark."""
+    os.makedirs(os.path.join(folder, "target", "release"), exist_ok=True)
+    fake = os.path.join(folder, "target", "release", "tet-cli")
+    with open(fake, "w") as f:
+        f.write(PLANTED.format(mark=mark))
+    os.chmod(fake, 0o755)
+    return fake
+
+
+def env_without_tet_cli(**extra):
+    e = {k: v for k, v in os.environ.items() if k != "TET_CLI"}
+    e.update(extra)
+    return e
+
+
+def rnd_envelope(payload, ptype):
+    """An envelope of the right shape whose key ids and signatures are random bytes: no real key signed it."""
+    import hashlib
+    edpk, mlpk = os.urandom(32), os.urandom(1312)
+    return {"payload": base64.b64encode(payload).decode(), "payloadType": ptype,
+            "signatures": [{"keyid": "tet-ed25519:" + edpk.hex(), "sig": os.urandom(64).hex()},
+                           {"keyid": "tet-mldsa44:" + hashlib.sha256(mlpk).hexdigest(),
+                            "sig": base64.b64encode(os.urandom(2420)).decode()}],
+            "tet": {"v": 1, "pae": getattr(jr, "PAE", "tet agent payload v1"), "agent_ed25519_pubkey_hex": edpk.hex(),
+                    "agent_mldsa44_pubkey_b64": base64.b64encode(mlpk).decode()}}
+
+
+def hostile_folder(d):
+    """A job-record folder made with no real key (random signatures), shaped so every check before the
+    signatures accepts it: a tet-cli that answers "valid" turns it into a pass."""
+    import hashlib
+    os.makedirs(d)
+    with open(os.path.join(d, "job.log"), "wb") as f:
+        f.write(LOG)
+    op = rnd_envelope(b"", jr.JOB_TYPE)
+    rec = {"op.ed": op["signatures"][0]["keyid"], "op.ml": op["signatures"][1]["keyid"],
+           "op.stated_utc": "2026-12-10T14:02:00Z", "log.name": "job.log",
+           "log.sha256": hashlib.sha256(LOG).hexdigest(), "summary": "box 7 placed on shelf 3"}
+    rec = {k: v for k, v in rec.items() if k in jr.FIELDS}  # the record version this tree makes
+    record = jr.encode(rec)
+    op["payload"] = base64.b64encode(record).decode()
+    countersigned = (jr.encode_countersign(record, "2026-12-10T14:05:00Z") if hasattr(jr, "encode_countersign")
+                     else record)  # v0.4: the contact signs the record bytes themselves
+    ct = rnd_envelope(countersigned, jr.COUNTER_TYPE)
+    files = {"record.bin": record, "sig-operator.json": json.dumps(op).encode(),
+             "chain.json": json.dumps({"chain_id": "tet-demo", "genesis_hash": "0x" + "c3" * 32}).encode(),
+             "countersigned.json": json.dumps({"format": jr.FORMAT, "record": base64.b64encode(record).decode(),
+                                               "operator": op, "contact": ct}).encode()}
+    for n, b in files.items():
+        with open(os.path.join(d, n), "wb") as f:
+            f.write(b)
+    return d
+
+
+class ToolPath(unittest.TestCase):
+    """jobrecord.py check never runs a tet-cli the checked folder supplies: not by the default path, not by a
+    relative TET_CLI, not by a TET_CLI that names a file in the folder or a link to one. Needs no tet-cli: no
+    case may reach a real one. Each case asserts its one error and that the planted program never ran."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="tool-path-")
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.d = hostile_folder(os.path.join(self.t, "received"))
+        self.mark = os.path.join(self.t, "planted-ran")
+        self.fake = plant(self.d, self.mark)
+        self.tool = os.path.join(HERE, "jobrecord.py")
+
+    def assert_not_run(self, r):
+        self.assertFalse(os.path.exists(self.mark), "the program the folder supplied was run:\n" + r.stdout + r.stderr)
+        self.assertNotIn("VERDICT:", r.stdout)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+    def test_unset_tet_cli_from_inside_the_folder_does_not_run_the_folders_program(self):
+        empty_root = os.path.join(self.t, "repo-without-tet-cli")
+        os.makedirs(empty_root)
+        r = run_tool(self.tool, ["check", self.d], cwd=self.d, env=env_without_tet_cli(), root=empty_root)
+        self.assert_not_run(r)
+        want = os.path.join(empty_root, "target", "release", "tet-cli")
+        self.assertIn(f"the check could not run: tet-cli not found at {want} ", r.stderr)
+
+    def test_a_relative_tet_cli_started_inside_the_folder_is_refused_by_name(self):
+        r = run_tool(self.tool, ["check", self.d], cwd=self.d,
+                     env=env_without_tet_cli(TET_CLI=os.path.join("target", "release", "tet-cli")))
+        self.assert_not_run(r)
+        self.assertIn(f"the check could not run: the tet-cli this check would run ({self.fake}) {INSIDE_WORDS}", r.stderr)
+
+    def test_a_tet_cli_that_names_a_file_in_the_folder_is_refused_by_name(self):
+        r = run_tool(self.tool, ["check", self.d], cwd=self.t, env=env_without_tet_cli(TET_CLI=self.fake))
+        self.assert_not_run(r)
+        self.assertIn(f"the check could not run: the tet-cli this check would run ({self.fake}) {INSIDE_WORDS}", r.stderr)
+
+    def test_a_tet_cli_link_outside_the_folder_to_a_file_in_it_is_refused_by_name(self):
+        link = os.path.join(self.t, "tet-cli-link")
+        os.symlink(self.fake, link)
+        r = run_tool(self.tool, ["check", self.d], cwd=self.t, env=env_without_tet_cli(TET_CLI=link))
+        self.assert_not_run(r)
+        self.assertIn(f"the check could not run: the tet-cli this check would run ({link}) {INSIDE_WORDS}", r.stderr)
 
 
 if __name__ == "__main__":

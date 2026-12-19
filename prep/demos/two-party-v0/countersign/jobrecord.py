@@ -129,8 +129,11 @@ def make(d, log, summary, out):
 
 def write_folder(d, log, rec, record, env, ed, ml, out):
     page = os.path.join(out, "countersign.html")
+    node = tp.helper("node")  # absolute, from absolute PATH entries only: never a node in the current folder
+    if node is None:
+        raise tp.ToolFault("node was not found: making the record needs node 20 or later")
     try:
-        r = subprocess.run(["node", os.path.join(HERE, "build_page.mjs"), page], capture_output=True, text=True,
+        r = subprocess.run([node, os.path.join(HERE, "build_page.mjs"), page], capture_output=True, text=True,
                            timeout=BUILD_TIMEOUT)
     except FileNotFoundError:
         raise tp.ToolFault("node was not found: making the record needs node 20 or later") from None
@@ -208,7 +211,12 @@ def not_a_record_folder(folder):
 
 
 def check(folder, pin_operator=None, pin_contact=None, chain_path=None):
-    """(exit code, report text)."""
+    """(exit code, report text). No tet-cli inside `folder` is ever run (tp.checking)."""
+    with tp.checking(folder):
+        return _check(folder, pin_operator, pin_contact, chain_path)
+
+
+def _check(folder, pin_operator=None, pin_contact=None, chain_path=None):
     wrong = not_a_record_folder(folder)
     if wrong:
         return 1, tp.printable(wrong) + "\n"
