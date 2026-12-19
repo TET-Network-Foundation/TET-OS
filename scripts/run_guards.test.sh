@@ -18,7 +18,7 @@ mkdir -p tet-network/ui/node_modules 2>/dev/null   # the runner refuses to start
 # The number of cases this test must run. Each pass or flunk below is one case; a case that silently
 # stops running (an `if` that is never entered) turns the count wrong and the test red. The run with
 # --inner skips exactly one case: the one that starts it.
-CASES=83
+CASES=89
 expected=$CASES; [ "$inner" = 1 ] && expected=$((CASES - 1))
 failed=0; ran=0
 pass() { echo "ok   $1"; ran=$((ran + 1)); }
@@ -250,6 +250,26 @@ case_rc "a green step that skips for a missing variable: exit 2, not 0" 2 "SKIP 
 census 0 "$(printf 'skip-ok\tci.yml\trust\tneeds a variable\t^skip R0 \tcovered elsewhere, for this test')"
 commit skipok
 case_rc "a skip named in the census: green, and the skip is printed with its reason" 0 "skip named in the census: skip R0 the real check (NOT_SET_HERE is not set)  (covered elsewhere, for this test)"
+# A skip-ok line that ends in "only on <system>" excuses the skip on that system only. The system is
+# faked both ways (platform.system() replaced before the runner starts), so these cases mean the same
+# on the Mac and on Linux CI.
+mkdir -p "$W/as-Linux" "$W/as-Darwin"
+for os_name in Linux Darwin; do printf 'import platform\nplatform.system = lambda: "%s"\n' "$os_name" > "$W/as-$os_name/sitecustomize.py"; done
+census 0 "$(printf 'skip-ok\tci.yml\trust\tneeds a variable\t^skip R0 \tcovered elsewhere, for this test\tonly on Linux')"
+commit skipoklinux
+PYTHONPATH="$W/as-Linux" case_rc "a Linux-only skip line, run as Linux: green, the skip printed with its reason and its condition" 0 "skip named in the census: skip R0 the real check (NOT_SET_HERE is not set)  (covered elsewhere, for this test; only on Linux)"
+PYTHONPATH="$W/as-Darwin" case_rc "the same Linux-only skip line, run as Darwin: the skip is not excused, exit 2" 2 "SKIP needs a variable"
+census 0 "$(printf 'skip-ok\tci.yml\trust\tneeds a variable\t^skip R0 \tcovered elsewhere, for this test\tonly on macOS')"
+commit skipokbados
+case_rc "a skip line whose condition is not a system platform.system() names: exit 2, the line named" 2 "line 2: its last field 'only on macOS' is not"
+# The real census: lines A (two-party sketch) and B (product folder, chflags) excuse their step's skip
+# on Linux, and never on the Mac. Read from the runner's own plan, which lists each excused skip.
+B_STEP="python3 prep/demos/product-folder-v0/test_tet_operator.py"; A_STEP="python3 prep/demos/two-party-v0/test_twoparty.py"
+plan_linux=$(PYTHONPATH="$W/as-Linux" python3 scripts/run_guards.py "$PWD" target/release/tet-cli --plan | sed -n 's/^skip-ok	//p')
+plan_darwin=$(PYTHONPATH="$W/as-Darwin" python3 scripts/run_guards.py "$PWD" target/release/tet-cli --plan | sed -n 's/^skip-ok	//p')
+if printf '%s\n' "$plan_linux" | grep -F -- "$B_STEP	" > /dev/null && printf '%s\n' "$plan_linux" | grep -F -- "$A_STEP	" > /dev/null; then pass "the real census excuses the product-folder and two-party skips on Linux"; else flunk "the real census excuses the product-folder and two-party skips on Linux" "$plan_linux"; fi
+if ! printf '%s\n' "$plan_darwin" | grep -F -- "$B_STEP	" > /dev/null; then pass "the real census never excuses the product-folder (chflags) skip on Darwin"; else flunk "the real census never excuses the product-folder (chflags) skip on Darwin" "$plan_darwin"; fi
+if ! printf '%s\n' "$plan_darwin" | grep -F -- "$A_STEP	" > /dev/null; then pass "the real census never excuses the two-party sketch skip on Darwin"; else flunk "the real census never excuses the two-party sketch skip on Darwin" "$plan_darwin"; fi
 census 0
 printf 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skipUnless(False, "no tool")\n    def test_a(self): pass\nunittest.main()\n' > "$R/prep/demos/x/test_skipunless.py"
 wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_skipunless.py'

@@ -5,6 +5,8 @@
 #   exclude  <workflow file> <job> <step name, or "run: <first line>"> <reason, printed on every run>
 #   drop     <workflow file> <job> <step> <exact line taken out of that step> <reason>
 #   skip-ok  <workflow file> <job> <step> <regex of an output line that says it skipped> <reason>
+#            [only on Linux|Darwin|Windows]: with this 7th field the skip is excused only on that
+#            system (platform.system()); elsewhere it stops the run as if the line were not there.
 # A line that matches no step stops the run (exit 2), so this file cannot go stale quietly.
 # Lower the floor only together with the commit that removes the step.
 floor	117
@@ -57,3 +59,5 @@ exclude	ci.yml	firm-zip	simulated drone encounter — two-party record, each tam
 exclude	ci.yml	firm-zip	product folder — check my computer names each missing thing and changes nothing	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
 exclude	ci.yml	firm-zip	product folder — the operator's one command, start to a countersigned record, each refusal named	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
 exclude	ci.yml	firm-zip	product folder — the firm's zip names nobody, each kind refused with its count	firm-zip matrix: the python of each OS runs this test. CI only: macos and ubuntu runners (on NOT_ON_WINDOWS, so not on windows); not run by run_guards.sh on this Mac; the rust job step of the same name runs it here
+skip-ok	ci.yml	rust	two-party record sketch — each refusal gives its exact problems	^OK \(skipped=1\)	needs commit 1d3186a0 of the sketch's own branch; no clone holds it, so the v0.1 comparison test skips itself here	only on Linux
+skip-ok	ci.yml	rust	product folder — the operator's one command, start to a countersigned record, each refusal named	^OK \(skipped=1\)	the chflags test is macOS-only; it runs on the Mac	only on Linux

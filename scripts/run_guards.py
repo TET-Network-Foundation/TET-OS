@@ -32,6 +32,7 @@ binary built after the commit from another tree passes.
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -102,12 +103,19 @@ EXPR = re.compile(r"\$\{\{\s*github\.workspace\s*\}\}")
 SKIP = re.compile(r"^\s*(skip|skipped|skipping)\b|\bskipped=\d|\.\.\. skipped\b|\b\d+ skipped\b", re.I)
 
 
+# A skip-ok line that ends in "only on <system>" excuses its skip only where platform.system() gives
+# that name; elsewhere the skip stops the run as if the line were not there. The line must still name a
+# real step everywhere, so it cannot go stale on the system where it is idle. Read at each use, never
+# from the environment, so nothing a caller sets can make a Mac run take a Linux-only excuse.
+ONLY_ON = re.compile(r"only on (Linux|Darwin|Windows)")
+
+
 def read_table() -> tuple[int | None, list[list[str]]]:
     path = os.path.join(ROOT, TABLE)
     if not os.path.isfile(path):
         cant(f"no {TABLE}: it names every CI step this run leaves out, and why")
     floor, entries = None, []
-    want = {"exclude": 5, "drop": 6, "skip-ok": 6}
+    want = {"exclude": (5,), "drop": (6,), "skip-ok": (6, 7)}  # a skip-ok line may end in "only on <system>"
     with open(path, encoding="utf-8") as f:
         for n, raw in enumerate(f, 1):
             line = raw.rstrip("\n")
@@ -116,7 +124,9 @@ def read_table() -> tuple[int | None, list[list[str]]]:
             parts = line.split("\t")
             if parts[0] == "floor" and len(parts) == 2 and parts[1].isdigit():
                 floor = int(parts[1], 10)
-            elif parts[0] in want and len(parts) == want[parts[0]] and all(p.strip() for p in parts):
+            elif parts[0] in want and len(parts) in want[parts[0]] and all(p.strip() for p in parts):
+                if len(parts) == 7 and not ONLY_ON.fullmatch(parts[6]):
+                    cant(f"{TABLE} line {n}: its last field {parts[6]!r} is not \"only on Linux\", \"only on Darwin\" or \"only on Windows\"")
                 entries.append(parts + [str(n)])
             else:
                 cant(f"{TABLE} line {n} is not a floor, exclude, drop or skip-ok line with its tab-separated fields")
@@ -215,9 +225,12 @@ def census() -> tuple[list[dict], int]:
             s["drops"].append((rest[0], rest[1], e[-1]))
         else:
             try:
-                s["allow"].append((re.compile(rest[0]), rest[1]))
+                pat = re.compile(rest[0])  # checked on every system, also where the line is idle
             except re.error as exc:
                 cant(f"{TABLE} line {e[-1]}: bad pattern: {exc}")
+            if len(rest) == 3 and ONLY_ON.fullmatch(rest[2]).group(1) != platform.system():
+                continue  # this system does not take the excuse; the step's skip stops the run here
+            s["allow"].append((pat, rest[1] if len(rest) == 2 else f"{rest[1]}; {rest[2]}"))
     print(f"run_guards: census: {n_wf} push workflows, {total} run steps, {actions} action steps (CI only)")
     if total < floor:
         cant(f"census found {total} run steps, fewer than the floor of {floor} in {TABLE}: a workflow or step went missing, or was not read")
@@ -438,6 +451,8 @@ excluded = total - len(planned)
 if PLAN:
     for p in planned:
         print(f"plan\t{p['wd']}\t{p['label']}")
+        for pat, _ in p["allow"]:
+            print(f"skip-ok\t{p['label']}\t{pat.pattern}")  # the skips this system excuses for the step
     sys.exit(0)
 if os.environ.get("TET_GUARDS_LIST"):
     planned = from_list(os.environ["TET_GUARDS_LIST"])
