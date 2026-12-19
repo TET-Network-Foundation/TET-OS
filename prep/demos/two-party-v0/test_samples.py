@@ -46,6 +46,27 @@ PHRASE = re.compile(rb"(?m)^\s*[a-z]{3,8}( [a-z]{3,8}){11,23}\s*$")
 SAMPLE_TIME = "1970-01-01T00:00:00Z"
 # A date with a year after 1970 written as digits, as a clock time is.
 DATE = re.compile(rb"(?<![0-9])(197[1-9]|19[89][0-9]|2[0-9]{3})-[01][0-9]-[0-3][0-9]")
+# The bytes that continue a name in lowercased text: letters, digits and '+', the base64 alphabet less
+# '/' and '='. A folder is in a file as a path only where no such byte stands right before its first
+# slash (a run of slashes counts as one) and none right after it.
+NAME_BYTE = frozenset(b"abcdefghijklmnopqrstuvwxyz0123456789+")
+
+
+def holds_path(folder, low):
+    """True when the lowercased bytes `low` hold the folder `folder` (lowercased, starting with '/') as a
+    path: itself, or followed by '/', a quote, a space, the end or any byte not in NAME_BYTE. Inside
+    base64 a chance '/tmp' has a letter, digit or '+' on one side unless the base64 string itself begins
+    with it and a '/' or '=' follows: about 1 in 10^8 per string, against 1 in 2 million per byte before."""
+    i = low.find(folder)
+    while i != -1:
+        j = i
+        while j > 0 and low[j - 1] == 0x2F:
+            j -= 1
+        end = i + len(folder)
+        if (j == 0 or low[j - 1] not in NAME_BYTE) and (end == len(low) or low[end] not in NAME_BYTE):
+            return True
+        i = low.find(folder, i + 1)
+    return False
 
 
 def run(*argv):
@@ -172,6 +193,8 @@ class Samples(unittest.TestCase):
         marks = {getpass.getuser(), os.path.expanduser("~"), socket.gethostname(),
                  socket.gethostname().split(".")[0], os.path.realpath(tempfile.gettempdir()), tempfile.gettempdir()}
         marks = {m.lower().encode() for m in marks if len(m) >= 3}
+        # Folders (the home and temporary folder) are looked for as paths, everything else as plain bytes.
+        folders = {m for m in marks if m.startswith(b"/")}
         near = (self.made_from - 2 * 86400, self.made_to + 2 * 86400)
 
         def numbers(v):
@@ -195,8 +218,11 @@ class Samples(unittest.TestCase):
                 path = os.path.join(root, n)
                 with open(path, "rb") as f:
                     b = f.read()
-                for m in marks:
-                    self.assertNotIn(m, b.lower(), path)
+                low = b.lower()
+                for m in marks - folders:
+                    self.assertNotIn(m, low, path)
+                for m in folders:
+                    self.assertFalse(holds_path(m, low), (path, m))
                 self.assertIsNone(DATE.search(b), path)
                 if n.endswith(".json"):
                     for x in numbers(json.loads(b)):
