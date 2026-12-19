@@ -143,8 +143,16 @@ def sha256_hex(b):
     return hashlib.sha256(b).hexdigest()
 
 
+# Read once at import, before any folder is read: a relative --tet-cli or TET_CLI means relative to here.
+START_DIR = os.getcwd()
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
 def tet_cli(args):
-    return args.tet_cli or os.environ.get("TET_CLI") or "target/release/tet-cli"
+    """Always an absolute path, never found relative to the folder a command later works in: --tet-cli, else
+    TET_CLI, made absolute against the start folder; else <repo>/target/release/tet-cli from this file's place."""
+    path = args.tet_cli or os.environ.get("TET_CLI") or os.path.join(REPO_ROOT, "target", "release", "tet-cli")
+    return os.path.normpath(os.path.join(START_DIR, path))
 
 
 def chain_env(d):

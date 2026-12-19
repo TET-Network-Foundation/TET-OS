@@ -1230,8 +1230,11 @@ def main():
         for f in given[1::2]:
             if inside(f, a.receive):
                 sys.exit(f"{f}: a pin or chain file given with --receive must be kept outside the folder it checks")
+    a.tet_cli = os.path.abspath(a.tet_cli)  # against the start folder: the tools run with another cwd
     if not os.path.isfile(a.tet_cli):
         sys.exit("tet-cli not found: set TET_CLI or give --tet-cli")
+    if a.receive is not None and inside(a.tet_cli, a.receive):
+        sys.exit("--tet-cli: is inside the folder given with --receive; a folder cannot supply the program that checks it")
     if a.receive is not None and (os.path.islink(a.receive.rstrip("/") or "/") or not os.path.isdir(a.receive)
                                   or not NAME.fullmatch(os.path.basename(os.path.realpath(a.receive)))):
         sys.exit("--receive: give a folder (not a link, and a name with no control character)")
