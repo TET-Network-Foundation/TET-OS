@@ -71,16 +71,16 @@ methods = { path = "../methods", optional = true }
 nexus-protocol = { path = "../nexus-protocol" }
 libp2p-webrtc = { version = "0.10.0-alpha", features = ["tokio"] }
 
-# macOS only: the Keychain / Secure Enclave signer (src/bin/tet-signer.rs, all inside
-# #[cfg(target_os = "macos")]). As plain dependencies they pulled core-foundation into every build,
-# and core-foundation 0.10 does not compile on Windows (std::os::unix, libc::PATH_MAX).
-# tet-core/tests/macos_only_deps.rs fails if either becomes a dependency on any other system.
 # systemd's notify socket (swarm_health.rs). The crate uses std::os::unix and does not compile on
 # Windows; there, the watchdog runs without systemd (no READY=1, no pings), as it does on any host
 # not started by systemd.
 [target.'cfg(unix)'.dependencies]
 sd-notify = "0.4"
 
+# macOS only: the Keychain / Secure Enclave signer (src/bin/tet-signer.rs, all inside
+# #[cfg(target_os = "macos")]). As plain dependencies they pulled core-foundation into every build,
+# and core-foundation 0.10 does not compile on Windows (std::os::unix, libc::PATH_MAX).
+# tet-core/tests/macos_only_deps.rs fails if either becomes a dependency on any other system.
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { version = "3", features = ["OSX_10_15"] }
 security-framework-sys = "2"
