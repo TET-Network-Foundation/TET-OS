@@ -18,7 +18,7 @@ mkdir -p tet-network/ui/node_modules 2>/dev/null   # the runner refuses to start
 # The number of cases this test must run. Each pass or flunk below is one case; a case that silently
 # stops running (an `if` that is never entered) turns the count wrong and the test red. The run with
 # --inner skips exactly one case: the one that starts it.
-CASES=89
+CASES=94
 expected=$CASES; [ "$inner" = 1 ] && expected=$((CASES - 1))
 failed=0; ran=0
 pass() { echo "ok   $1"; ran=$((ran + 1)); }
@@ -254,7 +254,21 @@ case_rc "a skip named in the census: green, and the skip is printed with its rea
 # faked both ways (platform.system() replaced before the runner starts), so these cases mean the same
 # on the Mac and on Linux CI.
 mkdir -p "$W/as-Linux" "$W/as-Darwin"
-for os_name in Linux Darwin; do printf 'import platform\nplatform.system = lambda: "%s"\n' "$os_name" > "$W/as-$os_name/sitecustomize.py"; done
+# The fake shadows the interpreter's own sitecustomize (Homebrew's is what adds its site-packages, and
+# with it PyYAML), so after faking the system it runs the next sitecustomize on sys.path, as if it were
+# not there. Only these cases put it on PYTHONPATH; the runner itself is not changed.
+for os_name in Linux Darwin; do
+  cat > "$W/as-$os_name/sitecustomize.py" <<EOF_FAKE
+import platform
+platform.system = lambda: "$os_name"
+import importlib.machinery, importlib.util, os, sys
+_here = os.path.dirname(os.path.abspath(__file__))
+_rest = [p for p in sys.path if os.path.abspath(p or os.curdir) != _here]
+_spec = importlib.machinery.PathFinder.find_spec("sitecustomize", _rest)
+if _spec is not None and _spec.loader is not None:
+    _spec.loader.exec_module(importlib.util.module_from_spec(_spec))
+EOF_FAKE
+done
 census 0 "$(printf 'skip-ok\tci.yml\trust\tneeds a variable\t^skip R0 \tcovered elsewhere, for this test\tonly on Linux')"
 commit skipoklinux
 PYTHONPATH="$W/as-Linux" case_rc "a Linux-only skip line, run as Linux: green, the skip printed with its reason and its condition" 0 "skip named in the census: skip R0 the real check (NOT_SET_HERE is not set)  (covered elsewhere, for this test; only on Linux)"
@@ -270,6 +284,35 @@ plan_darwin=$(PYTHONPATH="$W/as-Darwin" python3 scripts/run_guards.py "$PWD" tar
 if printf '%s\n' "$plan_linux" | grep -F -- "$B_STEP	" > /dev/null && printf '%s\n' "$plan_linux" | grep -F -- "$A_STEP	" > /dev/null; then pass "the real census excuses the product-folder and two-party skips on Linux"; else flunk "the real census excuses the product-folder and two-party skips on Linux" "$plan_linux"; fi
 if ! printf '%s\n' "$plan_darwin" | grep -F -- "$B_STEP	" > /dev/null; then pass "the real census never excuses the product-folder (chflags) skip on Darwin"; else flunk "the real census never excuses the product-folder (chflags) skip on Darwin" "$plan_darwin"; fi
 if ! printf '%s\n' "$plan_darwin" | grep -F -- "$A_STEP	" > /dev/null; then pass "the real census never excuses the two-party sketch skip on Darwin"; else flunk "the real census never excuses the two-party sketch skip on Darwin" "$plan_darwin"; fi
+# The same cases with a python whose own sitecustomize adds the folder that holds PyYAML, as Homebrew's
+# python does (its sitecustomize, in the standard library's folder, adds /opt/homebrew/lib/pythonX.Y/
+# site-packages). The fake above sits first on PYTHONPATH and must not hide that one: if it did, PyYAML
+# would vanish and every case would stop at "python3 has no PyYAML" (exit 2) instead of reaching the
+# census. Here "python3" is a wrapper that plays Homebrew: a venv without the system's or the user's
+# packages, with a folder holding its own sitecustomize.py placed on sys.path after the caller's
+# PYTHONPATH (where Homebrew's sits), so PyYAML is reachable only through that sitecustomize.
+HB="$W/homebrew-like"; HB_SITE="$W/homebrew-like-site"; HB_SC="$W/homebrew-like-sitecustomize"
+mkdir -p "$HB/bin" "$HB_SITE" "$HB_SC"
+yaml_dir=$(python3 -c 'import os, yaml; print(os.path.dirname(yaml.__file__))' 2>/dev/null)
+hb_made=0
+if [ -n "$yaml_dir" ] && python3 -m venv --without-pip "$HB/venv" > /dev/null 2>&1 && cp -R "$yaml_dir" "$HB_SITE/yaml"; then
+  printf 'import sys\nsys.path.append(%s)\n' "'$HB_SITE'" > "$HB_SC/sitecustomize.py"
+  printf '#!/bin/sh\nPYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}%s" exec "%s" "$@"\n' "$HB_SC" "$HB/venv/bin/python3" > "$HB/bin/python3"
+  chmod +x "$HB/bin/python3" && hb_made=1
+fi
+hb_yaml=$([ "$hb_made" = 1 ] && "$HB/bin/python3" -c 'import yaml; print(yaml.__file__)' 2>&1)
+if [ "$hb_made" = 1 ] && [ "${hb_yaml#"$HB_SITE"/}" != "$hb_yaml" ]; then pass "the Homebrew-like python finds PyYAML only through its own sitecustomize"; else flunk "the Homebrew-like python finds PyYAML only through its own sitecustomize" "made=$hb_made yaml_dir=$yaml_dir yaml=$hb_yaml"; fi
+census 0 "$(printf 'skip-ok\tci.yml\trust\tneeds a variable\t^skip R0 \tcovered elsewhere, for this test\tonly on Linux')"
+commit skipoklinux2
+PATH="$HB/bin:$PATH" PYTHONPATH="$W/as-Linux" case_rc "with a Homebrew-like python: the Linux-only skip line, run as Linux, is green" 0 "skip named in the census: skip R0 the real check (NOT_SET_HERE is not set)  (covered elsewhere, for this test; only on Linux)"
+PATH="$HB/bin:$PATH" PYTHONPATH="$W/as-Darwin" case_rc "with a Homebrew-like python: the same line, run as Darwin, stops at the skip (exit 2), not at PyYAML" 2 "SKIP needs a variable"
+# Each plan must run (exit 0, a header line) before what it lacks can mean anything: a plan that
+# died at PyYAML lists no excused skip, and "never excuses on Darwin" would then pass by itself.
+hb_plan_l=$(PYTHONPATH="$W/as-Linux" "$HB/bin/python3" scripts/run_guards.py "$PWD" target/release/tet-cli --plan 2>&1); hb_rc_l=$?
+hb_plan_d=$(PYTHONPATH="$W/as-Darwin" "$HB/bin/python3" scripts/run_guards.py "$PWD" target/release/tet-cli --plan 2>&1); hb_rc_d=$?
+hb_ok_l=$(printf '%s\n' "$hb_plan_l" | sed -n 's/^skip-ok	//p'); hb_ok_d=$(printf '%s\n' "$hb_plan_d" | sed -n 's/^skip-ok	//p')
+if [ "$hb_rc_l" = 0 ] && printf '%s\n' "$hb_ok_l" | grep -F -- "$B_STEP	" > /dev/null && printf '%s\n' "$hb_ok_l" | grep -F -- "$A_STEP	" > /dev/null; then pass "with a Homebrew-like python: the real census excuses both skips on Linux"; else flunk "with a Homebrew-like python: the real census excuses both skips on Linux" "rc=$hb_rc_l $(printf '%s\n' "$hb_plan_l" | tail -n 3)"; fi
+if [ "$hb_rc_d" = 0 ] && [ -n "$(printf '%s\n' "$hb_plan_d" | grep -v '^skip-ok	')" ] && ! printf '%s\n' "$hb_ok_d" | grep -F -e "$B_STEP	" -e "$A_STEP	" > /dev/null; then pass "with a Homebrew-like python: the plan runs as Darwin and excuses neither skip"; else flunk "with a Homebrew-like python: the plan runs as Darwin and excuses neither skip" "rc=$hb_rc_d $(printf '%s\n' "$hb_plan_d" | tail -n 3)"; fi
 census 0
 printf 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skipUnless(False, "no tool")\n    def test_a(self): pass\nunittest.main()\n' > "$R/prep/demos/x/test_skipunless.py"
 wf ci.yml 'on: push\njobs:\n  rust:\n    steps:\n      - run: python3 prep/demos/x/test_skipunless.py'
