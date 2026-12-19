@@ -44,3 +44,7 @@ next-env.d.ts
 
 # The build manifest is a build output (scripts/build_manifest.mjs).
 /public/build-manifest.json
+
+# tet-pqc-wasm builds into public/pqc/, a build output that is never committed (ci.yml checks it);
+# the build writes its own untracked `*` .gitignore there, which run_guards would otherwise list.
+/public/pqc/

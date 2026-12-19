@@ -217,6 +217,31 @@ pub fn spawn_watchdog(
     )
 }
 
+/// systemd's notify socket. On unix this is `sd_notify`, unchanged. On Windows there is no systemd
+/// and the `sd-notify` crate does not compile (std::os::unix), so the watchdog is never "under
+/// systemd" there and both notifications are no-ops; the stall detection and the exit hook still run.
+#[cfg(unix)]
+mod systemd {
+    pub fn watchdog_enabled(usec: &mut u64) -> bool {
+        sd_notify::watchdog_enabled(false, usec)
+    }
+    pub fn notify_ready() {
+        let _ = sd_notify::notify(false, &[sd_notify::NotifyState::Ready]);
+    }
+    pub fn notify_watchdog() {
+        let _ = sd_notify::notify(false, &[sd_notify::NotifyState::Watchdog]);
+    }
+}
+
+#[cfg(not(unix))]
+mod systemd {
+    pub fn watchdog_enabled(_usec: &mut u64) -> bool {
+        false
+    }
+    pub fn notify_ready() {}
+    pub fn notify_watchdog() {}
+}
+
 /// [`spawn_watchdog`] with the exit hook and the clock injected, so the real loop can be driven by
 /// a test.
 pub fn spawn_watchdog_with(
@@ -228,7 +253,7 @@ pub fn spawn_watchdog_with(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut wd_usec: u64 = 0;
-        let under_watchdog = sd_notify::watchdog_enabled(false, &mut wd_usec);
+        let under_watchdog = systemd::watchdog_enabled(&mut wd_usec);
         // Pet at half of WatchdogSec (systemd guidance), but cap at 20s so `READY=1` is sent promptly
         // after startup (well within the default TimeoutStartSec) and petting has generous margin.
         let ping_interval = if under_watchdog && wd_usec > 0 {
@@ -252,14 +277,14 @@ pub fn spawn_watchdog_with(
                 continue;
             }
             if !ready_sent {
-                let _ = sd_notify::notify(false, &[sd_notify::NotifyState::Ready]);
+                systemd::notify_ready();
                 ready_sent = true;
                 log::info!("[swarm-health] sd_notify READY=1 sent (loop is live)");
             }
             match action {
                 WatchdogAction::Wait => {}
                 WatchdogAction::Pet => {
-                    let _ = sd_notify::notify(false, &[sd_notify::NotifyState::Watchdog]);
+                    systemd::notify_watchdog();
                 }
                 WatchdogAction::Withhold { age_ms } => {
                     log::error!(
