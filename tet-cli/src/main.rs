@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use ed25519_dalek::Signer as _;
 use reqwest::StatusCode;
 use sha2::Digest as _;
+#[cfg(feature = "zk")]
 use std::path::Path;
 use std::time::Duration;
 
@@ -232,6 +233,29 @@ enum TxAction {
     },
 }
 
+/// What a build without the `zk` feature says for every `zk` subcommand, on stderr, and nothing else.
+///
+/// Such a build has no RISC Zero crate in it (that is what lets it build where the `methods` build
+/// script cannot link), so it cannot check a receipt at all. It must not look as if it did: no
+/// success, no request to a node, and no dev mock path, so a `MOCKJ1:` or `MOCKZC1:` file gets this
+/// same sentence. The sentence and the code are pinned by tet-cli/scripts/test_no_zk_refusal.py.
+#[cfg(not(feature = "zk"))]
+const NO_ZK_SENTENCE: &str = "tet-cli: this build has no zero-knowledge support (built without the `zk` feature); no `zk` subcommand can run.";
+
+/// The exit code of that refusal, used for nothing else: 1 is any other failure (an error, a failed
+/// `agent verify`), 2 is a usage error from the argument parser.
+#[cfg(not(feature = "zk"))]
+const NO_ZK_EXIT_CODE: i32 = 3;
+
+#[cfg(not(feature = "zk"))]
+fn refuse_zk_without_support() -> ! {
+    eprintln!("{NO_ZK_SENTENCE}");
+    std::process::exit(NO_ZK_EXIT_CODE)
+}
+
+// Parsed the same in both builds, so the same command line is refused rather than called a usage
+// error; a build without `zk` never reads the fields.
+#[cfg_attr(not(feature = "zk"), allow(dead_code))]
 #[derive(Debug, Subcommand)]
 enum ZkAction {
     /// Placeholder: ZK proof helpers will live here.
@@ -280,6 +304,12 @@ enum FaucetAction {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+
+    // Before anything else is built or read: no HTTP client, no receipt file, no key.
+    #[cfg(not(feature = "zk"))]
+    if matches!(cli.command, Command::Zk { .. }) {
+        refuse_zk_without_support();
+    }
 
     // Touch tet-core types to ensure path dependency is wired.
     let _type_smoke: Option<tet_core::protocol::SignedTxEnvelopeV1> = None;
@@ -534,6 +564,9 @@ TET_TREASURY_ADDRESS / TET_GENESIS_FOUNDER_WALLET_ID do not match the node's."
                 }
             }
         }
+        #[cfg(not(feature = "zk"))]
+        Command::Zk { .. } => refuse_zk_without_support(),
+        #[cfg(feature = "zk")]
         Command::Zk { action } => {
             match action {
                 ZkAction::Verify {
