@@ -218,6 +218,30 @@ jobs:
           cargo build -p tet-cli
           tet-cli/scripts/agent_cli_interop.sh target/debug/tet-cli
 
+      # tet-cli can be built without the `zk` feature, for a system where the `methods` build script
+      # does not link (windows-latest: the firm-zip job's Windows leg builds it that way). Reads the
+      # dependency tree only, no build: without the feature there is no `methods` and no risc0 crate
+      # in it, on any release target and on the Windows target; with it, the same detector finds them.
+      # scripts/run_guards.sh picks this line up too.
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli without zk — no RISC Zero crate and no methods crate in its tree
+        run: python3 tet-cli/scripts/test_no_zk_tree.py
+
+      # The same build, as a binary, next to the default one built above. Each `zk` subcommand is
+      # refused with one fixed sentence, exit code 3, empty stdout and no connection to the node; a
+      # MOCKJ1 or MOCKZC1 file gets the same sentence. The default binary is the control: on the same
+      # input it does not print the sentence. Then the agent interop script, unchanged, on the no-zk
+      # binary: signing and verifying do not depend on the feature.
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli without zk — every zk subcommand refused with one sentence, agent interop passes
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: |
+          set -euo pipefail
+          cargo build -p tet-cli --no-default-features --target-dir target/nozk
+          python3 tet-cli/scripts/test_no_zk_refusal.py --nozk target/nozk/debug/tet-cli --default target/debug/tet-cli
+          tet-cli/scripts/agent_cli_interop.sh target/nozk/debug/tet-cli
+
       # The machine notebook (tools/machine-notebook) signs and checks its log only through tet-cli,
       # so it runs here, on the binary the step above built. A broken log must read INVALID for the
       # reason each case is named for; scripts/run_guards.sh picks this line up too.
@@ -691,6 +715,132 @@ jobs:
           grep -q '^ok   R11 a notebook the page writes is VALID' "$out"
           grep -q '^ok   R11 control: a pin not of this key' "$out"
           grep -q '^ok   R11 an answer the page signs is accepted' "$out"
+
+  # The firm's zip path on the three systems a firm may use. A green run on one system is not a pass on
+  # another: on 2026-12-01 a Mac's 1024-byte path limit hid a Python RecursionError that only Linux hit.
+  # The same steps as in `rust` (which stay there unchanged), on macOS, Linux and Windows, one check name
+  # per system, fail-fast off so one system's failure does not hide another's.
+  #
+  # A step that cannot run on Windows yet is excluded BY NAME: its `if:` adds `runner.os != 'Windows'`
+  # and its exact name is a line of NOT_ON_WINDOWS, which the first step prints. Nothing is skipped
+  # silently. scripts/test_ci_three_os.py (workflow-lint.yml) holds both lists equal.
+  firm-zip:
+    name: firm zip path (${{ matrix.os }})
+    needs: gate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+        include:
+          - os: macos-latest
+            py: python3
+            exe: ""
+            cli_features: ""
+            cli_note: ""
+          - os: ubuntu-latest
+            py: python3
+            exe: ""
+            cli_features: ""
+            cli_note: ""
+          # Windows has no python3 on PATH; the binary carries .exe.
+          # Windows builds tet-cli without the `zk` feature: risc0-zkvm (the host crate) does not
+          # compile there (std::os::unix, std::os::fd; seen with x86_64-pc-windows-gnu). Such a
+          # build has no RISC Zero crate in it and refuses every `zk` subcommand with one sentence
+          # (the rust job's two "tet-cli without zk" steps). The step names say so on that leg.
+          - os: windows-latest
+            py: python
+            exe: .exe
+            cli_features: --no-default-features
+            cli_note: " (--no-default-features: no zk, no RISC Zero crate)"
+    defaults:
+      run:
+        shell: bash
+    env:
+      TET_CLI: target/debug/tet-cli${{ matrix.exe }}
+      # Windows' default console code page cannot print the tests' own sentences.
+      PYTHONUTF8: "1"
+      NOT_ON_WINDOWS: |
+        product folder — check my computer names each missing thing and changes nothing
+        product folder — the operator's one command, start to a countersigned record, each refusal named
+        simulated drone ULog — chunk-signed, each kept case refused on its chunks
+        simulated drone encounter — two-party record, each tamper shown or refused
+        product folder — the firm's zip names nobody, each kind refused with its count
+    steps:
+      # Runs on every system and before the gate, so the list is in every run's log.
+      - name: steps not run on Windows
+        working-directory: .
+        run: |
+          echo "Steps excluded on Windows, by name (they run on macOS and Linux):"
+          printf '%s' "$NOT_ON_WINDOWS" | sed 's/^/  - /'
+
+      # Same as `rust`: the job always starts so its check names are always reported.
+      - name: Docs-only commit — skipping the work, not the check
+        if: needs.gate.outputs.code != 'true'
+        working-directory: .
+        run: echo 'Only documentation changed; nothing in this job can be broken by it.'
+
+      - if: needs.gate.outputs.code == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - if: needs.gate.outputs.code == 'true'
+        name: Install Rust
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: stable
+
+      - if: needs.gate.outputs.code == 'true'
+        name: Cache cargo + target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: firm-zip-${{ hashFiles('**/Cargo.lock') }}
+
+      - if: needs.gate.outputs.code == 'true'
+        name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+
+      # Without this feature the methods build script did not link on windows-latest (LNK2019).
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli — every risc0-zkvm-platform build has export-syscalls (MSVC link)
+        run: ${{ matrix.py }} scripts/test_risc0_platform_features.py
+
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli — build${{ matrix.cli_note }}
+        run: cargo build -p tet-cli ${{ matrix.cli_features }}
+
+      - if: needs.gate.outputs.code == 'true'
+        name: tet-cli — test targets compile; 0 tests today${{ matrix.cli_note }}
+        env:
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
+        run: cargo test -p tet-cli ${{ matrix.cli_features }}
+
+      # Windows (predicted, not yet run there): O_NOFOLLOW, O_DIRECTORY and O_NONBLOCK at import, dir_fd, os.mkfifo, and fcntl in notebook.py.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
+        name: simulated drone ULog — chunk-signed, each kept case refused on its chunks
+        run: ${{ matrix.py }} prep/demos/robot-sim/px4/test_px4.py
+
+      # Windows (predicted, not yet run there): O_NOFOLLOW, O_DIRECTORY and O_NONBLOCK at import, dir_fd, os.mkfifo, and fcntl in notebook.py.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
+        name: simulated drone encounter — two-party record, each tamper shown or refused
+        run: ${{ matrix.py }} prep/demos/robot-sim/encounter/test_encounter.py
+
+      # Windows: runs check-my-computer.sh with /bin/bash and puts #!/bin/sh stubs on PATH.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
+        name: product folder — check my computer names each missing thing and changes nothing
+        run: ${{ matrix.py }} prep/demos/product-folder-v0/test_check_my_computer.py
+
+      # Windows: the key-file checks are POSIX mode bits (chmod 600), and the launcher is tet.sh.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
+        name: product folder — the operator's one command, start to a countersigned record, each refusal named
+        run: ${{ matrix.py }} prep/demos/product-folder-v0/test_tet_operator.py
+
+      # Windows (predicted, not yet run there): expanduser reads USERPROFILE, not the HOME the test sets, and relpath raises if the checkout and home are on two drives.
+      - if: needs.gate.outputs.code == 'true' && runner.os != 'Windows'
+        name: product folder — the firm's zip names nobody, each kind refused with its count
+        run: ${{ matrix.py }} prep/demos/product-folder-v0/test_check_zip_names_nobody.py
 
   ui:
     name: ui (next build)

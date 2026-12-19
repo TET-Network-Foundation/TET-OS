@@ -1,33 +1,43 @@
 #!/usr/bin/env bash
 # Run every guard CI runs, in CI's order, and stop at the first red one.
 #
-#   bash scripts/run_guards.sh            # from the repo root; exit 0 only if every guard is green
+#   bash scripts/run_guards.sh            # from anywhere; checks the repository this script is in
 #   bash scripts/run_guards.sh && git push
 #
-# The list is read from .github/workflows/ci.yml (the `python3 tools/…/test_*.py` and
-# `python3 prep/demos/…/test_*.py` steps, the `node tet-agent-sdk/examples/*.mjs` and
-# `node prep/demos/…/test_*.mjs` steps of the `rust` job, run from the root against
-# target/release/tet-cli unless TET_CLI is set (handed to every step as CI hands it, see below); the
-# `node … scripts/*.mjs` steps of the `ui` job, run
-# from tet-network/ui; and the committed signer's interop check), so the list follows ci.yml for the steps it takes (see
-# Judged below).
-# Steps that need something only CI has (a built server for lang_render_guard, `$RUNNER_TEMP`) are
-# named as skipped, never silently dropped.
-# Judged: each single-line step of the rust, ui and wasm jobs whose command, after `run:`, any
-# spacing and an optional opening quote, is python, python3, python3.x or node followed by a space
-# or tab: it must be on the list, and a step the parser does not take is named and stops the run
-# (exit 2). Not judged: a multi-line `run: |` block, other interpreter names, a quote followed by a
-# space, and a job whose header is not indented by exactly two spaces; such steps are not run and
-# not named.
+# What is run: every step with a `run:` in every workflow under .github/workflows that runs on a
+# push or a pull request, read with a YAML parser (scripts/run_guards.py), however the step is
+# spelled. A step is run here, or it is named in scripts/run_guards.census as excluded with its
+# reason and printed by name on every run. Nothing is left out without a word: a step that cannot
+# run here as written (it installs, builds or reaches the network, or uses a CI expression) and is
+# not excluded by name stops the run (exit 2), and so does a census below the floor in that file.
+# Each step runs as CI runs it: bash -eo pipefail, its working-directory, its env, stdin closed.
 #
-# Judged: every step run from the root receives TET_CLI as a path relative to the repository root,
-# the form ci.yml's rust job gives it (TET_CLI: target/debug/tet-cli); every step run from
-# tet-network/ui receives no TET_CLI, as ci.yml's ui job gives none. Not judged: whether the binary is
-# a debug or a release build, and whether it exists; a missing binary is a red step.
+# What is checked is the commit: a run with a tracked change (staged or not, or hidden by
+# skip-worktree / assume-unchanged) or an untracked file (also one hidden by .git/info/exclude, a
+# global ignore file or an untracked .gitignore) is not run: exit 2. Commit first, then run.
 #
-# Exit codes: 0 every guard run is green and every step not run is named as skipped · 1 a guard is red (it stops there: the guards after it are NOT
-# run) · 2 the guards couldn't be run at all (no node_modules, no ci.yml, untracked files, tet-cli
-# outside the repository). Never 0 unless all ran green.
+# TET_CLI: a step whose env sets TET_CLI (as ci.yml's rust job does) gets the tet-cli path relative
+# to the repository root (absolute where CI gives an absolute one); that binary must exist and be
+# newer than the last commit that changed a path reaching its build, else exit 2. Those paths, for
+# tet-cli and each crate it uses by path: Cargo.toml and src/ (the whole folder for a crate with a
+# build.rs), every file a non-test .rs file there includes, and the workspace's Cargo.toml,
+# Cargo.lock, .cargo/ and rust-toolchain(.toml); not, say, a script under tet-cli/ or a README
+# (tet_cli_sources in scripts/run_guards.py).
+# Default target/release/tet-cli; a caller's TET_CLI (absolute, or relative to where it was started)
+# is turned into that form; a binary outside the repository is exit 2.
+#
+# A green step that prints that it skipped part of itself (`skip …`, unittest's `skipped=`) is exit 2,
+# unless that skip is named in scripts/run_guards.census with its reason. A command not found
+# (exit 127) is exit 2.
+#
+# A red step's whole log is kept in the system temp folder, and the run prints where.
+#
+# Exit codes: 0 every step not excluded by name ran green · 1 a guard is red (it stops there: the
+# guards after it are NOT run) · 2 the guards couldn't be run as CI runs them (see above; also no
+# node_modules, no ci.yml, no python3 or PyYAML). Never 0 unless all ran green.
+#
+# Not judged: a step's `if:` (all run, as on a commit that changes code), `continue-on-error`, what an
+# action (`uses:`) does, and whether tet-cli is a debug or a release build.
 #
 # CLAUDE.md: "A push never happens while any guard is red." A loop over branches runs this per branch
 # and stops at the first non-zero exit.
@@ -38,11 +48,29 @@ UI="$ROOT/tet-network/ui"
 [ -f "$CI" ] || { echo "run_guards: no $CI" >&2; exit 2; }
 [ -d "$UI/node_modules" ] || { echo "run_guards: $UI/node_modules is missing; run npm ci --ignore-scripts there first" >&2; exit 2; }
 
-# Untracked files make a green run meaningless. Guards that scan the repository read `git ls-files`,
-# so a file that is not committed yet is not checked at all: on 2026-11-12 four new guards each
-# reported "all green" while their own file was untracked, and went red once it was committed. So a
-# run with untracked (not ignored) files is not run: exit 2, naming them. Commit first, then run.
-untracked=$(cd "$ROOT" && git ls-files --others --exclude-standard)
+# The commit is what is pushed, so the commit is what is checked: a run whose tree differs from it is
+# not run. Guards that scan the repository read `git ls-files`, so an untracked file is not checked
+# at all: on 2026-11-12 four new guards each reported "all green" while their own file was
+# untracked. A tracked change is the other half: a red commit with a fix only in the tree ran green.
+# A caller's GIT_DIR and friends would point git at another repository; they are dropped.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+g() { git -C "$ROOT" -c core.excludesFile=/dev/null "$@"; }
+top=$(g rev-parse --show-toplevel 2>/dev/null) || { echo "run_guards: $ROOT is not a git checkout git can read; cannot tell what the commit holds" >&2; exit 2; }
+[ "$(cd "$top" && pwd -P)" = "$(cd "$ROOT" && pwd -P)" ] || { echo "run_guards: $ROOT is inside another checkout ($top)" >&2; exit 2; }
+changed=$(g status --porcelain=v1 --untracked-files=no --ignore-submodules=none) || { echo "run_guards: git status failed" >&2; exit 2; }
+flagged=$(g ls-files -v | grep -E '^([a-z]|S) ' | cut -c3-) || [ $? = 1 ] || { echo "run_guards: git ls-files failed" >&2; exit 2; }
+if [ -n "$changed$flagged" ]; then
+  echo "run_guards: the working tree differs from the commit; the guards would check files that are not in it:" >&2
+  { [ -z "$changed" ] || printf '%s\n' "$changed"; [ -z "$flagged" ] || printf '%s  (marked skip-worktree or assume-unchanged)\n' "$flagged"; } | head -20 | sed 's/^/  /' >&2
+  echo "run_guards: commit or stash first" >&2
+  exit 2
+fi
+# Untracked: only the committed .gitignore files decide what is ignored, not .git/info/exclude or a
+# global ignore file; and an untracked .gitignore (which can hide itself) counts as untracked.
+untracked=$(g ls-files --others --exclude-per-directory=.gitignore) || { echo "run_guards: git ls-files failed" >&2; exit 2; }
+hidden=$(g ls-files --others --ignored --directory --exclude-per-directory=.gitignore) || { echo "run_guards: git ls-files failed" >&2; exit 2; }
+hidden=$(printf '%s\n' "$hidden" | grep -E '(^|/)\.gitignore$' || true)
+untracked=$(printf '%s\n%s\n' "$untracked" "$hidden" | sed '/^$/d')
 if [ -n "$untracked" ]; then
   n=$(printf '%s\n' "$untracked" | wc -l | tr -d ' ')
   list=$(printf '%s\n' "$untracked" | head -20 | tr '\n' ' ')
@@ -53,10 +81,11 @@ fi
 # The Python guards must not leave __pycache__ behind, which would stop the next run.
 export PYTHONDONTWRITEBYTECODE=1
 
-# tet-cli, handed to every step in the form CI hands it: to a step run from the root, a path relative
-# to the repository root (ci.yml: `TET_CLI: target/debug/tet-cli`); to a step run from tet-network/ui,
-# none. A step that starts a subprocess in another folder must make that path absolute itself; this
-# script hands the relative form so that this is tested. TET_CLI from
+# tet-cli, in the form CI hands it: to a step whose env sets TET_CLI (ci.yml's rust job:
+# `TET_CLI: target/debug/tet-cli`), a path relative to the repository root, or absolute where CI's
+# value is absolute; to other steps, none. (A TET_GUARDS_LIST line run from the root gets the relative
+# form, one run from another folder none.) A step that starts a subprocess in another folder must
+# make that path absolute itself; the relative form is handed so that this is tested. TET_CLI from
 # the caller (absolute, or relative to the folder this was started in) or the default
 # target/release/tet-cli is turned into that form. A binary outside the repository has no such form:
 # the run stops (exit 2) rather than hand the steps another one.
@@ -80,69 +109,8 @@ esac
 cli_rel="$TET_CLI"
 unset TET_CLI
 
-# `TET_GUARDS_LIST` (tests only): a file of "dir<TAB>command" lines used instead of ci.yml.
-if [ -n "${TET_GUARDS_LIST:-}" ]; then
-  list=$(cat "$TET_GUARDS_LIST")
-else
-  # The `rust` job's guards (single-line `run: python3 tools/…/test_X.py` or `prep/demos/…/test_X.py`,
-  # `node tet-agent-sdk/examples/X.mjs`, `node prep/demos/…/test_X.mjs`), from the root;
-  # the `ui` job's guard steps (single-line `run: node … scripts/X.mjs …`), run from tet-network/ui;
-  # then the committed-signer interop check from the root (the wasm job).
-  list=$(awk '
-    /^  ["\047]?[A-Za-z0-9_-]+["\047]?[[:space:]]*:[[:space:]]*(#.*)?$/ { job = $0; gsub(/[[:space:]"\047]/, "", job); sub(/:.*/, "", job) }
-    job == "rust" && /^[[:space:]]+(-[[:space:]]+)?run: python3 (tools|prep\/demos)\/[A-Za-z0-9_\/-]+\/test_[A-Za-z0-9_]+\.py[[:space:]]*$/ { sub(/^[[:space:]]+(-[[:space:]]+)?run: /, ""); print ".\t" $0 }
-    job == "rust" && /^[[:space:]]+(-[[:space:]]+)?run: node tet-agent-sdk\/examples\/[A-Za-z0-9_-]+\.mjs[[:space:]]*$/ { sub(/^[[:space:]]+(-[[:space:]]+)?run: /, ""); print ".\t" $0 }
-    job == "rust" && /^[[:space:]]+(-[[:space:]]+)?run: node prep\/demos\/[A-Za-z0-9_\/-]+\/test_[A-Za-z0-9_]+\.mjs[[:space:]]*$/ { sub(/^[[:space:]]+(-[[:space:]]+)?run: /, ""); print ".\t" $0 }
-    job == "ui" && /^[[:space:]]+(-[[:space:]]+)?run: node .*scripts\/[A-Za-z0-9_-]+\.mjs/ { sub(/^[[:space:]]+(-[[:space:]]+)?run: /, ""); print "tet-network/ui\t" $0 }
-    job == "wasm" && /^[[:space:]]+(-[[:space:]]+)?run: node tet-agent-sdk\/scripts\/check_wasm_interop\.mjs/ { sub(/^[[:space:]]+(-[[:space:]]+)?run: /, ""); print ".\t" $0 }
-  ' "$CI")
-fi
-[ -n "$list" ] || { echo "run_guards: found no guard steps in $CI" >&2; exit 2; }
-
-# Every single-line python3 or node step of the rust, ui and wasm jobs must be on the list. A step
-# the parser above does not take would otherwise be dropped without a word, and the run would say
-# green on a tree CI fails. `TET_GUARDS_LIST` replaces only the list, not this check.
-# A step counts wherever `run:` stands on its line (`- run:`, a quoted `"run":`, a flow map
-# `- { run: … }`), with any spacing, quoted or not, for python3, python3.12, python or node, and
-# under a two-space job header written with quotes, a space before its colon or a comment (a quote
-# followed by a space is not judged); it is compared with
-# the list as written, so a step written differently from what the parser takes is named here, not
-# dropped.
-steps=$(awk '
-  /^  ["\047]?[A-Za-z0-9_-]+["\047]?[[:space:]]*:[[:space:]]*(#.*)?$/ { job = $0; gsub(/[[:space:]"\047]/, "", job); sub(/:.*/, "", job) }
-  (job == "rust" || job == "ui" || job == "wasm") && !/^[[:space:]]*#/ && /run["\047]?[[:space:]]*:[[:space:]]*["\047]?(python[0-9.]*|node)([[:space:]]|$)/ { sub(/^[[:space:]]+(-[[:space:]]+)?run: ?/, ""); sub(/[[:space:]]+$/, ""); print }
-' "$CI")
-cmds=$(printf '%s\n' "$list" | cut -f2- | sed 's/[[:space:]]*$//')
-notrun=$(printf '%s\n' "$steps" | while IFS= read -r step; do
-  [ -n "$step" ] || continue
-  grep -qxF -- "$step" <<<"$cmds" || echo "$step"
-done)
-if [ -n "$notrun" ]; then
-  echo "run_guards: ci.yml steps this runner would not run (fix its parser):" >&2
-  printf '%s\n' "$notrun" | sed 's/^/  /' >&2
-  exit 2
-fi
-
-ran=0 skipped=0
-out=$(mktemp); trap 'rm -f "$out"' EXIT
-while IFS=$'\t' read -r dir cmd; do
-  [ -n "$cmd" ] || continue
-  # shellcheck disable=SC2016  # matches the literal text $RUNNER_TEMP, not its value
-  case "$cmd" in
-    *'$RUNNER_TEMP'*|*scripts/lang_render_guard.mjs*) echo "skip $cmd  (needs CI's build or temp dir)"; skipped=$((skipped + 1)); continue ;;
-  esac
-  # shellcheck disable=SC2030,SC2031  # TET_CLI is set per step, inside the step's subshell only
-  if (cd "$ROOT/$dir" && if [ "$dir" = . ]; then export TET_CLI="$cli_rel"; else unset TET_CLI; fi && eval "$cmd") > "$out" 2>&1 < /dev/null; then
-    ran=$((ran + 1))
-    echo "ok   $cmd"
-  else
-    rc=$?
-    echo "RED  $cmd  (exit $rc)"
-    grep -E "^(FAIL|FAILED|Error|error)" "$out" | head -8 | sed 's/^/     /'
-    tail -5 "$out" | sed 's/^/     | /'
-    echo "run_guards: STOPPED at the first red guard ($ran green before it). Nothing after it was run. Do not push."
-    exit 1
-  fi
-done <<< "$list"
-if [ "$skipped" -gt 0 ]; then echo "run_guards: all $ran guards green ($skipped skipped: they need CI)"; else echo "run_guards: all $ran guards green"; fi
-exit 0
+# The census and the run (scripts/run_guards.py). `TET_GUARDS_LIST` (tests only): a file of
+# "dir<TAB>command" lines run instead of the workflows' steps; the census is still checked, and the
+# run says so.
+command -v python3 > /dev/null || { echo "run_guards: python3 is missing; it reads the workflows" >&2; exit 2; }
+exec python3 "$ROOT/scripts/run_guards.py" "$ROOT" "$cli_rel"
